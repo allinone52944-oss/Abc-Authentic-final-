@@ -11,8 +11,8 @@ const REQUEST_TIMEOUT_MS = 12_000;
 const PORTRAIT_TIMEOUT_MS = 8_000;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_PORTRAIT_BYTES = 1024 * 1024;
-const PORTRAIT_ORIGIN = 'https://apisheba.com';
-const PORTRAIT_PATH = /^\/api-portal\/images\/[a-z0-9_-][a-z0-9._-]{0,159}\.(?:jpe?g|png)$/i;
+const PORTRAIT_ORIGINS = new Set([ORIGIN, 'https://apisheba.com']);
+const PORTRAIT_PATH = /^\/api-portal\/images\/(?:[a-z0-9_-]{1,64}\/){0,3}[a-z0-9_-][a-z0-9._-]{0,159}\.(?:jpe?g|png)$/i;
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
 const PORTRAIT_TYPES = new Set(['image/jpeg', 'image/png', 'application/octet-stream']);
 const NID_PATTERN = /^(?:[0-9]{10}|[0-9]{13}|[0-9]{17})$/;
@@ -147,17 +147,33 @@ async function readBoundedBody(response, maxBytes) {
   return Buffer.concat(chunks, received);
 }
 
+function validatedPortrait(bytes) {
+  const jpeg = bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const png = bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
+  return bytes.length <= MAX_PORTRAIT_BYTES && (jpeg || png) ? { bytes } : { reason: 'invalid_media_bytes' };
+}
+
 async function fetchPortrait(value, fetchImpl) {
   if (!value) return { reason: 'missing' };
-  if (value.length > 256) return { reason: 'unsupported_url' };
+  const dataUrl = /^data:/i.test(value);
+  if (dataUrl || /^(?:\/9j\/|iVBORw0KGgo)/.test(value)) {
+    if (value.length > 4 * Math.ceil(MAX_PORTRAIT_BYTES / 3) + 32) return { reason: 'inline_too_large' };
+    const encoded = dataUrl ? /^data:image\/(?:jpeg|png);base64,(.+)$/i.exec(value)?.[1] : value;
+    return encoded && encoded.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+      ? validatedPortrait(Buffer.from(encoded, 'base64'))
+      : { reason: 'unsupported_inline_format' };
+  }
+  if (value.length > 2048) return { reason: 'media_url_too_long' };
   let url;
   try {
-    url = new URL(value);
+    url = new URL(value, ORIGIN);
   } catch {
-    return { reason: 'unsupported_url' };
+    return { reason: 'invalid_media_url' };
   }
-  if (url.origin !== PORTRAIT_ORIGIN || !PORTRAIT_PATH.test(url.pathname) ||
-      url.username || url.password || url.search || url.hash) return { reason: 'unsupported_url' };
+  if (!url.port && url.protocol === 'http:') url.protocol = 'https:';
+  if (!PORTRAIT_ORIGINS.has(url.origin) || url.username || url.password) return { reason: 'unsupported_media_origin' };
+  if (!PORTRAIT_PATH.test(url.pathname)) return { reason: 'unsupported_media_path' };
+  url.hash = '';
 
   const signal = AbortSignal.timeout(PORTRAIT_TIMEOUT_MS);
   try {
@@ -173,9 +189,7 @@ async function fetchPortrait(value, fetchImpl) {
       return { reason: response.ok ? 'unsupported_media_type' : 'media_http_error' };
     }
     const bytes = await readBoundedBody(response, MAX_PORTRAIT_BYTES);
-    const jpeg = bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-    const png = bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
-    return jpeg || png ? { bytes } : { reason: 'invalid_media_bytes' };
+    return validatedPortrait(bytes);
   } catch {
     return { reason: signal.aborted ? 'media_timeout' : 'media_download_failed' };
   }

@@ -124,6 +124,42 @@ describe('BD-X NID adapter', () => {
     expect(record).not.toHaveProperty('portrait');
   });
 
+  test.each([
+    ['/api-portal/images/full/sample-portrait.jpg?token=sample#photo', 'https://api.bd-x.com/api-portal/images/full/sample-portrait.jpg?token=sample'],
+    ['http://apisheba.com/api-portal/images/sample-portrait.jpg', 'https://apisheba.com/api-portal/images/sample-portrait.jpg'],
+  ])('downloads an allowed provider portrait using HTTPS for %s', async (photo, expectedUrl) => {
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(reply({ ...identity, photo }))
+      .mockResolvedValueOnce(new Response(bytes, { headers: { 'Content-Type': 'image/jpeg' } }));
+    const record = await lookupBdxNid({ ...input, type: 'premium' }, fetchImpl);
+    expect(record.portrait).toEqual(bytes);
+    expect(fetchImpl.mock.calls[1][0].href).toBe(expectedUrl);
+    expect(fetchImpl.mock.calls[1][1].redirect).toBe('error');
+  });
+
+  test.each([
+    'https://api.bd-x.com/api-portal/api/sv-copy.php',
+    'https://api.bd-x.com.evil.invalid/api-portal/images/sample-portrait.jpg',
+    'https://api.bd-x.com:8443/api-portal/images/sample-portrait.jpg',
+    'https://api.bd-x.com@evil.invalid/api-portal/images/sample-portrait.jpg',
+  ])('does not fetch an unrestricted image URL', async photo => {
+    const fetchImpl = jest.fn().mockResolvedValueOnce(reply({ ...identity, photo }));
+    const record = await lookupBdxNid({ ...input, type: 'premium' }, fetchImpl);
+    expect(record).not.toHaveProperty('portrait');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['data:image/jpeg;base64,', ''])('uses a valid inline portrait without a second HTTP request %#', async prefix => {
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const fetchImpl = jest.fn().mockResolvedValueOnce(reply({
+      ...identity, photo: prefix + bytes.toString('base64'),
+    }));
+    const record = await lookupBdxNid({ ...input, type: 'premium' }, fetchImpl);
+    expect(record.portrait).toEqual(bytes);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   test('a photo request failure leaves the verified Premium report data available', async () => {
     const photo = 'https://apisheba.com/api-portal/images/sample-portrait.jpg';
     const fetchImpl = jest.fn()
