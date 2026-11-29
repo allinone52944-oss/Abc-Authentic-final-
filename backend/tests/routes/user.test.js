@@ -161,6 +161,35 @@ describe('POST /api/orders', () => {
     expect(db.__client.query.mock.calls.some(([sql])=>/wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
   });
 
+  test('sign copy recognizes a Bengali-digit NID and stores only the chosen form', async () => {
+    const service = { ...SERVICE, manual_order_kind: 'nid_sign_copy', manual_doc_count: 0 };
+    db.__routeQuery(serviceHandlers(service));
+    const data = { sign_mode:'number', sign_number_type:'auto', sign_number:'০০০০০০০০০০', _manual_form:'old draft' };
+    await withUser(request(app()).post('/api/orders')).send({ service_id: service.id, data }).expect(201);
+    const insert = db.__client.query.mock.calls.find(([sql])=>sql.includes('INSERT INTO orders'));
+    expect(JSON.parse(insert[1][2])).toEqual({
+      sign_mode:'number', sign_number_type:'nid', sign_number:'0000000000', sign_birth_date:'',
+    });
+  });
+
+  test('sign copy retains old name-and-address submissions', async () => {
+    const service = { ...SERVICE, manual_order_kind: 'nid_sign_copy', manual_doc_count: 0 };
+    db.__routeQuery(serviceHandlers(service));
+    await withUser(request(app()).post('/api/orders'))
+      .send({ service_id:service.id, data:{ _manual_form:'নমুনা নাম ও ঠিকানা' } }).expect(201);
+    const insert = db.__client.query.mock.calls.find(([sql])=>sql.includes('INSERT INTO orders'));
+    expect(JSON.parse(insert[1][2])).toEqual({ sign_mode:'address', _manual_form:'নমুনা নাম ও ঠিকানা' });
+  });
+
+  test('invalid sign copy input cannot debit the wallet', async () => {
+    const service = { ...SERVICE, manual_order_kind: 'nid_sign_copy', manual_doc_count: 0 };
+    db.__routeQuery(serviceHandlers(service));
+    const data = { sign_mode:'number', sign_number_type:'nid', sign_number:'12345' };
+    const result = await withUser(request(app()).post('/api/orders')).send({ service_id:service.id, data }).expect(400);
+    expect(result.body.error).toBe('SIGN_NUMBER_INVALID');
+    expect(db.__client.query.mock.calls.some(([sql])=>/wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
+  });
+
   test('missing service_id → 400 MISSING_SERVICE', async () => {
     const r = await withUser(request(app()).post('/api/orders')).send({}).expect(400);
     expect(r.body.error).toBe('MISSING_SERVICE');

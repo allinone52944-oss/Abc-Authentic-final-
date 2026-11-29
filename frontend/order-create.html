@@ -139,9 +139,10 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261128-4">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261129-3">
+<link rel="stylesheet" href="/css/manual-order.css?v=20261129-4">
 <script src="/js/promotions.js?v=20261129-1"></script>
 <script src="/js/manual-birth-order.js?v=20261129-2"></script>
+<script src="/js/manual-sign-order.js?v=20261129-1"></script>
 <script src="/js/service-navigation.js?v=20261128-3" defer></script>
 <script src="/js/sidebar-nav.js?v=20261128-3" defer></script>
 </head>
@@ -224,6 +225,35 @@
 
       <section class="manual-section" aria-labelledby="detailsHeading">
       <h3 id="detailsHeading" class="manual-heading">প্রয়োজনীয় তথ্য</h3>
+      <div id="signOrderInputs" hidden>
+        <div class="field">
+          <label for="signMode">কী দিয়ে অর্ডার করবেন?</label>
+          <select id="signMode" data-field="sign_mode">
+            <option value="number">এনআইডি, ভোটার বা স্লিপ নম্বর</option>
+            <option value="address">নাম ও ঠিকানা</option>
+          </select>
+        </div>
+        <div id="signNumberFields">
+          <div class="field">
+            <label for="signNumberType">নম্বরের ধরন</label>
+            <select id="signNumberType" data-field="sign_number_type">
+              <option value="auto">অটো শনাক্ত</option>
+              <option value="nid">এনআইডি নম্বর (১০, ১৩ বা ১৭ সংখ্যা)</option>
+              <option value="voter">ভোটার নম্বর</option>
+              <option value="slip">ফরম বা স্লিপ নম্বর</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="signNumber">নম্বর *</label>
+            <input id="signNumber" data-field="sign_number" maxlength="40" aria-required="true" autocomplete="off" aria-describedby="signNumberHint">
+            <small id="signNumberHint" role="status"></small>
+          </div>
+          <div class="field">
+            <label for="signBirthDate">জন্ম তারিখ (প্রযোজ্য ক্ষেত্রে)</label>
+            <input id="signBirthDate" data-field="sign_birth_date" maxlength="10" autocomplete="off" placeholder="দিন/মাস/বছর">
+          </div>
+        </div>
+      </div>
       <!-- Dynamic or fallback fields container -->
       <div id="fieldsContainer">
         <!-- Rendered dynamically -->
@@ -372,6 +402,32 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 function fileTooBig(f){ return f && f.size > MAX_FILE_BYTES; }
 
 function orderNeedsDocuments() { return svc?.manual_doc_count !== 0; }
+function signOrder() { return svc?.manual_order_kind === 'nid_sign_copy'; }
+
+const signFieldNames = new Set(['sign_mode', 'sign_number_type', 'sign_number', 'sign_birth_date']);
+const signErrors = {
+  SIGN_TYPE_REQUIRED: ['sign_number_type', 'নম্বরের ধরন বেছে নিন।'],
+  SIGN_NUMBER_INVALID: ['sign_number', 'সঠিক নম্বর লিখুন। এনআইডি হলে ১০, ১৩ বা ১৭ সংখ্যা দিন।'],
+  SIGN_BIRTH_DATE_INVALID: ['sign_birth_date', 'জন্ম তারিখ দিন/মাস/বছর হিসেবে সঠিকভাবে লিখুন।'],
+  SIGN_DETAILS_REQUIRED: ['_manual_form', 'অর্ডারের জন্য নাম ও ঠিকানা লিখুন।'],
+};
+
+function syncSignForm() {
+  const address = document.getElementById('signMode').value === 'address';
+  document.getElementById('signNumberFields').hidden = address;
+  document.getElementById('fieldsContainer').hidden = !address;
+}
+
+function syncSignHint() {
+  const result = ManualSignOrder.normalize({
+    sign_mode: 'number',
+    sign_number_type: document.getElementById('signNumberType').value,
+    sign_number: document.getElementById('signNumber').value,
+  });
+  document.getElementById('signNumberHint').textContent =
+    document.getElementById('signNumberType').value === 'auto' && result.data?.sign_number_type === 'nid'
+      ? 'এনআইডি নম্বর হিসেবে শনাক্ত হয়েছে।' : '';
+}
 
 function handleFileSelect(files){
   if(!files || !orderNeedsDocuments()) return;
@@ -532,6 +588,7 @@ function renderFeeBreakdown(price){
 let promoQuote = null;
 let resetOrderPromo;
 let legacyManualDraft = '';
+let legacySignDraft = false;
 const birthGenderLabels = { male: 'ছেলে', female: 'মেয়ে' };
 function birthQuoteInputs() {
   return {
@@ -690,7 +747,7 @@ async function init(){
     const fields = safeArray(svc.fields_required);
     const fieldsContainer = document.getElementById("fieldsContainer");
 
-    if(fields && fields.length > 0){
+    if(fields && fields.length > 0 && !signOrder()){
       // Admin configured structured fields — the fields ARE the guided
       // form; the free-text template is not shown here.
       const renderField = (f, index)=>{
@@ -795,6 +852,7 @@ async function init(){
       const manualEl = document.getElementById('manualDetailsInput');
       if(draft.manualDetails && manualEl){
         manualEl.value = draft.manualDetails;
+        legacySignDraft = signOrder() && !draft.sign_mode;
       } else if (svc.manual_birth_gender && draft.manualDetails) {
         legacyManualDraft = draft.manualDetails;
         const legacy = document.getElementById('legacyBirthDraft');
@@ -814,6 +872,16 @@ async function init(){
       });
     }
     refreshBirthRate();
+  }
+  if (signOrder()) {
+    document.getElementById('signOrderInputs').hidden = false;
+    const mode = document.getElementById('signMode');
+    if (legacySignDraft) mode.value = 'address';
+    mode.addEventListener('change', syncSignForm);
+    document.getElementById('signNumberType').addEventListener('change', syncSignHint);
+    document.getElementById('signNumber').addEventListener('input', syncSignHint);
+    syncSignForm();
+    syncSignHint();
   }
 
   // Audit #50 — prefill the applicant's own name/phone from the
@@ -855,7 +923,9 @@ function triggerDraftSave(){
       notes: notesEl ? notesEl.value : '',
       manualDetails: manualEl ? manualEl.value : legacyManualDraft
     };
-    document.querySelectorAll('[data-field]').forEach(el=>{ d[el.dataset.field] = el.value; });
+    document.querySelectorAll('[data-field]').forEach(el=>{
+      if (signOrder() || !signFieldNames.has(el.dataset.field)) d[el.dataset.field] = el.value;
+    });
     if(draftKey) LocalDraft.save(draftKey, d);
   } catch(_) {}
 }
@@ -880,8 +950,10 @@ function collectOrder(){
   err.style.display = 'none';
   err.textContent = '';
 
-  const data = {};
-  document.querySelectorAll('[data-field]').forEach(el=>{ data[el.dataset.field] = el.value.trim(); });
+  let data = {};
+  document.querySelectorAll('[data-field]').forEach(el=>{
+    if (signOrder() || !signFieldNames.has(el.dataset.field)) data[el.dataset.field] = el.value.trim();
+  });
   if (svc.manual_birth_gender && !ManualBirthOrder.birthYear(data.birth_date)) {
     err.textContent = 'জন্ম তারিখ দিন/মাস/বছর ফরম্যাটে সঠিকভাবে লিখুন।';
     err.style.display = 'block';
@@ -890,7 +962,17 @@ function collectOrder(){
   }
 
   const fields = safeArray(svc.fields_required);
-  if(fields && fields.length > 0){
+  if (signOrder()) {
+    const validated = ManualSignOrder.normalize(data);
+    if (validated.error) {
+      const [field, message] = signErrors[validated.error];
+      err.textContent = message;
+      err.style.display = 'block';
+      flagField(field);
+      return null;
+    }
+    data = validated.data;
+  } else if(fields && fields.length > 0){
     for(const f of fields){
       const v = data[f.name] || '';
       if(f.required && !v){
@@ -977,10 +1059,12 @@ function showReview(){
   const sp = feeSplit(price); // audit #44 — credit first, then wallet
   const after = userBal - sp.fromBalance;
   const short = userBal + lockedCredit < price;
-  const fields = safeArray(svc.fields_required);
+  const fields = signOrder() ? (c.data.sign_mode === 'number' ? ManualSignOrder.fields : []) : safeArray(svc.fields_required);
   const infoRows = fields.length > 0
     ? fields.map(f=>{
-        const v = f.name === 'gender' && svc.manual_birth_gender ? birthGenderLabels[c.data.gender] : c.data[f.name] || '';
+        const value = c.data[f.name] || '';
+        const v = f.name === 'gender' && svc.manual_birth_gender ? birthGenderLabels[value]
+          : f.name === 'sign_number_type' && signOrder() ? ManualSignOrder.types[value] : value;
         return v ? '<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #f1f5f9;"><span style="color:#64748b;">' + esc(f.label || f.name) + '</span><span style="font-weight:600;text-align:right;">' + esc(v) + '</span></div>' : '';
       }).join('')
     : '<div style="padding:6px 0;white-space:pre-wrap;">' + esc(c.data._manual_form || '') + '</div>';
@@ -1110,6 +1194,7 @@ async function submit(){
       d.error === 'INVALID_BIRTH_GENDER' ? 'সঠিক লিঙ্গ নির্বাচন করুন।' :
       d.error === 'BIRTH_RATE_UNAVAILABLE' ? 'এই লিঙ্গের ফি এখন পাওয়া যাচ্ছে না। পাতা রিফ্রেশ করুন।' :
       d.error === 'MISSING_BIRTH_FIELD' ? 'চিহ্নিত আবশ্যক তথ্যগুলো পূরণ করুন।' :
+      signErrors[d.error] ? signErrors[d.error][1] :
       (promoQuote && ['EXPIRED_CODE','USER_LIMIT','OFFER_LIMIT','INVALID_CODE','WRONG_SERVICE','OFFER_NOT_STARTED'].includes(d.error)) ? ABCPromo.message(d.error) :
       '❌ ' + (d.error || 'অর্ডার করতে সমস্যা হয়েছে');
     return;

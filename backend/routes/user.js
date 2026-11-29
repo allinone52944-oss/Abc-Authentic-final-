@@ -22,6 +22,7 @@ const { tryAutoMatchRecharge, tryAutoMatchBySender } = require('./sms');
 const serviceCredits = require('../lib/serviceCredits');
 const promotions = require('../lib/promotions');
 const manualBirthOrder = require('../lib/manualBirthOrder');
+const manualSignOrder = require('../../frontend/js/manual-sign-order');
 const { bdrisOriginalDoc } = require('../lib/storedOriginal'); // past-applications list (2026-11-07)
 const { products: autoNidProducts, engineIds: autoNidEngineIds } = require('../lib/autoNidProducts');
 const { storageKey: autoNidStorageKey, decryptReport: decryptAutoNidReport } = require('../lib/autoNidReportStore');
@@ -219,6 +220,7 @@ router.get('/services/:id', async (req, res) => {
         ...(birthPlans ? {
           manual_birth_gender: s.manual_birth_gender, manual_birth_plans: birthPlans,
         } : {}),
+        ...(isManualOrderService(s) && s.manual_order_kind === 'nid_sign_copy' ? { manual_order_kind: s.manual_order_kind } : {}),
         rules_text: s.rules_text, engine_id: s.engine_id,
         open: serviceAcceptsNewWork(s),
         charge_rule: chargeRuleFor(s), // audit #49 — when the fee is cut
@@ -287,17 +289,23 @@ router.post('/orders', async (req, res) => {
       const existing = await client.query('SELECT * FROM orders WHERE user_id = $1 AND idempotency_key = $2 LIMIT 1', [req.user.id, clientKey]);
       if (existing.rows.length) { duplicate = true; return existing.rows[0]; }
       let basePrice = eff.price;
+      let orderData = data;
       if (manualOrder) {
         // Hold the service row until the debit and order commit. The
         // office switch and a simultaneous checkout are then ordered.
         const current = await client.query(
-          "SELECT type, engine_id, schedule, manual_doc_count, documents_required, price, manual_birth_gender, manual_birth_rates FROM services WHERE id = $1 AND status = 'active' FOR SHARE",
+          "SELECT type, engine_id, schedule, manual_doc_count, documents_required, price, manual_birth_gender, manual_birth_rates, manual_order_kind FROM services WHERE id = $1 AND status = 'active' FOR SHARE",
           [service_id]);
         const latest = current.rows[0];
         if (!latest || !isManualOrderService(latest) || !serviceAcceptsNewWork(latest)) {
           throw Object.assign(new Error('SERVICE_CLOSED'), { statusCode: 403, schedule: latest?.schedule ?? null });
         }
         validateDocuments(latest);
+        if (latest.manual_order_kind === 'nid_sign_copy') {
+          const validated = manualSignOrder.normalize(data);
+          if (validated.error) throw Object.assign(new Error(validated.error), { statusCode: 400 });
+          orderData = validated.data;
+        }
         if (manualBirthOrder.applies(latest)) {
           basePrice = await manualBirthOrder.basePrice(client, latest, eff, data, true);
           if (typeof expected_payable !== 'number') promotions.fail('PRICE_CHANGED', 409);
@@ -322,7 +330,7 @@ router.post('/orders', async (req, res) => {
         `INSERT INTO orders (user_id, service_id, status, data, documents, notes, price, idempotency_key)
          VALUES ($1, $2, 'new', $3, $4, $5, $6, $7) RETURNING *`,
         [req.user.id, service_id,
-         JSON.stringify(data || {}), JSON.stringify(docs),
+         JSON.stringify(orderData || {}), JSON.stringify(docs),
          notes || null, payable, clientKey]
       );
       if (offer) await promotions.record(client, offer, req.user.id, service_id, 'order-' + ins.rows[0].id);

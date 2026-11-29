@@ -1,6 +1,7 @@
 const promotions = require('../lib/promotions');
 const { validateRates } = require('../../frontend/js/manual-birth-order');
 const manualBirthOrder = require('../lib/manualBirthOrder');
+const manualSignOrder = require('../../frontend/js/manual-sign-order');
 // ============================================================
 // All In One (Abc Authentic) - Admin routes (Phase 2)
 // Mounted at /api/admin with requireAuth + requireAdmin.
@@ -1032,7 +1033,7 @@ router.get('/orders/:id', async (req, res) => {
       `SELECT o.*, u.name AS user_name, u.phone AS user_phone,
               s.name AS service_name, ${manualBirthOrder.displayNameSql} AS service_name_bn,
               s.type AS service_type, s.engine_id AS service_engine,
-              s.fields_required AS service_fields, s.manual_birth_gender
+              s.fields_required AS service_fields, s.manual_birth_gender, s.manual_order_kind
        FROM orders o JOIN users u ON u.id = o.user_id
        JOIN services s ON s.id = o.service_id
        WHERE o.id = $1`,
@@ -1040,6 +1041,7 @@ router.get('/orders/:id', async (req, res) => {
     if (!r.rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
     const order = r.rows[0];
     if (order.manual_birth_gender) order.service_fields = manualBirthOrder.fields;
+    if (order.manual_order_kind === 'nid_sign_copy') order.service_fields = manualSignOrder.fields;
     let refund = null;
     try { refund = await refundInfoForOrder(db, order); } catch (_) { refund = null; }
     res.json({ order, refund });
