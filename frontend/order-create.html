@@ -139,9 +139,10 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261128-4">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261129-5">
+<link rel="stylesheet" href="/css/manual-order.css?v=20261129-6">
 <script src="/js/promotions.js?v=20261129-1"></script>
 <script src="/js/manual-birth-order.js?v=20261129-2"></script>
+<script src="/js/birth-inbox-form.js?v=20261129-1"></script>
 <script src="/js/manual-sign-order.js?v=20261129-1"></script>
 <script src="/js/service-navigation.js?v=20261128-3" defer></script>
 <script src="/js/sidebar-nav.js?v=20261128-3" defer></script>
@@ -225,6 +226,18 @@
 
       <section class="manual-section" aria-labelledby="detailsHeading">
       <h3 id="detailsHeading" class="manual-heading">প্রয়োজনীয় তথ্য</h3>
+      <div id="birthInboxTools" hidden>
+        <details id="birthInbox">
+          <summary>ইনবক্স ফর্ম পেস্ট করুন</summary>
+          <div class="birth-paste-panel">
+            <label for="birthInboxText">গ্রাহকের পূরণ করা ফর্ম</label>
+            <textarea id="birthInboxText" rows="5" maxlength="16000"
+              placeholder="নাম (বাংলা): …&#10;জন্ম তারিখ: ১৫/০৮/২০১০&#10;লিঙ্গ: মেয়ে&#10;জেলা: …"></textarea>
+            <button type="button" class="btn btn-primary" id="birthInboxApply">ফর্মে তথ্য বসান</button>
+          </div>
+        </details>
+        <p id="birthInboxStatus" role="status"></p>
+      </div>
       <div id="signOrderInputs" hidden>
         <input type="hidden" id="signMode" data-field="sign_mode" value="number">
         <div class="field">
@@ -619,6 +632,46 @@ function refreshBirthRate() {
   if (short) document.getElementById('balWarningText').textContent =
     'এই অর্ডারের জন্য আরও ৳' + bnNum(amount - userBal - lockedCredit) + ' রিচার্জ করুন।';
 }
+
+function bindBirthInbox() {
+  const tools = document.getElementById('birthInboxTools');
+  const pasteBox = document.getElementById('birthInbox');
+  const source = document.getElementById('birthInboxText');
+  const status = document.getElementById('birthInboxStatus');
+  const gender = document.querySelector('[data-field="gender"]');
+  let genderEdited = gender?.value !== svc.manual_birth_gender;
+  gender?.addEventListener('change', () => { genderEdited = true; });
+  tools.hidden = false;
+  pasteBox.addEventListener('toggle', () => { if (pasteBox.open) source.focus(); });
+  document.getElementById('birthInboxApply').addEventListener('click', () => {
+    const { values, invalid } = BirthInboxForm.parse(source.value);
+    let applied = 0, skipped = 0, pricingChanged = false;
+    for (const [field, value] of Object.entries(values)) {
+      const target = document.querySelector('[data-field="' + field + '"]');
+      if (!target || (field === 'gender' && !svc.manual_birth_plans?.[value])) { skipped++; continue; }
+      if (target.value.trim() && !(field === 'gender' && !genderEdited)) { skipped++; continue; }
+      target.value = value;
+      target.classList.remove('field-invalid');
+      if (field === 'gender') genderEdited = true;
+      if (field === 'gender' || field === 'birth_date') pricingChanged = true;
+      applied++;
+    }
+    if (pricingChanged) {
+      if (resetOrderPromo) resetOrderPromo();
+      else refreshBirthRate();
+    }
+    if (applied) triggerDraftSave();
+    status.textContent = applied ? bnNum(applied) + 'টি ঘরে তথ্য বসেছে। তথ্য মিলিয়ে নিন।'
+      : 'নতুন কোনো তথ্য বসেনি। ফর্মের লেবেল ও তথ্য মিলিয়ে আবার চেষ্টা করুন।';
+    if (skipped) status.textContent += ' ' + bnNum(skipped) + 'টি ঘর আগের মতো আছে।';
+    if (invalid.length) status.textContent += ' ' + bnNum(invalid.length) + 'টি তথ্য হাতে মিলিয়ে লিখুন।';
+    if (applied && !invalid.length && !skipped) {
+      source.value = '';
+      pasteBox.open = false;
+      pasteBox.querySelector('summary').focus();
+    }
+  });
+}
 function showClosedOrderService() {
   svc.open = false;
   document.getElementById('closedServiceTitle').textContent = svc.type === 'manual' ? 'এখন অফিস বন্ধ' : 'এই সেবা সাময়িকভাবে বন্ধ';
@@ -869,6 +922,7 @@ async function init(){
       });
     }
     refreshBirthRate();
+    bindBirthInbox();
   }
   if (signOrder()) {
     document.getElementById('signOrderInputs').hidden = false;
