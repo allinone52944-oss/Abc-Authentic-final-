@@ -169,6 +169,15 @@ describe('POST /api/orders', () => {
     await withUser(request(app()).post('/api/orders')).send({ service_id: 's1' }).expect(201);
   });
 
+  test('zero documents overrides outdated required names and keeps files out of new order metadata', async () => {
+    const noDocs = { ...SERVICE, manual_doc_count: 0, documents_required: ['previous-file'] };
+    db.__routeQuery(serviceHandlers(noDocs));
+    await withUser(request(app()).post('/api/orders'))
+      .send({ service_id: 's1', documents: [{ type: 'previous-file' }] }).expect(201);
+    const [, params] = db.__client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO orders'));
+    expect(JSON.parse(params[3])).toEqual([]);
+  });
+
   test('missing required documents → 400 MISSING_DOCUMENTS', async () => {
     const withDocs = { ...SERVICE, documents_required: ['nid_front', 'nid_back'] };
     db.__routeQuery(serviceHandlers(withDocs));

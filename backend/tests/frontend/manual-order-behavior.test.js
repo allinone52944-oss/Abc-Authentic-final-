@@ -3,7 +3,7 @@ const path = require('path');
 const vm = require('vm');
 const html = fs.readFileSync(path.join(__dirname, '../../../frontend/order-create.html'), 'utf8');
 const script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>')).replace(/\ninit\(\);/, '\n');
-function setup({ jsonFields = false, fail = false, engine = null, fallback = false, docs = [], sample = null } = {}) {
+function setup({ jsonFields = false, fail = false, engine = null, fallback = false, docs = [], sample = null, count } = {}) {
   const fields = [{ name: 'applicant_name', label: 'আবেদনকারীর নাম', required: true }];
   const elements = new Map();
   const element = () => ({ style: {}, value: '', textContent: '', innerHTML: '', disabled: false, dataset: {}, addEventListener() {}, scrollIntoView() {}, focus() {}, classList: { add() {}, remove() {}, toggle() {} } });
@@ -12,7 +12,7 @@ function setup({ jsonFields = false, fail = false, engine = null, fallback = fal
   const store = { getItem: () => null, setItem() {}, removeItem() {} };
   const context = vm.createContext({ console: { error() {}, warn() {} }, URLSearchParams, ABCPromo: {mount() {}}, location: { search: '?service=test' }, sessionStorage: store, localStorage: store, crypto: { randomUUID: () => 'test-id' },
     document: { getElementById: get, querySelector: selector => selector === '.card' ? element() : null, querySelectorAll: selector => selector === '[data-field]' ? [input] : [] },
-    ABC: { api: async url => { if (fail && url.startsWith('/services/')) throw new Error('offline'); return { ok: true, json: async () => url === '/auth/me' ? { user: { id: 'test-user', name: 'Test Applicant', balance: 500 } } : url.startsWith('/services/') ? { service: { engine_id: engine, price: 100, fields_required: fallback ? [] : (jsonFields ? JSON.stringify(fields) : fields), documents_required: docs, manual_sample: sample } } : { service_credits: [] } }; } }
+    ABC: { api: async url => { if (fail && url.startsWith('/services/')) throw new Error('offline'); return { ok: true, json: async () => url === '/auth/me' ? { user: { id: 'test-user', name: 'Test Applicant', balance: 500 } } : url.startsWith('/services/') ? { service: { engine_id: engine, price: 100, fields_required: fallback ? [] : (jsonFields ? JSON.stringify(fields) : fields), documents_required: docs, manual_sample: sample, manual_doc_count: count } } : { service_credits: [] } }; } }
   });
   context.window = context;
   vm.runInContext(script, context);
@@ -129,4 +129,20 @@ test('B1#4/B2#9 — optional doc renders (ঐচ্ছিক) without *, require
   expect(html.slice(reqIdx, reqIdx + 120)).toContain('color:#ef4444;">*</span>');
   const optIdx = html.indexOf('পাসপোর্ট কপি');
   expect(html.slice(optIdx, optIdx + 120)).not.toContain('color:#ef4444;">*</span>');
+});
+
+test('zero documents hides the uploader and review file section even with old named requirements', async () => {
+  const { context, get } = setup({ count: 0, docs: ['previous-file'] });
+  await vm.runInContext('init()', context);
+  expect(get('orderDocumentsSection').hidden).toBe(true);
+  vm.runInContext("selectedFiles = [{name:'old-selection.pdf', size:100}]; showReview()", context);
+  expect(vm.runInContext('collectOrder().orderDocs.length', context)).toBe(0);
+  expect(get('reviewBody').innerHTML).not.toContain('ফাইল (');
+});
+
+test('a named optional document does not block a review', async () => {
+  const { context, get } = setup({ count: 1, docs: [{ name: 'extra', required: false }] });
+  await vm.runInContext('init()', context);
+  vm.runInContext('showReview()', context);
+  expect(get('reviewBox').style.display).toBe('block');
 });

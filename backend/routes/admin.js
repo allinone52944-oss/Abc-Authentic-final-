@@ -15,7 +15,7 @@ const wa = require('../utils/whatsapp');
 const push = require('../utils/push');
 const telegramNotify = require('../lib/telegramNotify'); // group notifications (2026-11-28)
 const serviceCredits = require('../lib/serviceCredits');
-const { isManualOrderService, serviceAcceptsNewWork } = require('../lib/serviceAvailability');
+const { isManualOrderService, serviceAcceptsNewWork, manualDocumentCount } = require('../lib/serviceAvailability');
 const { approveRechargeTx } = require('./sms');
 
 // Delivery document uploads: settings-driven via orderDocUpload(db, 'delivery') (H-12).
@@ -1790,7 +1790,7 @@ router.post('/services', async (req, res) => {
     if (!['manual', 'automated'].includes(type)) return res.status(400).json({ error: 'INVALID_TYPE' });
     const catId = await resolveCategoryId(category_id);
     if (catId === false) return res.status(400).json({ error: 'INVALID_CATEGORY' });
-    const docCount = Math.min(6, Math.max(1, Number(manual_doc_count) || 1));
+    const docCount = manualDocumentCount(manual_doc_count);
     const maxSerial = await db.query('SELECT COALESCE(MAX(serial), -1) + 1 AS s FROM services');
     const r = await db.query(
       `INSERT INTO services (name, name_bn, category_id, type, price, serial, documents_required,
@@ -1897,7 +1897,7 @@ router.put('/services/:id', async (req, res) => {
     if (engine_id !== undefined) put('engine_id', engine_id || null);
     if (manual_instructions !== undefined) put('manual_instructions', manual_instructions || null);
     if (manual_sample !== undefined) put('manual_sample', manual_sample || null);
-    if (manual_doc_count !== undefined) put('manual_doc_count', Math.min(6, Math.max(1, Number(manual_doc_count) || 1)));
+    if (manual_doc_count !== undefined) put('manual_doc_count', manualDocumentCount(manual_doc_count));
     if (category_id !== undefined) {
       const catId = await resolveCategoryId(category_id);
       if (catId === false) return res.status(400).json({ error: 'INVALID_CATEGORY' });
@@ -1936,7 +1936,7 @@ router.post('/services/:id/duplicate', async (req, res) => {
        typeof orig.schedule === 'string' ? orig.schedule : JSON.stringify(orig.schedule || {}),
        orig.rules_text || null, orig.engine_id || null,
        orig.manual_instructions || null, orig.manual_sample || null,
-       Math.min(6, Math.max(1, Number(orig.manual_doc_count) || 1))]
+       manualDocumentCount(orig.manual_doc_count)]
     );
     await logActivity(req.user.id, 'service.duplicate', { original_id: orig.id, service_id: r.rows[0].id });
     res.status(201).json({ service: r.rows[0] });

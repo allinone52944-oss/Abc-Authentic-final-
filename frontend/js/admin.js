@@ -3234,8 +3234,8 @@ TABS.services = async () => {
               (s.engine_id ? '<span class="badge" style="background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;">🔌 ' + esc(s.engine_id) + '</span>' : '') +
             '</div>' +
 
-            (isManual && s.manual_doc_count ? '<div style="font-size:12px;color:#64748b;margin-bottom:6px;">📎 সর্বোচ্চ ডকুমেন্ট: <b>' + bn(s.manual_doc_count) + 'টি</b></div>' : '') +
-            (s.documents_required && s.documents_required.length ? '<div style="font-size:11px;color:#64748b;margin-bottom:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📄 ডকুমেন্ট: ' + esc(s.documents_required.map(docLabel).join(', ')) + '</div>' : '') +
+            (isManual ? '<div style="font-size:12px;color:#64748b;margin-bottom:6px;">📎 ডকুমেন্ট সেটিং: <b>' + (Number(s.manual_doc_count) === 0 ? 'লাগবে না' : bn(s.manual_doc_count ?? 1) + 'টি') + '</b></div>' : '') +
+            (s.documents_required && s.documents_required.length && (!isManual || Number(s.manual_doc_count) !== 0) ? '<div style="font-size:11px;color:#64748b;margin-bottom:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📄 ডকুমেন্ট: ' + esc(s.documents_required.map(docLabel).join(', ')) + '</div>' : '') +
           '</div>' +
 
           '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-top:1px solid #f1f5f9;padding-top:12px;margin-top:10px;">' +
@@ -3387,7 +3387,7 @@ window.AdmSvc = {
         '<small style="color:#64748b;font-size:11px;">💡 প্রতিটি তথ্যের লেবেল নতুন লাইনে লিখুন।</small></div>' +
         '<div class="field"><label>📋 ম্যানুয়াল আবেদনের নির্দেশনা</label>' +
         '<textarea id="sv_man_inst" rows="3" placeholder="গ্রাহকের জন্য বিশেষ কোনো নির্দেশনা থাকলে লিখুন..." style="width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:10px;font-size:13px;background:#ffffff;"></textarea></div>' +
-        fld('📎 প্রয়োজনীয় ডকুমেন্ট সংখ্যা (১-৬)', 'number', 'sv_doccount', '1') +
+        documentCountField('sv_doccount', 1) +
       '</div>' +
       fld('সেবা মূল্য (৳) *', 'number', 'sv_price', '0') +
       fld('প্রয়োজনীয় ডকুমেন্টের নাম (কমা দিয়ে, যেমন: NID, Photo, Signature) — ঐচ্ছিক হলে নামের শেষে (ঐচ্ছিক) লিখুন', 'text', 'sv_docs') +
@@ -3410,7 +3410,7 @@ window.AdmSvc = {
       engine_id: type === 'automated' ? (document.getElementById('sv_engine').value || null) : null,
       manual_sample: type === 'manual' ? (v('sv_sample') || null) : null,
       manual_instructions: type === 'manual' ? (v('sv_man_inst') || null) : null,
-      manual_doc_count: type === 'manual' ? Math.min(6, Math.max(1, Number(v('sv_doccount')) || 1)) : 1,
+      manual_doc_count: type === 'manual' ? Number(v('sv_doccount') || 1) : 1,
     }});
     const d = await r.json();
     if (!r.ok) { alert('ব্যর্থ: ' + (d.error || 'UNKNOWN')); return; }
@@ -3467,7 +3467,7 @@ window.AdmSvc = {
         '<small style="color:#64748b;font-size:11px;">💡 প্রতিটি তথ্যের লেবেল নতুন লাইনে লিখুন।</small></div>' +
         '<div class="field"><label>📋 ম্যানুয়াল আবেদনের নির্দেশনা</label>' +
         '<textarea id="esv_man_inst" rows="3" style="width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:10px;font-size:13px;background:#ffffff;">' + esc(s.manual_instructions || '') + '</textarea></div>' +
-        fld('📎 প্রয়োজনীয় ডকুমেন্ট সংখ্যা (১-৬)', 'number', 'esv_doccount', s.manual_doc_count || 1) +
+        documentCountField('esv_doccount', s.manual_doc_count) +
       '</div>' +
       fld('দাম (৳) *', 'number', 'esv_price', s.price) +
       '<div class="field"><label>স্ট্যাটাস</label><select id="esv_status">' +
@@ -3491,7 +3491,7 @@ window.AdmSvc = {
       engine_id: type === 'automated' ? (document.getElementById('esv_engine').value || null) : null,
       manual_sample: type === 'manual' ? (v('esv_sample') || null) : null,
       manual_instructions: type === 'manual' ? (v('esv_man_inst') || null) : null,
-      manual_doc_count: type === 'manual' ? Math.min(6, Math.max(1, Number(v('esv_doccount')) || 1)) : 1,
+      manual_doc_count: type === 'manual' ? Number(v('esv_doccount') || 1) : 1,
       rules_text: v('esv_rules') || null,
     }});
     if (!r.ok) { alert('সংরক্ষণ ব্যর্থ'); return; }
@@ -4996,6 +4996,11 @@ function parseDocsInput(s) {
     const m = x.match(/^(.*?)\s*\(ঐচ্ছিক\)\s*$/);
     return m ? { name: m[1].trim(), required: false } : x;
   });
+}
+function documentCountField(id, count) {
+  return '<div class="field"><label for="' + id + '">ডকুমেন্ট সংখ্যা (০–৬)</label>' +
+    '<input type="number" id="' + id + '" min="0" max="6" step="1" value="' + esc(String(count ?? 1)) + '">' +
+    '<small>০ দিলে আবেদন ফর্মে কোনো ফাইল লাগবে না।</small></div>';
 }
 function fld(label, type, id, val) {
   // P2: label programmatically tied to its input (for=).

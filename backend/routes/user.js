@@ -16,7 +16,7 @@ const fs = require('fs');
 const push = require('../utils/push');
 const telegramNotify = require('../lib/telegramNotify'); // group notifications (2026-11-28)
 const { chargeRuleFor } = require('../lib/chargeRule'); // audit #49
-const { isManualOrderService, serviceAcceptsNewWork } = require('../lib/serviceAvailability');
+const { isManualOrderService, serviceAcceptsNewWork, manualDocumentCount } = require('../lib/serviceAvailability');
 const wa = require('../utils/whatsapp');
 const { tryAutoMatchRecharge, tryAutoMatchBySender } = require('./sms');
 const serviceCredits = require('../lib/serviceCredits');
@@ -175,7 +175,7 @@ router.get('/services', async (req, res) => {
         charge_rule: chargeRuleFor(s), // audit #49 — when the fee is cut
         manual_instructions: s.manual_instructions || null,
         manual_sample: s.manual_sample || null,
-        manual_doc_count: s.manual_doc_count || 1,
+        manual_doc_count: manualDocumentCount(s.manual_doc_count),
       });
     }
     res.json({ services: out });
@@ -220,7 +220,7 @@ router.get('/services/:id', async (req, res) => {
         category_icon: s.cat_icon || null,
         manual_instructions: s.manual_instructions || null,
         manual_sample: s.manual_sample || null,
-        manual_doc_count: s.manual_doc_count || 1,
+        manual_doc_count: manualDocumentCount(s.manual_doc_count),
       },
     });
   } catch (e) {
@@ -258,19 +258,19 @@ router.post('/orders', async (req, res) => {
       return res.status(403).json({ error: 'SERVICE_CLOSED', schedule: service.schedule });
     }
 
-    // Validate required documents for manual services.
-    // B1#4/B2#9 — documents_required entries are strings (required) or
-    // {name, required:false} objects (optional); only required ones
-    // block the order. `missing` carries plain names either way.
-    const docs = (req.body.documents || []);
-    const required = safeJsonArray(service.documents_required);
-    const missing = required
-      .filter((d) => !(d && typeof d === 'object' && d.required === false))
-      .map((d) => (typeof d === 'string' ? d : (d && d.name) || ''))
-      .filter((name) => name && !docs.some((x) => x && x.type === name));
-    if (missing.length) {
-      return res.status(400).json({ error: 'MISSING_DOCUMENTS', missing });
+    let docs = Array.isArray(req.body.documents) ? req.body.documents : [];
+    function validateDocuments(orderService) {
+      if (isManualOrderService(orderService) && manualDocumentCount(orderService.manual_doc_count) === 0) {
+        docs = [];
+        return;
+      }
+      const missing = safeJsonArray(orderService.documents_required)
+        .filter(d => d?.required !== false)
+        .map(d => typeof d === 'string' ? d : d?.name)
+        .filter(name => name && !docs.some(doc => doc?.type === name));
+      if (missing.length) throw Object.assign(new Error('MISSING_DOCUMENTS'), { missing });
     }
+    if (!manualOrder) validateDocuments(service);
 
     // M-15: idempotency key resolved at handler entry so catch block can access it
     let duplicate = false;
@@ -282,12 +282,13 @@ router.post('/orders', async (req, res) => {
         // Hold the service row until the debit and order commit. The
         // office switch and a simultaneous checkout are then ordered.
         const current = await client.query(
-          "SELECT type, engine_id, schedule FROM services WHERE id = $1 AND status = 'active' FOR SHARE",
+          "SELECT type, engine_id, schedule, manual_doc_count, documents_required FROM services WHERE id = $1 AND status = 'active' FOR SHARE",
           [service_id]);
         const latest = current.rows[0];
         if (!latest || !isManualOrderService(latest) || !serviceAcceptsNewWork(latest)) {
           throw Object.assign(new Error('SERVICE_CLOSED'), { statusCode: 403, schedule: latest?.schedule ?? null });
         }
+        validateDocuments(latest);
       }
       const offer = promo_code ? await promotions.quote(client, promo_code, req.user.id, service_id, eff.price, true) : null;
       const payable = offer ? offer.payable : eff.price;
@@ -327,6 +328,9 @@ router.post('/orders', async (req, res) => {
   } catch (e) {
     if (e.message === 'SERVICE_CLOSED' && e.statusCode === 403) {
       return res.status(403).json({ error: 'SERVICE_CLOSED', schedule: e.schedule });
+    }
+    if (e.message === 'MISSING_DOCUMENTS') {
+      return res.status(400).json({ error: 'MISSING_DOCUMENTS', missing: e.missing });
     }
     safeLog('[user] order create error:', e.message);
     if (e.statusCode) return res.status(e.statusCode).json({error:e.message});

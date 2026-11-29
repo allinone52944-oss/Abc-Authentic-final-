@@ -139,7 +139,7 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261128-4">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261122-4">
+<link rel="stylesheet" href="/css/manual-order.css?v=20261129-1">
 <script src="/js/promotions.js?v=20261111-2"></script>
 <script src="/js/service-navigation.js?v=20261128-3" defer></script>
 <script src="/js/sidebar-nav.js?v=20261128-3" defer></script>
@@ -171,6 +171,7 @@
     <div class="topbar">
       <div>
         <h2 id="orderWorkspaceTitle">নতুন অর্ডার</h2>
+        <a class="manual-history-link" id="jumpToServiceOrders" href="#serviceOrders" hidden>এই সেবায় আমার কাজ ↓</a>
         
       </div>
     </div>
@@ -208,7 +209,6 @@
       <ol class="manual-progress" aria-label="অর্ডারের ধাপ">
         <li id="orderInputStep" aria-current="step">তথ্য দিন</li>
         <li id="orderReviewStep">অর্ডার নিশ্চিত করুন</li>
-        <li>ডেলিভারি</li>
       </ol>
 
       <!-- Special instructions from admin -->
@@ -218,15 +218,15 @@
       </details>
 
       <section class="manual-section" aria-labelledby="detailsHeading">
-      <h3 id="detailsHeading" class="manual-heading"><span>১</span> প্রয়োজনীয় তথ্য</h3>
+      <h3 id="detailsHeading" class="manual-heading">প্রয়োজনীয় তথ্য</h3>
       <!-- Dynamic or fallback fields container -->
       <div id="fieldsContainer">
         <!-- Rendered dynamically -->
       </div>
 
       </section>
-      <section class="manual-section" aria-labelledby="documentsHeading">
-      <h3 id="documentsHeading" class="manual-heading"><span>২</span> ডকুমেন্ট</h3>
+      <section id="orderDocumentsSection" class="manual-section" aria-labelledby="documentsHeading" hidden>
+      <h3 id="documentsHeading" class="manual-heading">ডকুমেন্ট</h3>
       <!-- Named required documents (if defined by admin) -->
       <div id="namedDocs"></div>
 
@@ -246,12 +246,15 @@
       </div>
 
       </section>
-      <div class="field order-extra" style="margin-top:16px;">
+      <details class="manual-extras">
+        <summary>অতিরিক্ত নোট ও কুপন</summary>
+        <div class="field order-extra" style="margin-top:16px;">
         <label for="notes" style="font-size:13px;font-weight:600;color:#334155;">অতিরিক্ত নোট বা নির্দেশনা (ঐচ্ছিক)</label>
         <textarea id="notes" rows="3" placeholder="অর্ডারের বিষয়ে আপনার কোনো বিশেষ অনুরোধ বা নোট থাকলে এখানে লিখুন…"></textarea>
       </div>
 
       <div id="couponBox"><div id="couponCreditNote" style="display:none"></div><div id="promoCheckout"></div><p class="promo-muted">ব্যক্তিগত কুপন কোড আছে? <a href="/wallet.html#couponCard">ওয়ালেটে রিডিম করুন →</a></p></div>
+      </details>
 
       <div class="err" id="err" role="alert" style="display:none;margin-top:14px;padding:12px;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;color:#b91c1c;font-size:14px;"></div>
 
@@ -363,8 +366,10 @@ if(dropArea){
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 function fileTooBig(f){ return f && f.size > MAX_FILE_BYTES; }
 
+function orderNeedsDocuments() { return svc?.manual_doc_count !== 0; }
+
 function handleFileSelect(files){
-  if(!files) return;
+  if(!files || !orderNeedsDocuments()) return;
   for(let i=0; i<files.length; i++){
     if(fileTooBig(files[i])){
       ABC.showPageMsg('"' + files[i].name + '" ফাইলটি ১০ মেগাবাইটের বেশি — ছোট ফাইল দিন।', 'err');
@@ -586,6 +591,7 @@ async function init(){
     document.getElementById('backToOrderCatalog').href = catalog;
     document.getElementById('closedServiceCatalogLink').href = catalog;
     window.ServiceOrderPanel?.mount(svc);
+    document.getElementById('jumpToServiceOrders').hidden = document.getElementById('serviceOrders').hidden !== false;
     if (svc.open === false) { showClosedOrderService(); return; }
     svc.fields_required = safeArray(svc.fields_required);
     const svcPrice = Number(svc.price || 0);
@@ -645,13 +651,16 @@ async function init(){
     if(fields && fields.length > 0){
       // Admin configured structured fields — the fields ARE the guided
       // form; the free-text template is not shown here.
-      fieldsContainer.innerHTML = fields.map(f=>
-        '<div class="field" style="margin-bottom:14px;"><label style="font-size:13px;font-weight:600;color:#334155;display:block;margin-bottom:6px;">'+esc(f.label||f.name)+(f.required?' <span style="color:#ef4444;">*</span>':'')+'</label>'+
-        (f.type==='textarea'?
-          '<textarea data-field="'+esc(f.name)+'" placeholder="'+esc(f.placeholder||'')+'" rows="3" style="width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;"></textarea>':
-          '<input type="'+(f.type||'text')+'" data-field="'+esc(f.name)+'" placeholder="'+esc(f.placeholder||'')+'" style="width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;">')+
-        '</div>'
-      ).join('');
+      fieldsContainer.innerHTML = fields.map((f, index)=>{
+        const id = 'applicationField' + index;
+        const type = ['text', 'number', 'date', 'email', 'tel', 'time', 'datetime-local', 'url', 'textarea'].includes(f.type) ? f.type : 'text';
+        const attrs = ' id="' + id + '" data-field="' + esc(f.name) + '" placeholder="' +
+          esc(f.placeholder || '') + '"' + (f.required ? ' aria-required="true"' : '');
+        return '<div class="field"><label for="' + id + '">' + esc(f.label || f.name) +
+          (f.required ? ' <span style="color:#ef4444;">*</span>' : '') + '</label>' +
+          (type === 'textarea' ? '<textarea' + attrs + ' rows="3"></textarea>' :
+            '<input type="' + type + '"' + attrs + '>') + '</div>';
+      }).join('');
     } else {
       // Manual / General fallback: ONE guided form. The sample appears
       // once, as a read-only reference above the box; the box itself
@@ -675,7 +684,8 @@ async function init(){
     // and no *, and the backend skips them in the MISSING_DOCUMENTS check.
     const docName = d => (typeof d === 'string' ? d : (d && d.name) || '');
     const docRequired = d => !(d && typeof d === 'object' && d.required === false);
-    const docs = safeArray(svc.documents_required);
+    const docs = orderNeedsDocuments() ? safeArray(svc.documents_required) : [];
+    document.getElementById('orderDocumentsSection').hidden = !orderNeedsDocuments();
     const universalSec = document.getElementById('universalUploadSection');
 
     if(docs && docs.length > 0){
@@ -704,7 +714,7 @@ async function init(){
         ).join('');
     } else {
       // No specific documents configured by admin -> show universal multi-dropzone
-      if(universalSec) universalSec.style.display = 'block';
+      if(universalSec) universalSec.style.display = orderNeedsDocuments() ? 'block' : 'none';
       document.getElementById('namedDocs').innerHTML = '';
     }
   } catch(e) {
@@ -836,15 +846,16 @@ function collectOrder(){
     data._manual_form = manualVal;
   }
 
+  if (!orderNeedsDocuments()) return { data, orderDocs: [], files: [] };
+
   // Validate required documents if any
   const reqDocs = safeArray(svc.documents_required);
   if(reqDocs && reqDocs.length > 0){
     const missingDocs = [];
     reqDocs.forEach((doc, idx)=>{
       const inp = document.querySelector('[data-doc="' + idx + '"]');
-      if(!inp || !inp.files || !inp.files.length){
-        missingDocs.push(doc);
-      }
+      const name = typeof doc === 'string' ? doc : doc?.name;
+      if (name && doc?.required !== false && !inp?.files?.length) missingDocs.push(name);
     });
     if(missingDocs.length > 0){
       err.textContent = '⚠️ অনুগ্রহ করে আবশ্যক ডকুমেন্ট যুক্ত করুন: ' + missingDocs.join(', ');
@@ -907,7 +918,7 @@ function showReview(){
     : '<div style="padding:6px 0;color:#64748b;">কোনো ফাইল যুক্ত করা হয়নি</div>';
   document.getElementById('reviewBody').innerHTML =
     '<div style="margin-bottom:12px;"><div style="font-weight:700;margin-bottom:4px;">📋 তথ্য</div>' + infoRows + (notes ? '<div style="padding:6px 0;"><span style="color:#64748b;">নোট: </span>' + esc(notes) + '</div>' : '') + '</div>' +
-    '<div style="margin-bottom:12px;"><div style="font-weight:700;margin-bottom:4px;">📎 ফাইল (' + c.files.length + 'টি)</div>' + fileRows + '</div>' +
+    (orderNeedsDocuments() ? '<div style="margin-bottom:12px;"><div style="font-weight:700;margin-bottom:4px;">📎 ফাইল (' + c.files.length + 'টি)</div>' + fileRows + '</div>' : '') +
     '<div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;">' +
       '<div style="display:flex;justify-content:space-between;"><span>সেবার ফি</span><b>৳' + bnNum(price) + '</b></div>' +
       (sp.fromCredit ? '<div style="display:flex;justify-content:space-between;margin-top:4px;"><span>লকড ক্রেডিট থেকে</span><span>৳' + bnNum(sp.fromCredit) + '</span></div>' : '') +
@@ -1038,17 +1049,16 @@ async function submit(){
   // Gather all files to upload
   const uploadQueue = [];
 
-  // Named doc inputs
-  document.querySelectorAll('[data-doc]').forEach(inp=>{
-    if(inp.files && inp.files.length){
-      uploadQueue.push({ file: inp.files[0], docType: inp.dataset.doctype || 'ডকুমেন্ট' });
-    }
-  });
-
-  // Selected multi files
-  selectedFiles.forEach((file, idx)=>{
-    uploadQueue.push({ file, docType: 'সংযুক্ত ডকুমেন্ট ' + (idx + 1) });
-  });
+  if (orderDocs.length > 0 && (!Array.isArray(d.order.documents) || d.order.documents.length > 0)) {
+    document.querySelectorAll('[data-doc]').forEach(inp=>{
+      if (inp.files?.length) {
+        uploadQueue.push({ file: inp.files[0], docType: inp.dataset.doctype || 'ডকুমেন্ট' });
+      }
+    });
+    selectedFiles.forEach((file, idx)=>{
+      uploadQueue.push({ file, docType: 'সংযুক্ত ডকুমেন্ট ' + (idx + 1) });
+    });
+  }
 
   let uploadErrors = 0;
   if(uploadQueue.length > 0){

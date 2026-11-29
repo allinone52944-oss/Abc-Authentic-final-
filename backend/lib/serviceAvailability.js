@@ -32,4 +32,10 @@ function serviceAcceptsNewWork(service) {
   return serviceOpen(service.schedule);
 }
 
-module.exports = { isManualOrderService, serviceAcceptsNewWork };
+function manualDocumentCount(value) {
+  if (value === null || value === undefined || String(value).trim() === '') return 1;
+  const count = Number(value);
+  return Number.isInteger(count) ? Math.min(6, Math.max(0, count)) : 1;
+}
+
+module.exports = { isManualOrderService, serviceAcceptsNewWork, manualDocumentCount };

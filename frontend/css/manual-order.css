@@ -39,11 +39,11 @@
 .page-order-create .manual-progress [aria-current] { color: var(--layout-emerald); font-weight: 700; }
 .page-order-create :is(.manual-sample,#instWrap) summary { min-height: 44px; align-content: center; color: var(--layout-emerald); cursor: pointer; }
 .page-order-create .manual-sample .btn { margin-bottom: 12px; }
-.page-order-create .reviewing-order > :is(.manual-section,.order-extra,#instWrap,#couponBox) { display: none !important; }
+.page-order-create .reviewing-order > :is(.manual-section,.manual-extras,#instWrap) { display: none !important; }
 .page-order-create .back-nav, .page-order-create #newServiceOrder { text-decoration: none; }
 .page-order-create #newServiceOrder { margin-top: 12px; }
-.page-order-create .manual-section { padding-block: 24px; border-bottom: 1px solid var(--layout-line); }
-.page-order-create .manual-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; font-size: 18px; color: var(--layout-ink); }
+.page-order-create .manual-section { padding-block: 16px; border-bottom: 1px solid var(--layout-line); }
+.page-order-create .manual-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 18px; color: var(--layout-ink); }
 .page-order-create .manual-heading > span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--layout-emerald); color: var(--layout-light); font-size: 14px; }
 .page-order-create .multi-dropzone { border-color: var(--layout-line); border-radius: 8px; background: var(--layout-paper); }
 .page-order-create .multi-dropzone:hover { border-color: var(--layout-emerald); background: var(--layout-soft); }
@@ -60,3 +60,12 @@
   .page-order-create #reviewBox .btn { width: 100%; white-space: normal; }
   .page-order-create #universalUploadSection > label { flex-direction: column; align-items: flex-start; gap: 4px; }
 }
+
+.page-order-create :is(#orderDocumentsSection,.manual-history-link)[hidden] { display: none !important; }
+.page-order-create #orderWorkspaceTitle { margin: 0; }
+.page-order-create .topbar > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; width: 100%; justify-content: space-between; }
+.page-order-create .manual-history-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--layout-emerald); font-weight: 700; }
+.page-order-create .manual-extras { margin-top: 10px; }
+.page-order-create .manual-extras summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 700; color: var(--layout-emerald); }
+.page-order-create #fieldsContainer { display: grid; gap: 12px; }
+.page-order-create #fieldsContainer > .field { margin-bottom: 0 !important; }
