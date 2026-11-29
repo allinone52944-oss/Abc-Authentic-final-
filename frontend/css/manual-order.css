@@ -180,7 +180,9 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   gap: 10px 12px;
 }
+.page-order-create #signOrderInputs > .field { margin-bottom: 12px; }
 .page-order-create #signNumberFields .field { min-width: 0; margin: 0; }
+.page-order-create #signNumberHint:empty { display: none; }
 .page-order-create #signNumberHint { color: #07563e; }
 
 @media (max-width: 920px) {
