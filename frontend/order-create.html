@@ -139,7 +139,7 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261128-4">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261129-6">
+<link rel="stylesheet" href="/css/manual-order.css?v=20261129-7">
 <script src="/js/promotions.js?v=20261129-1"></script>
 <script src="/js/manual-birth-order.js?v=20261129-2"></script>
 <script src="/js/birth-inbox-form.js?v=20261129-1"></script>
@@ -169,6 +169,7 @@
   </div>
 
   <div class="main">
+    <div class="order-nav">
     <a class="back-nav" id="backToOrderCatalog" href="/services.html">← সেবার তালিকায় ফিরুন</a>
 
     <div class="topbar">
@@ -177,6 +178,7 @@
         <a class="manual-history-link" id="jumpToServiceOrders" href="#serviceOrders" hidden>এই সেবায় আমার কাজ ↓</a>
         
       </div>
+    </div>
     </div>
 
     <!-- Balance shortage warning -->
@@ -732,6 +734,7 @@ async function init(){
     }
     const d=await r.json();
     svc=d.service;
+    document.getElementById('manualOrderForm').classList.toggle('birth-order-workspace', Boolean(svc.manual_birth_gender));
     if(String(svc.engine_id || '').trim()){location.href='/service-detail.html?id='+encodeURIComponent(sid);return;}
     const catalog = '/services.html?' + new URLSearchParams({ category: svc.category_id || 'uncategorized' });
     document.getElementById('backToOrderCatalog').href = catalog;

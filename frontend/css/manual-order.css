@@ -4,9 +4,9 @@
   max-width: var(--order-width) !important;
   margin-inline: auto;
 }
-.page-order-create .main > .back-nav {
+.page-order-create .order-nav { max-width: var(--order-width); margin-inline: auto; }
+.page-order-create .order-nav > .back-nav {
   width: fit-content;
-  margin-inline-start: max(0px, calc((100% - var(--order-width)) / 2));
 }
 .page-order-create .topbar { border-bottom: 0 !important; padding-bottom: 0 !important; }
 .page-order-create .topbar > div {
@@ -224,4 +224,57 @@
 @media (max-width: 768px) {
   .page-order-create .order-review-actions { flex-direction: column; }
   .page-order-create .order-review-actions .btn { width: 100%; white-space: normal; }
+}
+
+.page-order-create:has(.birth-order-workspace) .order-nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0 8px;
+  margin-bottom: 8px;
+}
+.page-order-create:has(.birth-order-workspace) .order-nav > :is(.topbar,.back-nav) { margin: 0; }
+.page-order-create:has(.birth-order-workspace) .order-nav > .topbar { padding: 0 !important; }
+.page-order-create:has(.birth-order-workspace) .order-nav :is(.back-nav,.manual-history-link) { font-size: 14px; }
+.page-order-create:has(.birth-order-workspace) .order-nav > .back-nav { padding-inline: 6px; }
+.page-order-create:has(.birth-order-workspace) #orderWorkspaceTitle { display: none; }
+.page-order-create:has(.birth-order-workspace) #balWarning { margin-bottom: 10px; padding-block: 8px; }
+
+.page-order-create .main > .birth-order-workspace {
+  grid-template-columns: minmax(0,1fr);
+  gap: 8px;
+}
+.page-order-create .birth-order-workspace :is(.order-heading,.order-application,.order-meta) {
+  grid-column: 1;
+  grid-row: auto;
+}
+.page-order-create .birth-order-workspace .order-heading { padding-bottom: 8px; }
+.page-order-create .birth-order-workspace #svcName { font-size: clamp(26px, 3vw, 36px); }
+.page-order-create .birth-order-workspace .order-meta {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 20px;
+  padding: 8px 14px;
+  border-radius: 10px;
+}
+.page-order-create .birth-order-workspace #svcPrice { font-size: 21px; }
+.page-order-create .birth-order-workspace :is(#userBalSub,#feeBreakdown,.birth-rate-hint,.order-payment-note) {
+  margin: 0;
+}
+.page-order-create .birth-order-workspace :is(#feeBreakdown:empty,.birth-rate-hint[hidden]) { display: none; }
+.page-order-create .birth-order-workspace .order-payment-note { padding: 0; border: 0; }
+.page-order-create .birth-order-workspace .order-application { padding: clamp(12px, 2vw, 20px); }
+.page-order-create .birth-order-workspace .manual-progress { padding-bottom: 7px; }
+.page-order-create .birth-order-workspace:not(.reviewing-order) .manual-progress { display: none; }
+.page-order-create .birth-order-workspace .manual-section { padding-block: 10px 14px; }
+.page-order-create .birth-order-workspace .manual-heading { font-size: 21px; margin-bottom: 8px; }
+.page-order-create .birth-order-workspace .birth-form-group legend { font-size: 17px; }
+.page-order-create .birth-order-workspace #fieldsContainer .field label { font-size: 16px !important; }
+.page-order-create .birth-order-workspace #fieldsContainer [data-field] { font-size: 17px; }
+@media (max-width: 600px) {
+  .page-order-create .birth-order-workspace .order-meta { gap: 2px 12px; }
+  .page-order-create .birth-order-workspace .order-payment-note { flex-basis: 100%; }
 }
