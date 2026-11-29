@@ -109,6 +109,31 @@ describe('BD-X NID adapter', () => {
       .resolves.toMatchObject({ nameBn: identity.name, nationalId: identity.nationalId, dateOfBirth: identity.dateOfBirth });
   });
 
+  test('a verified response near the lookup deadline still gets its own portrait download window', async () => {
+    const lookup = new AbortController();
+    const media = new AbortController();
+    const timeout = jest.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+      if (ms === 12_000) return lookup.signal;
+      if (ms === 8_000) return media.signal;
+      throw new Error('Unexpected timeout');
+    });
+    const photo = 'https://apisheba.com/api-portal/images/sample-portrait.jpg';
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const fetchImpl = jest.fn().mockResolvedValueOnce(reply({ status: 'success', data: { ...identity, photo } }))
+      .mockImplementationOnce(async (url, { signal }) => {
+        lookup.abort();
+        signal.throwIfAborted();
+        return new Response(bytes, { headers: { 'Content-Type': 'image/jpeg' } });
+      });
+    try {
+      const result = await lookupBdxNid({ ...input, type: 'premium' }, fetchImpl);
+      expect(result.portrait).toEqual(bytes);
+      expect(fetchImpl.mock.calls[1][1].signal).toBe(media.signal);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   test.each([
     ['presentAddress', null],
     ['permanentAddress', {}],

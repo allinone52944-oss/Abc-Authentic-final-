@@ -6,6 +6,7 @@ const PATHS = new Map([
 ]);
 const PREMIUM_FALLBACK_PATH = '/api-portal/api/sv-copy.php';
 const REQUEST_TIMEOUT_MS = 12_000;
+const PORTRAIT_TIMEOUT_MS = 8_000;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_PORTRAIT_BYTES = 1024 * 1024;
 const PORTRAIT_ORIGIN = 'https://apisheba.com';
@@ -142,21 +143,18 @@ async function readBoundedBody(response, maxBytes) {
   return Buffer.concat(chunks, received);
 }
 
-async function fetchPortrait(value, fetchImpl, signal) {
-  if (typeof value !== 'string' || value.length > 256 || signal.aborted) return null;
+async function fetchPortrait(value, fetchImpl) {
+  if (typeof value !== 'string' || value.length > 256) return null;
   try {
     const url = new URL(value);
     if (url.origin !== PORTRAIT_ORIGIN || !PORTRAIT_PATH.test(url.pathname) ||
         url.username || url.password || url.search || url.hash) return null;
 
-    const portraitSignal = typeof AbortSignal.any === 'function'
-      ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
-      : signal;
     const response = await fetchImpl(url, {
       method: 'GET',
       headers: { Accept: 'image/jpeg', 'Cache-Control': 'no-store' },
       redirect: 'error',
-      signal: portraitSignal,
+      signal: AbortSignal.timeout(PORTRAIT_TIMEOUT_MS),
     });
     const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
     if (!response.ok || contentType !== 'image/jpeg') {
@@ -245,7 +243,8 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
     if (!response.ok && (response.status !== 404 || payload?.http_status !== 404)) throw providerError();
     const record = normalizeResult(payload, { type, nid, dob });
     const data = payload.response.data ?? payload.response;
-    const portrait = await fetchPortrait(data.photo, fetchImpl, signal);
+    // A verified result can arrive at the end of the lookup budget.
+    const portrait = await fetchPortrait(data.photo, fetchImpl);
     if (portrait) record.portrait = portrait;
     return record;
   } catch (e) {
