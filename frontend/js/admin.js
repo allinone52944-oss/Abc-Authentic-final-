@@ -973,6 +973,7 @@ const ORDER_LABELS_BN = {
 };
 
 TABS.orders = async () => {
+  const generation = _showGen;
   const _f = TABS._f || '';
   const _q = TABS._q || '';
   // Sidebar-unified orders (2026-11-03): the orders section is the
@@ -996,23 +997,17 @@ TABS.orders = async () => {
   if (_f) url += '&status=' + encodeURIComponent(_f);
   if (_q) url += '&q=' + encodeURIComponent(_q);
 
-  const [uniRes, statsRes, summaryRes] = await Promise.all([
-    ABC.api(url),
-    ABC.api('/admin/stats').catch(() => ({ ok: false })),
-    ((_type === 'manual' && !_q) ? ABC.api('/admin/manual-user-summary').catch(() => ({ ok: false })) : Promise.resolve(null))
-  ]);
-
+  const uniRes = await ABC.api(url);
   const d = await uniRes.json().catch(() => ({}));
-  if (!uniRes.ok) throw new Error(d.error && d.error !== 'FAILED' ? d.error : 'তালিকা লোড ব্যর্থ (সার্ভার সমস্যা)');
+  if (generation !== _showGen) return;
+  if (!uniRes.ok || !Array.isArray(d.rows)) throw new Error(d.error && d.error !== 'FAILED' ? d.error : 'তালিকা লোড ব্যর্থ (সার্ভার সমস্যা)');
   // Out-of-range page (rows deleted / transitioned away since the
   // page opened) steps back to the last real page instead of
   // rendering an empty out-of-range page.
-  const _rows = d.rows || [];
+  const _rows = d.rows;
   const _total = (d.total !== undefined && d.total !== null) ? Number(d.total) : _rows.length;
   const _pages = Math.max(1, (d.pages !== undefined && d.pages !== null) ? Number(d.pages) : Math.ceil(_total / 50));
   if (_page > _pages) { TABS._opage = _pages; return TABS.orders(); }
-  const stats = statsRes.ok ? await statsRes.json().catch(() => ({})) : {};
-  const summaryData = (summaryRes && summaryRes.ok) ? await summaryRes.json().catch(() => null) : null;
   TABS._unifiedRows = _rows;
   // Order-kind rows keep the legacy list too: findOrder() and the
   // order detail / pipeline actions read from it. service_label is
@@ -1024,55 +1019,47 @@ TABS.orders = async () => {
   // Selection is per rendered list: a new render (filter, search,
   // page, reload) starts with nothing selected.
   TABS._uniSelected = {};
-  // P2: the manual type-tab badge counts paid manual ORDERS (the
-  // tab's own rows), not the free submission queue. manual_new
-  // (submission queue) is left untouched for its other uses.
-  const pendingManual = Number(stats.orders_manual) || 0;
   const orderTypeTabs = [
-    { key: '', label: 'সব ধরন', icon: '📦' },
-    { key: 'auto', label: 'অটো সেবা', icon: '⚙️' },
-    { key: 'manual', label: 'ম্যানুয়াল আবেদন', icon: '📝' }
+    { key: 'manual', label: 'অর্ডার সেবা' },
+    { key: 'auto', label: 'স্বয়ংক্রিয় সেবা' },
+    { key: '', label: 'সব কাজ' }
   ];
 
   const statusList = [
-    { key: '', label: 'সব অর্ডার', count: stats.orders_total },
-    { key: 'new', label: 'নতুন', count: stats.orders_new },
-    { key: 'processing', label: 'প্রসেসিং', count: (stats.orders_processing !== undefined && stats.orders_processing !== null ? stats.orders_processing : stats.orders_active) },
-    { key: 'completed', label: 'সম্পন্ন', count: stats.orders_completed },
-    { key: 'delivered', label: 'ডেলিভার্ড', count: stats.orders_delivered },
-    { key: 'pending', label: 'অপেক্ষমান', count: stats.orders_pending },
-    { key: 'failed', label: 'ব্যর্থ', count: stats.orders_failed },
-    { key: 'cancelled', label: 'বাতিল', count: stats.orders_cancelled },
-    { key: 'refunded', label: 'রিফান্ডেড', count: stats.orders_refunded }
+    { key: '', label: 'সব অবস্থা' },
+    { key: 'new', label: 'নতুন' },
+    { key: 'processing', label: 'প্রসেসিং' },
+    { key: 'completed', label: 'সম্পন্ন' },
+    { key: 'delivered', label: 'ডেলিভারি হয়েছে' },
+    { key: 'pending', label: 'অপেক্ষমান' },
+    { key: 'failed', label: 'ব্যর্থ' },
+    { key: 'cancelled', label: 'বাতিল' },
+    { key: 'refunded', label: 'টাকা ফেরত হয়েছে' }
   ];
 
   const KIND_LABEL = { order: 'অর্ডার', delivery: 'ডেলিভারি', application: 'আবেদন' };
 
   let html = '<div class="adm-orders-wrap">' +
-    '<!-- Top Toolbar & Search -->' +
     '<div class="adm-orders-toolbar">' +
-      '<div class="adm-orders-type-switch" role="tablist" aria-label="অর্ডারের ধরন">' +
-        orderTypeTabs.map(t => '<button type="button" class="adm-type-tab' + (_type === t.key ? ' active' : '') + '" onclick="AdmOrders.filterType(\'' + t.key + '\')">' + t.icon + ' ' + esc(t.label) + (t.key === 'manual' && pendingManual > 0 ? '<span class="adm-type-count">' + bn(pendingManual) + '</span>' : '') + '</button>').join('') +
+      '<div class="adm-orders-type-switch" role="group" aria-label="সেবার ধরন">' +
+        orderTypeTabs.map(t => '<button type="button" class="adm-type-tab' + (_type === t.key ? ' active' : '') +
+          '" aria-pressed="' + (_type === t.key) + '" onclick="AdmOrders.filterType(\'' + t.key + '\')">' +
+          esc(t.label) + '</button>').join('') +
       '</div>' +
-      '<div class="adm-tabs-row">' +
-        statusList.map(s => {
-          const isActive = _f === s.key;
-          const countBadge = (s.count !== undefined && s.count !== null) ? '<span class="adm-tab-chip">' + bn(s.count) + '</span>' : '';
-          return '<button class="adm-tab-btn' + (isActive ? ' active' : '') + '" onclick="AdmOrders.filter(\'' + s.key + '\')">' +
-            esc(s.label) + countBadge + '</button>';
-        }).join('') +
-      '</div>' +
-      '<div style="display:flex;align-items:center;gap:8px;margin-left:auto;">' +
-        '<input type="text" id="admOrderSearch" class="adm-search-input" aria-label="অর্ডার খুঁজুন (নাম, মোবাইল, সার্ভিস বা অর্ডার নম্বর)" placeholder="🔍 গ্রাহকের নাম, মোবাইল, সার্ভিস বা অর্ডার নম্বর (#…) খুঁজুন..." value="' + esc(_q) + '" onkeydown="if(event.key===\'Enter\')AdmOrders.search(this.value)">' +
-        '<button class="mini-btn" onclick="AdmOrders.search(document.getElementById(\'admOrderSearch\').value)">খুঁজুন</button>' +
-        (_q ? '<button class="mini-btn danger" onclick="AdmOrders.clearSearch()">✕ ক্লিয়ার</button>' : '') +
+      '<div class="adm-order-filters">' +
+        '<label><span>অর্ডারের অবস্থা</span><select onchange="AdmOrders.filter(this.value)">' +
+          statusList.map(s => '<option value="' + s.key + '"' + (_f === s.key ? ' selected' : '') + '>' +
+            esc(s.label) + '</option>').join('') +
+        '</select></label>' +
+        '<form role="search" onsubmit="event.preventDefault();AdmOrders.search(this.elements.q.value)">' +
+          '<label for="admOrderSearch">কাজ খুঁজুন</label>' +
+          '<div><input type="search" name="q" id="admOrderSearch" class="adm-search-input" placeholder="নাম, ফোন, সেবা বা অর্ডার নম্বর" value="' + esc(_q) + '">' +
+          '<button type="submit" class="mini-btn">খুঁজুন</button>' +
+          (_q ? '<button type="button" class="mini-btn" onclick="AdmOrders.clearSearch()">মুছুন</button>' : '') + '</div>' +
+        '</form>' +
       '</div>' +
     '</div>' +
-    '<div style="font-size:11px;color:var(--text-muted);margin:6px 0 0;">ℹ️ ট্যাবের সংখ্যাগুলো মোট হিসাব — বর্তমান ফিল্টার/সার্চের নয়।</div>' +
-    // Status tabs apply to ORDER rows only (the endpoint already
-    // does this). In the manual view every shown row is an order
-    // row, so the note is unnecessary there.
-    (_type !== 'manual' ? '<div style="font-size:11px;color:var(--text-muted);margin:6px 0 0;">ℹ️ স্ট্যাটাস ফিল্টার শুধু অর্ডার সারির ক্ষেত্রে প্রযোজ্য — ডেলিভারি ও আবেদন সারি স্ট্যাটাস ফিল্টারে লুকায় না।</div>' : '') +
+    (_f && _type !== 'manual' ? '<small class="adm-order-filter-note">স্ট্যাটাস ফিল্টার শুধু অর্ডার সারির ক্ষেত্রে প্রযোজ্য।</small>' : '') +
 
     (function () {
       // User search total: display only — no button, no refund
@@ -1088,40 +1075,16 @@ TABS.orders = async () => {
         '</div></div>';
     })() +
 
-    (function () {
-      // P3 redesign: per-user manual summary, only on the manual
-      // filter with no search active. Read-only counts from the
-      // backend endpoint; never a charge or transaction.
-      if (_type !== 'manual' || _q) return '';
-      let inner = '<div style="font-size:15px;font-weight:700;margin-bottom:4px;">👥 ইউজারপ্রতি ম্যানুয়াল সারাংশ</div>' +
-        '<div class="s" style="margin-bottom:10px;">শুধু সম্পন্ন ও ডেলিভার্ড ম্যানুয়াল অর্ডার গোনা হয়েছে — নতুন, অপেক্ষমান, প্রসেসিং, ব্যর্থ, বাতিল ও রিফান্ডেড অর্ডার এই হিসাবে নেই।</div>';
-      if (!summaryData) {
-        inner += '<div class="s">সারাংশ লোড করা যায়নি — পেজ রিলোড করে আবার চেষ্টা করুন।</div>';
-      } else if (!summaryData.summary || !summaryData.summary.length) {
-        inner += '<div class="s">এখনো কোনো সম্পন্ন/ডেলিভার্ড ম্যানুয়াল অর্ডার নেই।</div>';
-      } else {
-        inner += '<div class="tw"><table><thead><tr><th>ইউজার</th><th>মোট অর্ডার</th><th>মোট টাকা</th></tr></thead><tbody>' +
-          summaryData.summary.map(u =>
-            '<tr><td>' + esc(u.user_name || 'গ্রাহক') + ' <span class="s">' + esc(u.user_phone || '') + '</span></td>' +
-            '<td>' + bn(u.manual_order_count) + 'টি</td>' +
-            '<td><span class="adm-price-badge">৳' + bn(u.manual_total) + '</span></td></tr>'
-          ).join('') + '</tbody></table></div>' +
-          '<div class="s" style="margin-top:8px;">মোট ' + bn(summaryData.total_users) + ' জন ইউজার' +
-          (summaryData.has_more ? ' · আরো ' + bn(summaryData.total_users - summaryData.shown) + ' জন ইউজার আছে — সেরা ৫০ জন দেখানো হচ্ছে' : '') + '</div>';
-      }
-      return '<div class="adm-table-card" style="margin-top:14px;">' + inner + '</div>';
-    })() +
-
     // Bulk bar: filled + shown by updateUniBulkBar() only while at
     // least one row is selected; hidden otherwise.
     '<div id="admUniBulkBar" style="display:none;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;padding:12px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;"></div>' +
 
     '<!-- Unified Table Card -->' +
-    '<div class="adm-table-card" style="margin-top:14px;">' +
+    '<div class="adm-table-card adm-order-list">' +
       '<div style="overflow-x:auto;">' +
-        '<table class="adm-table">' +
-          '<thead><tr>' +
-            '<th style="width:34px;"><input type="checkbox" id="admUniSelAll" aria-label="এই পেজের সব সারি বাছাই করুন" onclick="AdmOrders.toggleUniSelAll(this)"></th>' +
+        '<table class="adm-table" role="table" aria-label="অর্ডার ও প্রসেসিং">' +
+          '<thead role="rowgroup"><tr role="row">' +
+            '<th style="width:34px;"><input type="checkbox" id="admUniSelAll" aria-label="এই পেজের সব সারি বাছাই করুন" onclick="AdmOrders.toggleUniSelAll(this)"><label class="adm-order-select-label" for="admUniSelAll">এই পেজের সব বাছাই করুন</label></th>' +
             '<th>ধরন</th>' +
             '<th>অর্ডার ও গ্রাহক</th>' +
             '<th>সেবা</th>' +
@@ -1130,7 +1093,7 @@ TABS.orders = async () => {
             '<th>তারিখ ও সময়</th>' +
             '<th style="text-align:right;">অ্যাকশন</th>' +
           '</tr></thead>' +
-          '<tbody>';
+          '<tbody role="rowgroup">';
 
   if (!_rows.length) {
     html += '<tr><td colspan="8" style="text-align:center;padding:48px 20px;color:var(--text-muted);">' +
@@ -1142,8 +1105,9 @@ TABS.orders = async () => {
     for (const r of _rows) {
       const uName = r.user_name || 'গ্রাহক';
       const initials = uName.slice(0, 2).toUpperCase();
-      const stClass = 'st-' + (r.status || 'new');
-      const stText = STBN[r.status] || (r.status === 'success' ? 'সম্পন্ন' : (r.status || '—'));
+      const status = r.kind === 'delivery' ? r.auto_status : r.status;
+      const stClass = 'st-' + (Object.hasOwn(STBN, status) ? status : 'new');
+      const stText = STBN[status] || (status === 'success' ? 'সম্পন্ন' : (r.kind === 'application' ? 'জমা হয়েছে' : '—'));
       const priceHtml = (r.price === undefined || r.price === null)
         ? '<span style="color:var(--text-muted);">—</span>'
         : '<span class="adm-price-badge">৳' + bn(r.price) + '</span>';
@@ -1155,61 +1119,52 @@ TABS.orders = async () => {
         // instant-delivery records).
         let quickActionBtn = '';
         if (r.status === 'new' || r.status === 'pending') {
-          quickActionBtn = '<button class="btn-quick-primary" onclick="AdmOrders.startProcessing(\'' + r.id + '\', this)">▶️ গ্রহণ করুন</button>';
+          quickActionBtn = '<button class="btn-quick-primary" onclick="AdmOrders.startProcessing(\'' + r.id + '\', this)">গ্রহণ করুন</button>';
         } else if (r.status === 'processing') {
-          quickActionBtn = '<button class="btn-quick-success" onclick="AdmOrders.openQuickComplete(\'' + r.id + '\')">✅ সম্পন্ন ও ডেলিভারি</button>';
-        } else if (r.status === 'completed' && isEngineOrder(r)) {
-          quickActionBtn = '<span style="color:#059669;font-weight:700;font-size:11px;">⚡ ইঞ্জিনে ডেলিভার্ড</span>';
-        } else if (r.status === 'completed') {
-          quickActionBtn = '<button class="btn-quick-emerald" onclick="AdmOrders.markDelivered(\'' + r.id + '\', this)">🚀 ডেলিভার্ড করুন</button>';
-        } else if (r.status === 'delivered') {
-          quickActionBtn = '<span style="color:#059669;font-weight:700;font-size:11px;">✓ ডেলিভার্ড সম্পন্ন</span>';
-        } else if (r.status === 'cancelled' || r.status === 'failed') {
-          // Dead rows get a useful action — refund (backend guard
-          // answers ALREADY_REFUNDED in Bengali when money is back).
-          quickActionBtn = '<button class="mini-btn danger" onclick="AdmOrders.refundOrder(\'' + r.id + '\', this)">↩️ রিফান্ড</button>';
-        } else if (r.status === 'refunded') {
-          quickActionBtn = '<span style="color:#059669;font-weight:700;font-size:11px;">↩️ ফেরত সম্পন্ন</span>';
+          quickActionBtn = '<button class="btn-quick-success" onclick="AdmOrders.openQuickComplete(\'' + r.id + '\')">সম্পন্ন ও ডেলিভারি</button>';
+        } else if (r.status === 'completed' && !isEngineOrder(r)) {
+          quickActionBtn = '<button class="btn-quick-emerald" onclick="AdmOrders.markDelivered(\'' + r.id + '\', this)">ডেলিভারি দিন</button>';
         }
-        actionsHtml = '<div class="adm-action-grp" style="justify-content:flex-end;">' +
+        actionsHtml = '<div class="adm-action-grp adm-order-actions">' +
           quickActionBtn +
-          '<button class="adm-icon-btn" title="সম্পূর্ণ তথ্য পর্যালোচনা ও ডেলিভারি" aria-label="অর্ডারের বিস্তারিত দেখুন" onclick="AdmOrders.viewUnifiedOrder(\'' + r.id + '\')">👁️ বিস্তারিত</button>' +
-          '<button class="adm-icon-btn" title="গ্রাহকের সাথে সাপোর্ট চ্যাট" aria-label="গ্রাহকের সাথে সাপোর্ট চ্যাট" onclick="AdmOrders.supportForm(\'' + r.id + '\')">💬</button>' +
-          (['cancelled', 'refunded', 'failed'].includes(r.status)
-            ? '<button class="adm-icon-btn" title="বাতিল/ব্যর্থ/রিফান্ডেড অর্ডারে ডেলিভারি দেওয়া যায় না" aria-label="ডেলিভারি দেওয়া যায় না" disabled style="opacity:0.35;cursor:not-allowed;">📎</button>'
-            : '<button class="adm-icon-btn" title="ডেলিভারি ফাইল আপলোড" aria-label="ডেলিভারি ফাইল আপলোড" onclick="AdmOrders.deliForm(\'' + r.id + '\')">📎</button>') +
-          '<button class="adm-icon-btn danger" title="অর্ডার ডিলিট করুন" aria-label="অর্ডার ডিলিট করুন" onclick="AdmOrders.deleteOrder(\'' + r.id + '\')">🗑️</button>' +
+          '<button class="mini-btn" aria-label="অর্ডারের বিস্তারিত দেখুন" onclick="AdmOrders.viewUnifiedOrder(\'' + r.id + '\')">বিস্তারিত</button>' +
+          '<details class="adm-order-more"><summary>আরও</summary><div>' +
+          '<button class="mini-btn" onclick="AdmOrders.supportForm(\'' + r.id + '\')">গ্রাহকের সঙ্গে চ্যাট</button>' +
+          (['cancelled', 'refunded', 'failed'].includes(r.status) ? ''
+            : '<button class="mini-btn" onclick="AdmOrders.deliForm(\'' + r.id + '\')">ডেলিভারি ফাইল</button>') +
+          (['cancelled', 'failed'].includes(r.status)
+            ? '<button class="mini-btn" onclick="AdmOrders.refundOrder(\'' + r.id + '\', this)">রিফান্ড</button>' : '') +
+          '<button class="mini-btn danger" onclick="AdmOrders.deleteOrder(\'' + r.id + '\')">অর্ডার মুছুন</button>' +
+          '</div></details>' +
         '</div>';
       } else {
         // Instant-delivery records: only view + the same single
         // delete the old sections offered — no pipeline buttons.
         const delCall = r.kind === 'delivery' ? 'AdmOrders.deleteEngineJob' : 'AdmOrders.deleteBdrisApp';
-        actionsHtml = '<div class="adm-action-grp" style="justify-content:flex-end;">' +
-          (r.kind === 'delivery' ? (r.auto_status === 'failed'
-            ? '<span style="color:#dc2626;font-weight:700;font-size:11px;">⚡ অটো: ব্যর্থ</span>'
-            : '<span style="color:#059669;font-weight:700;font-size:11px;">⚡ অটো সম্পন্ন</span>') : '') +
-          (r.kind === 'delivery' && r.file_url ? '<button class="adm-icon-btn" title="গ্রাহক যে ফাইল পেয়েছে" aria-label="ফাইল" onclick="AdmOrders.openEngineFile(\'' + r.id + '\')">📄</button>' : '') +
-          '<button class="adm-icon-btn" title="বিস্তারিত দেখুন" aria-label="বিস্তারিত দেখুন" onclick="AdmOrders.viewUnifiedRecord(\'' + r.kind + '\',\'' + r.id + '\')">👁️ দেখুন</button>' +
-          '<button class="adm-icon-btn danger" title="ডিলিট করুন" aria-label="ডিলিট করুন" onclick="' + delCall + '(\'' + r.id + '\')">🗑️</button>' +
+        actionsHtml = '<div class="adm-action-grp adm-order-actions">' +
+          (r.kind === 'delivery' && r.file_url ? '<button class="mini-btn" onclick="AdmOrders.openEngineFile(\'' + r.id + '\')">ফাইল</button>' : '') +
+          '<button class="mini-btn" onclick="AdmOrders.viewUnifiedRecord(\'' + r.kind + '\',\'' + r.id + '\')">বিস্তারিত</button>' +
+          '<details class="adm-order-more"><summary>আরও</summary><div>' +
+          '<button class="mini-btn danger" onclick="' + delCall + '(\'' + r.id + '\')">রেকর্ড মুছুন</button></div></details>' +
         '</div>';
       }
 
-      html += '<tr>' +
-        '<td><input type="checkbox" class="adm-uni-rowcb" data-kind="' + esc(r.kind) + '" data-id="' + esc(String(r.id)) + '" aria-label="সারি বাছাই করুন" onclick="AdmOrders.toggleUniSel(this)"></td>' +
-        '<td><span style="font-size:12px;font-weight:700;white-space:nowrap;">' + esc(KIND_LABEL[r.kind] || r.kind) + '</span></td>' +
-        '<td>' +
+      html += '<tr class="adm-order-row" role="row">' +
+        '<td role="cell"><input type="checkbox" class="adm-uni-rowcb" data-kind="' + esc(r.kind) + '" data-id="' + esc(String(r.id)) + '" aria-label="সারি বাছাই করুন" onclick="AdmOrders.toggleUniSel(this)"></td>' +
+        '<td role="cell" data-label="ধরন"><span>' + esc(KIND_LABEL[r.kind] || r.kind) + '</span></td>' +
+        '<td role="cell">' +
           '<div class="adm-user-cell">' +
             '<div class="adm-user-avatar">' + esc(initials) + '</div>' +
             '<div>' +
               '<div class="adm-user-name">' + esc(uName) + '</div>' +
               '<div class="adm-user-phone">' +
                 '<span>📞 <a href="tel:' + esc(r.user_phone) + '" style="color:inherit;text-decoration:none;">' + esc(r.user_phone) + '</a></span>' +
-                '<span class="adm-order-tag" style="cursor:pointer;" title="অর্ডার নম্বর কপি করতে ক্লিক করুন" onclick="AdmOrders.copyVal(\'#' + esc(String(r.id).slice(0, 8)) + '\')">#' + esc(String(r.id).slice(0, 8)) + '</span>' +
+                '<button type="button" class="adm-order-tag" aria-label="অর্ডার নম্বর কপি করুন" onclick="AdmOrders.copyVal(\'#' + esc(String(r.id).slice(0, 8)) + '\')">#' + esc(String(r.id).slice(0, 8)) + '</button>' +
               '</div>' +
             '</div>' +
           '</div>' +
         '</td>' +
-        '<td>' +
+        '<td role="cell">' +
           '<div class="adm-svc-title">' + esc(r.service_label || 'সেবা') + '</div>' +
           // Restored from the old orders list (unified row contract
           // now carries these on ORDER rows only — never invented
@@ -1223,18 +1178,18 @@ TABS.orders = async () => {
             '</div>'
             : '') +
         '</td>' +
-        '<td>' + priceHtml +
+        '<td role="cell" data-label="মূল্য">' + priceHtml +
           (r.kind === 'order' && r.refund_balance !== undefined && r.refund_balance !== null
             ? '<div style="font-size:11px;color:#059669;font-weight:700;margin-top:2px;">↩️ ' + (Number(r.refund_balance) > 0 ? ('ফেরত ৳' + bn(r.refund_balance)) : 'ফেরত দেওয়া হয়েছে (ক্রেডিটে)') + (r.refund_at ? ' · ' + new Date(r.refund_at).toLocaleDateString('bn-BD') : '') + '</div>'
             : '') + '</td>' +
-        '<td>' +
+        '<td role="cell" data-label="অবস্থা">' +
           '<span class="st-badge ' + stClass + '">' + esc(stText) + '</span>' +
         '</td>' +
-        '<td>' +
+        '<td role="cell" data-label="জমা">' +
           '<div style="font-size:12px;font-weight:600;color:var(--text-main);">' + dhDate(r.created_at) + '</div>' +
           '<div style="font-size:11px;color:var(--text-muted);">' + dhTime(r.created_at) + '</div>' +
         '</td>' +
-        '<td>' + actionsHtml + '</td>' +
+        '<td role="cell">' + actionsHtml + '</td>' +
       '</tr>';
     }
   }
@@ -1250,7 +1205,10 @@ TABS.orders = async () => {
     '<span style="display:flex;gap:8px;">' +
       (curPage > 1 ? '<button class="mini-btn" onclick="AdmOrders.page(' + (curPage - 1) + ')">← আগের পেজ</button>' : '') +
       (curPage < _pages ? '<button class="mini-btn" onclick="AdmOrders.page(' + (curPage + 1) + ')">পরের পেজ →</button>' : '') +
-    '</span></div>';
+    '</span></div>' +
+    (_type === 'manual' && !_q
+      ? '<details class="adm-table-card adm-order-summary" ontoggle="if(this.open)AdmOrders.loadManualSummary(this)"><summary>গ্রাহকভিত্তিক অর্ডারের হিসাব</summary><div data-manual-summary></div></details>'
+      : '');
   content.innerHTML = html;
   // P2: restore the pre-render scroll position on re-renders so an
   // action does not throw the admin back to the top of the list.
@@ -1258,6 +1216,31 @@ TABS.orders = async () => {
 };
 
 window.AdmOrders = {
+  async loadManualSummary(panel) {
+    if (panel.dataset.summaryState) return;
+    const body = panel.querySelector('[data-manual-summary]');
+    panel.dataset.summaryState = 'loading';
+    body.textContent = 'হিসাব লোড হচ্ছে…';
+    try {
+      const response = await ABC.api('/admin/manual-user-summary');
+      const data = await response.json();
+      if (!response.ok || !Array.isArray(data.summary)) throw new Error();
+      const table = data.summary.length
+        ? '<div class="tw"><table><thead><tr><th>গ্রাহক</th><th>মোট অর্ডার</th><th>মোট টাকা</th></tr></thead><tbody>' +
+          data.summary.map(user =>
+            '<tr><td>' + esc(user.user_name || 'গ্রাহক') + ' <span class="s">' + esc(user.user_phone || '') +
+            '</span></td><td>' + bn(user.manual_order_count) + 'টি</td><td>৳' + bn(user.manual_total) + '</td></tr>'
+          ).join('') + '</tbody></table></div><p>মোট ' + bn(data.total_users) + ' জন গ্রাহক' +
+          (data.has_more ? ' · প্রথম ' + bn(data.shown) + ' জন দেখানো হচ্ছে' : '') + '</p>'
+        : '<p>এখনো সম্পন্ন বা ডেলিভারি দেওয়া অর্ডার নেই।</p>';
+      body.innerHTML = '<p>সম্পন্ন ও ডেলিভারি দেওয়া অর্ডারের হিসাব। নতুন, অপেক্ষমান, প্রসেসিং, ব্যর্থ, বাতিল ও রিফান্ডেড সারি এখানে ধরা হয়নি।</p>' + table;
+      panel.dataset.summaryState = 'loaded';
+    } catch (_) {
+      delete panel.dataset.summaryState;
+      body.innerHTML = '<p role="status">হিসাব আনা যায়নি।</p><button type="button" class="mini-btn">আবার চেষ্টা করুন</button>';
+      body.querySelector('button').onclick = () => this.loadManualSummary(panel);
+    }
+  },
   // P1 premium gaps: busy state — returns false when the button is
   // already busy (caller must abort); restores the old label after.
   _setBusy(btn, on, busyText) {
@@ -2395,7 +2378,6 @@ window.AdmOrders = {
         '</div>' +
         '<div style="text-align:right;">' +
           '<div class="adm-price-badge" style="font-size:16px;padding:4px 14px;">৳' + bn(o.price) + '</div>' +
-          '<div style="margin-top:6px;"><button class="mini-btn" onclick="AdmOrders.copyData()">📋 সব তথ্য কপি</button></div>' +
         '</div>' +
       '</div>' +
 
@@ -2419,20 +2401,15 @@ window.AdmOrders = {
       '</div>' +
 
       '<!-- Admin Notes -->' +
-      '<div style="margin-top:20px;background:#f8fafc;padding:14px;border-radius:8px;border:1px solid var(--border-light);">' +
-        '<div style="font-weight:700;font-size:13px;margin-bottom:6px;color:var(--text-main);">👨‍💼 এডমিন ইন্টারনাল নোট (শুধুমাত্র এডমিনদের জন্য দৃশ্যমান):</div>' +
-        '<div style="display:flex;gap:6px;">' +
+      '<details class="adm-order-extra"><summary>অ্যাডমিন নোট</summary>' +
+        '<div class="adm-order-inline-form">' +
           '<input type="text" id="admOrderNoteInput" aria-label="এডমিন ইন্টারনাল নোট" value="' + esc(o.admin_note || '') + '" placeholder="এখানে ইন্টারনাল নোট লিখুন..." style="flex:1;font-size:12px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;">' +
           '<button class="mini-btn ok" style="padding:8px 14px;font-size:12px;" onclick="AdmOrders.saveAdminNote(\'' + o.id + '\', this)">💾 নোট সংরক্ষণ</button>' +
         '</div>' +
-      '</div>' +
+      '</details>' +
 
       '<!-- Customer Support & Live Messaging (Phase 3) -->' +
-      '<div style="margin-top:18px;background:#fff;border:1px solid #bfdbfe;border-radius:10px;padding:16px;">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
-          '<div style="font-weight:800;font-size:13px;color:var(--primary-800);">💬 কাস্টমার সাপোর্ট ও লাইভ চ্যাট মেসেজ</div>' +
-          '<span class="st-badge st-processing">সরাসরি যোগাযোগ</span>' +
-        '</div>' +
+      '<details class="adm-order-extra"><summary>গ্রাহকের সঙ্গে চ্যাট</summary>' +
         '<div style="margin-bottom:8px;">' +
           '<div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">⚡ দ্রুত রেডিমেড টেমপ্লেট পাঠান (১-ক্লিক):</div>' +
           // P2: templates come from the server (/admin/support-
@@ -2450,14 +2427,14 @@ window.AdmOrders = {
         '<div id="admOrderChatThread_' + o.id + '" class="adm-chat-thread">' +
           '<div style="font-size:11px;color:var(--text-muted);text-align:center;padding:10px;">মেসেজ লোড হচ্ছে...</div>' +
         '</div>' +
-        '<div style="display:flex;gap:8px;margin-top:10px;">' +
+        '<div class="adm-order-inline-form">' +
           '<input type="text" id="admInModalSupMsg_' + o.id + '" aria-label="গ্রাহককে সরাসরি মেসেজ লিখুন" placeholder="গ্রাহককে সরাসরি মেসেজ লিখুন..." style="flex:1;font-size:12px;padding:8px 12px;border:1px solid #cbd5e1;border-radius:7px;" onkeydown="if(event.key===\'Enter\') AdmOrders.sendInModalSupport(\'' + o.id + '\')">' +
           '<button class="btn-quick-primary" style="padding:8px 16px;font-size:12px;" onclick="AdmOrders.sendInModalSupport(\'' + o.id + '\')">পাঠান ➤</button>' +
         '</div>' +
-      '</div>' +
+      '</details>' +
 
       '<!-- Order Status Timeline & Audit Trail (Phase 3) -->' +
-      '<div class="adm-timeline-box" style="margin-top:18px;">' +
+      '<details class="adm-order-extra"><summary>অর্ডারের ইতিহাস</summary><div class="adm-timeline-box">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;">' +
           '<div style="font-weight:800;font-size:13px;color:var(--primary-800);">📜 অর্ডার স্ট্যাটাস ও অডিট হিস্ট্রি টাইমলাইন</div>' +
           '<button class="mini-btn" onclick="AdmOrders.loadHistory(\'' + o.id + '\')">🔄 রিফ্রেশ</button>' +
@@ -2465,7 +2442,7 @@ window.AdmOrders = {
         '<div id="admOrderTimeline_' + o.id + '" class="adm-timeline-list">' +
           '<div style="font-size:11px;color:var(--text-muted);">হিস্ট্রি লোড হচ্ছে...</div>' +
         '</div>' +
-      '</div>' +
+      '</div></details>' +
 
       '<div style="margin-top:20px;display:flex;justify-content:space-between;align-items:center;">' +
         '<button class="mini-btn danger" onclick="AdmOrders.deleteOrder(\'' + o.id + '\', \'' + _detailBack + '\')">🗑️ এই অর্ডারটি মুছে ফেলুন</button>' +
@@ -2473,7 +2450,7 @@ window.AdmOrders = {
       '</div>' +
     '</div>';
 
-    modal('📦 অর্ডার প্রসেসিং ও ডেলিভারি হাব - #' + esc(String(o.id).slice(0, 8)), bodyHtml);
+    modal('অর্ডার #' + esc(String(o.id).slice(0, 8)), bodyHtml);
     window._modalDeliFile = null;
     setTimeout(() => {
       AdmOrders.loadHistory(o.id);
