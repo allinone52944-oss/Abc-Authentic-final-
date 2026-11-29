@@ -28,6 +28,44 @@ describe('auth gate', () => {
   });
 });
 
+describe('combined birth service settings', () => {
+  const male = { id:'birth-male', name:'Boy', name_bn:'ছেলে', manual_birth_gender:'male', type:'manual', status:'active', price:1000 };
+  const female = { id:'birth-female', name:'Girl', name_bn:'মেয়ে', manual_birth_gender:'female', type:'manual', status:'active', price:1250, schedule:{order_intake_open:false} };
+
+  test('the admin catalog has one card containing both fee and availability settings', async () => {
+    db.__routeQuery([['FROM services s LEFT JOIN', {rows:[male,female]}]]);
+    const result = await withAdmin(request(app()).get('/api/admin/services?view=catalog')).expect(200);
+    expect(result.body.services).toHaveLength(1);
+    expect(result.body.services[0]).toMatchObject({ id:male.id, name_bn:'নতুন জন্ম নিবন্ধন', birth_options:{
+      male:{price:1000,orders_open:true},female:{price:1250,orders_open:false},
+    }});
+  });
+
+  test('one save sets both fees and applies the intake change to the correct option', async () => {
+    db.__routeQuery([['ORDER BY id FOR UPDATE', {rows:[female,male]}]]);
+    const options={
+      male:{price:1100,doc_count:0,documents:[],open:null},
+      female:{price:1300,doc_count:1,documents:['Sample'],open:true,rates:{range:1500}},
+    };
+    await withAdmin(request(app()).put('/api/admin/services/' + male.id + '/birth-options')).send({options}).expect(200);
+    const updates = db.__client.query.mock.calls.filter(([sql])=>sql.includes('UPDATE services SET price'));
+    expect(updates.map(([,params])=>params)).toEqual([
+      [1300,'["Sample"]',1,true,'{"range":1500}',female.id],
+      [1100,'[]',0,null,null,male.id],
+    ]);
+  });
+
+  test('the old girl service cannot be deleted even if it has no orders', async () => {
+    db.__routeQuery([
+      ['COUNT(*) AS c FROM orders', {rows:[{c:'0'}]}],
+      ['DELETE FROM services WHERE id', (sql)=>{expect(sql).toContain('manual_birth_gender IS NULL');return {rows:[]};}],
+      ['manual_birth_gender IS NOT NULL', {rows:[{exists:1}]}],
+    ]);
+    const result=await withAdmin(request(app()).delete('/api/admin/services/'+female.id+'?confirm=yes')).expect(409);
+    expect(result.body.error).toBe('MANAGED_BIRTH_SERVICE');
+  });
+});
+
 describe('users', () => {
   test('GET /users/:id: single user fetch by id → 200 or 404', async () => {
     db.__routeQuery([

@@ -310,10 +310,13 @@ router.post('/orders', async (req, res) => {
       if (manualOrder) {
         // Hold the service row until the debit and order commit. The
         // office switch and a simultaneous checkout are then ordered.
-        const current = await client.query(
-          "SELECT type, engine_id, schedule, manual_doc_count, documents_required, price, manual_birth_gender, manual_birth_rates, manual_order_kind FROM services WHERE id = $1 AND status = 'active' FOR SHARE",
-          [service_id]);
-        const latest = current.rows[0];
+        const birthRows = manualBirthOrder.applies(service)
+          ? await manualBirthOrder.services(client, req.user.id, true) : null;
+        const latest = birthRows
+          ? birthRows.find(row => row.id === service_id && row.status === 'active')
+          : (await client.query(
+            "SELECT type, engine_id, schedule, manual_doc_count, documents_required, price, manual_birth_gender, manual_birth_rates, manual_order_kind FROM services WHERE id = $1 AND status = 'active' FOR SHARE",
+            [service_id])).rows[0];
         if (!latest || !isManualOrderService(latest) || (!manualBirthOrder.applies(latest) && !serviceAcceptsNewWork(latest))) {
           throw Object.assign(new Error('SERVICE_CLOSED'), { statusCode: 403, schedule: latest?.schedule ?? null });
         }
@@ -322,15 +325,15 @@ router.post('/orders', async (req, res) => {
           if (validated.error) throw Object.assign(new Error(validated.error), { statusCode: 400 });
           orderData = validated.data;
         }
-        if (manualBirthOrder.applies(latest)) {
-          fulfillmentService = manualBirthOrder.variant(await manualBirthOrder.services(client, req.user.id, true), data);
+        if (birthRows) {
+          fulfillmentService = manualBirthOrder.variant(birthRows, data);
           basePrice = manualBirthOrder.rate(fulfillmentService, data.birth_date);
           if (typeof expected_payable !== 'number') promotions.fail('PRICE_CHANGED', 409);
           const missing = manualBirthOrder.fields.find(f =>
             f.required && (typeof data?.[f.name] !== 'string' || !data[f.name].trim()));
           if (missing) throw Object.assign(new Error('MISSING_BIRTH_FIELD'), { field: missing.name });
         }
-        validateDocuments(manualBirthOrder.applies(latest) ? fulfillmentService : latest);
+        validateDocuments(birthRows ? fulfillmentService : latest);
       }
       const fulfillmentId = fulfillmentService.id || service_id;
       const offer = promo_code ? await promotions.quote(client, promo_code, req.user.id, fulfillmentId, basePrice, true) : null;

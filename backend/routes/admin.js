@@ -1779,9 +1779,17 @@ router.get('/services', async (req, res) => {
       `SELECT s.*, sc.name AS category_name, sc.name_bn AS category_name_bn, sc.icon AS category_icon
        FROM services s LEFT JOIN service_categories sc ON sc.id = s.category_id
        ORDER BY s.serial ASC, s.created_at ASC`);
-    res.json({ services: rows.rows.map(service => isManualOrderService(service)
+    const services = rows.rows.map(service => isManualOrderService(service)
       ? { ...service, orders_open: service.status === 'active' && serviceAcceptsNewWork(service) }
-      : service) });
+      : service);
+    const male = services.find(service => manualBirthOrder.applies(service) && service.manual_birth_gender === 'male');
+    const female = services.find(service => manualBirthOrder.applies(service) && service.manual_birth_gender === 'female');
+    res.json({ services: req.query.view === 'catalog' && male && female
+      ? services.filter(service => service.id !== female.id).map(service => service.id === male.id
+        ? { ...service, name: manualBirthOrder.catalogName, name_bn: manualBirthOrder.catalogName,
+            birth_options: { male, female } }
+        : service)
+      : services });
   } catch (e) {
     safeLog('[admin] services list error:', e.message);
     res.status(500).json({ error: 'FAILED' });
@@ -1882,6 +1890,48 @@ router.put('/services/:id/order-availability', async (req, res) => {
   }
 });
 
+router.put('/services/:id/birth-options', async (req, res) => {
+  try {
+    const options = req.body?.options;
+    const rates = validateRates(options?.female?.rates);
+    const validOption = option => option && typeof option.price === 'number'
+      && validateRates({ range: option.price })
+      && (option.open === null || typeof option.open === 'boolean')
+      && Number.isInteger(option.doc_count) && option.doc_count >= 0 && option.doc_count <= 6
+      && Array.isArray(option.documents);
+    if (!rates || !validOption(options?.male) || !validOption(options?.female)) {
+      return res.status(400).json({ error: 'INVALID_BIRTH_OPTIONS' });
+    }
+    const found = await db.withTransaction(async client => {
+      const { rows } = await client.query(
+        "SELECT id, manual_birth_gender FROM services WHERE manual_birth_gender IN ('male','female') AND type='manual' AND NULLIF(BTRIM(engine_id), '') IS NULL ORDER BY id FOR UPDATE"
+      );
+      if (rows.length !== 2 || !rows.some(row => row.id === req.params.id && row.manual_birth_gender === 'male')) return false;
+      for (const row of rows) {
+        const option = options[row.manual_birth_gender];
+        await client.query(
+          `UPDATE services SET price=$1, documents_required=$2, manual_doc_count=$3,
+             schedule=CASE WHEN $4::boolean IS NULL THEN schedule ELSE
+               jsonb_set(CASE WHEN jsonb_typeof(schedule)='object' THEN schedule ELSE '{}'::jsonb END,
+                 '{order_intake_open}', to_jsonb($4::boolean)) END,
+             status=CASE WHEN $4::boolean THEN 'active' ELSE status END,
+             manual_birth_rates=COALESCE($5::jsonb, manual_birth_rates), updated_at=NOW()
+           WHERE id=$6`,
+          [option.price, JSON.stringify(option.documents), option.doc_count, option.open,
+            row.manual_birth_gender === 'female' ? JSON.stringify(rates) : null, row.id]
+        );
+      }
+      return true;
+    });
+    if (!found) return res.status(404).json({ error: 'BIRTH_OPTIONS_NOT_FOUND' });
+    await logActivity(req.user.id, 'service.birth_options', { service_id:req.params.id });
+    res.json({ ok:true });
+  } catch (e) {
+    safeLog('[admin] birth order options error:', e.message);
+    res.status(500).json({ error:'UPDATE_FAILED' });
+  }
+});
+
 router.put('/services/:id', async (req, res) => {
   try {
     const { name, name_bn, type, price, status, documents_required, fields_required, schedule, rules_text, engine_id, category_id, manual_instructions, manual_sample, manual_doc_count, manual_birth_rates } = req.body || {};
@@ -1969,8 +2019,12 @@ router.delete('/services/:id', async (req, res) => {
         message: 'এই সার্ভিসে অর্ডার আছে — আগে সার্ভিসটি নিষ্ক্রিয় (inactive) করুন',
       });
     }
-    const r = await db.query('DELETE FROM services WHERE id = $1 RETURNING id, name', [req.params.id]);
-    if (!r.rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
+    const r = await db.query('DELETE FROM services WHERE id = $1 AND manual_birth_gender IS NULL RETURNING id, name', [req.params.id]);
+    if (!r.rows.length) {
+      const birth = await db.query('SELECT 1 FROM services WHERE id = $1 AND manual_birth_gender IS NOT NULL', [req.params.id]);
+      if (birth.rows.length) return res.status(409).json({ error:'MANAGED_BIRTH_SERVICE' });
+      return res.status(404).json({ error: 'NOT_FOUND' });
+    }
     await logActivity(req.user.id, 'service.delete', { service_id: req.params.id, name: r.rows[0].name });
     res.json({ ok: true });
   } catch (e) {

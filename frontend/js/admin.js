@@ -3030,7 +3030,7 @@ function catOptions(selected) {
    ============================================================ */
 TABS.services = async () => {
   await loadCats();
-  const r = await ABC.api('/admin/services');
+  const r = await ABC.api('/admin/services?view=catalog');
   const d = await r.json();
   const allServices = d.services || [];
   const cats = catCache || [];
@@ -3224,25 +3224,30 @@ TABS.services = async () => {
                   (s.name_bn && s.name && s.name_bn !== s.name ? '<small style="color:#64748b;font-size:12px;">' + esc(s.name) + '</small>' : '') +
                 '</div>' +
               '</div>' +
-              '<span style="font-size:16px;font-weight:800;color:var(--primary-700);white-space:nowrap;">৳' + bn(s.price) + '</span>' +
+              '<span style="font-size:16px;font-weight:800;color:var(--primary-700);white-space:nowrap;">' +
+                (s.birth_options ? 'ছেলে ও মেয়ে' : '৳' + bn(s.price)) + '</span>' +
             '</div>' +
 
             '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0;">' +
               '<span class="badge" style="background:' + (isManual ? '#eff6ff;color:#1e40af;border:1px solid #bfdbfe;' : '#f5f3ff;color:#6b21a8;border:1px solid #ddd6fe;') + '">' + (isManual ? '📝 ম্যানুয়াল' : '⚡ অটোমেটেড') + '</span>' +
-              (isOrderService ? orderSwitch : statusButton) +
+              (s.birth_options ? ['male','female'].map(key => {
+                const option = s.birth_options[key];
+                return '<span class="badge">' + (key === 'male' ? 'ছেলে' : 'মেয়ে') + ' ৳' + bn(option.price) +
+                  ' · ' + (option.orders_open ? 'চালু' : 'বন্ধ') + '</span>';
+              }).join('') : isOrderService ? orderSwitch : statusButton) +
               '<span class="badge" style="background:#f8fafc;color:#475569;border:1px solid #e2e8f0;">' + esc(catIcon) + ' ' + esc(catName) + '</span>' +
               (s.engine_id ? '<span class="badge" style="background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;">🔌 ' + esc(s.engine_id) + '</span>' : '') +
             '</div>' +
 
-            (isManual ? '<div style="font-size:12px;color:#64748b;margin-bottom:6px;">📎 ডকুমেন্ট সেটিং: <b>' + (Number(s.manual_doc_count) === 0 ? 'লাগবে না' : bn(s.manual_doc_count ?? 1) + 'টি') + '</b></div>' : '') +
-            (s.documents_required && s.documents_required.length && (!isManual || Number(s.manual_doc_count) !== 0) ? '<div style="font-size:11px;color:#64748b;margin-bottom:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📄 ডকুমেন্ট: ' + esc(s.documents_required.map(docLabel).join(', ')) + '</div>' : '') +
+            (isManual && !s.birth_options ? '<div style="font-size:12px;color:#64748b;margin-bottom:6px;">📎 ডকুমেন্ট সেটিং: <b>' + (Number(s.manual_doc_count) === 0 ? 'লাগবে না' : bn(s.manual_doc_count ?? 1) + 'টি') + '</b></div>' : '') +
+            (!s.birth_options && s.documents_required && s.documents_required.length && (!isManual || Number(s.manual_doc_count) !== 0) ? '<div style="font-size:11px;color:#64748b;margin-bottom:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📄 ডকুমেন্ট: ' + esc(s.documents_required.map(docLabel).join(', ')) + '</div>' : '') +
           '</div>' +
 
           '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-top:1px solid #f1f5f9;padding-top:12px;margin-top:10px;">' +
-            '<button class="mini-btn" onclick="AdmSvc.edit(\'' + s.id + '\')" style="flex:1;min-width:60px;">✏️ এডিট</button>' +
-            '<button class="mini-btn" onclick="AdmSvc.duplicate(\'' + s.id + '\')" title="এই সেবার হুবহু কপি তৈরি করুন" style="flex:1;min-width:65px;">📋 ডুপ্লিকেট</button>' +
+            '<button class="mini-btn" onclick="AdmSvc.edit(\'' + s.id + '\')" style="flex:1;min-width:60px;">' + (s.birth_options ? 'ফি ও অর্ডার সেটিং' : '✏️ এডিট') + '</button>' +
+            (s.birth_options ? '' : '<button class="mini-btn" onclick="AdmSvc.duplicate(\'' + s.id + '\')" title="এই সেবার হুবহু কপি তৈরি করুন" style="flex:1;min-width:65px;">📋 ডুপ্লিকেট</button>') +
             (isOrderService ? '' : statusButton) +
-            '<button class="mini-btn danger" onclick="AdmSvc.del(\'' + s.id + '\')" style="padding:6px 10px;" title="ডিলিট">🗑️</button>' +
+            (s.birth_options ? '' : '<button class="mini-btn danger" onclick="AdmSvc.del(\'' + s.id + '\')" style="padding:6px 10px;" title="ডিলিট">🗑️</button>') +
           '</div>' +
           '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding-top:8px;">' +
             '<span style="font-size:12px;font-weight:700;color:#64748b;">ড্যাশবোর্ড:</span>' +
@@ -3268,7 +3273,7 @@ TABS.cats = async () => {
 
 window.AdmSvc = {
   async moveSvc(id, dir) {
-    const r = await ABC.api('/admin/services');
+    const r = await ABC.api('/admin/services?view=catalog');
     const list = (await r.json()).services || [];
     const order = list.map(x => x.id);
     const i = order.indexOf(id), j = i + dir;
@@ -3417,9 +3422,15 @@ window.AdmSvc = {
     closeModal(); show('services');
   },
   async edit(id) {
-    const r = await ABC.api('/admin/services');
+    const r = await ABC.api('/admin/services?view=catalog');
     const s = (await r.json()).services.find(x => x.id === id);
     if (!s) return;
+    if (s.birth_options) {
+      window.openBirthOrderSettings(s, {
+        esc, documentCountField, fld, modal, parseDocsInput, v, show, closeModal, docLabel, birthRateFields,
+      });
+      return;
+    }
     const isManual = s.type === 'manual';
     modal('✏️ ' + (s.name_bn || s.name),
       fld('নাম (বাংলা) *', 'text', 'esv_bn', s.name_bn || '') +
