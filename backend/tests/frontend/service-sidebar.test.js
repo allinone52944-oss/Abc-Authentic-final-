@@ -7,16 +7,17 @@ const read = file => fs.readFileSync(path.join(__dirname, '../../../frontend', f
 function element(tagName) {
   return {
     tagName,
+    dataset: {},
     children: [],
     attributes: {},
     classList: { add() {} },
     append(...children) { this.children.push(...children); },
-    replaceChildren() { this.children = []; },
+    replaceChildren(...children) { this.children = children; },
     setAttribute(name, value) { this.attributes[name] = value; },
   };
 }
 
-test('category disclosures contain the service links in serial order and retain the active service', () => {
+test('auto services use categories and manual links open their forms directly', () => {
   const context = {
     URLSearchParams,
     location: { pathname: '/order-create.html', search: '?service=manual&category=nid' },
@@ -26,24 +27,35 @@ test('category disclosures contain the service links in serial order and retain 
   for (const file of ['js/service-navigation.js', 'js/sidebar-nav.js']) {
     vm.runInNewContext(read(file), context);
   }
-  const menu = element('ul');
+  const menu = element('div');
   const nid = { category_id: 'nid', category_name_bn: 'NID সেবা', category_serial: 1, open: true };
-  context.window.ServiceSidebar.renderCategories(menu, [
-    { ...nid, id: 'manual', type: 'manual', name_bn: 'সংশোধন সহায়তা', serial: 2 },
+  const panels = context.window.ServiceSidebar.buildModes(menu);
+  context.window.ServiceSidebar.fillModes(panels, [
+    { ...nid, id: 'manual', type: 'manual', name_bn: 'সংশোধন সহায়তা', serial: 2, price: 100 },
     { id: 'tin', category_id: 'tax', name_bn: 'টিআইএন যাচাই', category_name_bn: 'কর সেবা', category_serial: 2, engine_id: 'auto-tin', open: false },
     { ...nid, id: 'auto', engine_id: 'nid-auto-server-copy', name_bn: 'অটো সার্ভার কপি', serial: 1 },
+    { ...nid, id: 'birth', type: 'manual', name_bn: 'জন্ম নিবন্ধন', serial: 1, price: 200, manual_birth_group: true },
   ]);
 
-  const [selectedCategory, otherCategory] = menu.children.map(item => item.children[0]);
+  const [auto, manual] = panels;
+  expect(auto.details.open).toBeFalsy();
+  expect(manual.details.open).toBe(true);
+  const [selectedCategory, otherCategory] = auto.list.children.map(item => item.children[0]);
   expect(selectedCategory).toMatchObject({ tagName: 'details', open: true });
   expect(otherCategory.open).toBe(false);
   expect(selectedCategory.children[0]).toMatchObject({ tagName: 'summary', textContent: 'NID সেবা' });
   const links = selectedCategory.children[1].children.map(item => item.children[0]);
   expect(links.map(link => link.href)).toEqual([
     '/nid-auto-server-copy.html?service=auto&flow=directory&category=nid',
-    '/order-create.html?service=manual&flow=directory&category=nid',
   ]);
-  expect(links[1].attributes['aria-current']).toBe('page');
+  const manualLinks = manual.list.children.map(item => item.children[0]);
+  expect(manualLinks.map(link => link.href)).toEqual([
+    '/order-create.html?service=birth&flow=directory&category=nid',
+    '/order-create.html?service=manual&flow=directory&category=nid',
+    '/services.html?type=manual',
+  ]);
+  expect(manualLinks[1].attributes['aria-current']).toBe('page');
+  expect(manualLinks[0].children[1].textContent).toBe('শুরু ৳২০০');
   const [closedService] = otherCategory.children[1].children[0].children;
   expect(closedService.href).toBe('/service-detail.html?id=tin');
   expect(closedService.children.map(child => child.textContent)).toEqual(['টিআইএন যাচাই', 'বন্ধ']);

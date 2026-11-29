@@ -1,8 +1,4 @@
 /* Presentation only; preserve service identities, pricing and document output. */
-.page-services .service-menu { color: var(--layout-light); }
-.page-services .service-menu > summary { transform: none; }
-.page-services .service-menu > summary::after { transition: transform 180ms ease; }
-.page-services .service-menu :is(summary,button,a):focus-visible { outline: 2px solid var(--layout-gold); outline-offset: 2px; }
 .page-services #mobileServiceMenu:empty { display: none; }
 .page-services .service-directory-guide { color: var(--layout-muted); padding: 12px 0; }
 .page-services :is(.svc-card,.cat-card) { border-radius: 8px; }
@@ -49,10 +45,6 @@
   .page-service-detail #detail { grid-template-columns: minmax(0,1fr); gap: 20px; }
   .page-service-detail #detail > * { grid-column: 1 !important; grid-row: auto !important; }
 }
-@media (max-width: 1023px) {
-  .page-services #mobileServiceMenu .service-menu { background: var(--layout-deep); border-radius: 14px; padding: 9px; margin-bottom: 22px; }
-  .page-services #mobileServiceMenu .service-menu > summary { min-height: 44px; }
-}
 @media (max-width: 600px) {
   .page-services .main .svc-grid { grid-template-columns: minmax(0,1fr); }
   .page-services .svc-card { display: grid; grid-template-columns: 44px minmax(0,1fr); gap: 12px; padding: 18px; }
@@ -62,7 +54,4 @@
   .page-services .svc-pr { grid-column: 2; padding-top: 10px; margin-top: 0; }
   .page-services .svc-card-order .svc-pr { grid-column: 1 / -1; }
   .page-service-detail #detail { padding-top: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .page-services .service-menu > summary::after { transition: none; }
 }

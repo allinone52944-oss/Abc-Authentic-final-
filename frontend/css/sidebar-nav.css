@@ -24,19 +24,67 @@ body:is(.flagship-app,.flagship-dashboard) .sidebar .side-link.side-sub .ico { d
 .service-sidebar-groups, .service-sidebar-category ul { list-style: none; margin: 3px 0 8px; padding: 0; }
 .service-sidebar-groups { padding-inline-start: 7px; color: #e1eee6; }
 .service-sidebar-category ul { margin-inline-start: 9px; padding-inline-start: 6px; border-inline-start: 1px solid #ffffff35; }
-.service-sidebar-category :is(summary, a) {
+.service-sidebar-category > summary, .service-sidebar-link, .service-sidebar-all {
   display: flex; align-items: center; min-height: 44px; gap: 8px; padding: 6px 9px;
   color: inherit; border-radius: 8px; font-size: 14px; line-height: 1.4;
   overflow-wrap: anywhere; text-decoration: none;
 }
 .service-sidebar-category > summary { font-weight: 700; }
-.service-sidebar-category a > span:first-child { min-width: 0; }
+.service-sidebar-link > span:first-child { min-width: 0; }
 .service-sidebar-closed {
   margin-inline-start: auto; flex: none; padding: 2px 5px; border-radius: 5px;
   background: #4f3931; color: #ffe4c7; font-size: 11px; white-space: nowrap;
 }
-.service-sidebar-category[open] > summary, .service-sidebar-category a:is(:hover, [aria-current="page"]) { background: #ffffff16; color: #fff; }
-.service-sidebar-category :is(summary, a):focus-visible { outline: 2px solid var(--pv-gold-fill, #e7b94a); outline-offset: -2px; }
+.service-sidebar-category[open] > summary, .service-sidebar-link:hover { background: #ffffff16; color: #fff; }
+.service-sidebar-modes { display: grid; gap: 8px; margin-block: 8px 12px; color: #f3fcf6; }
+.sidebar nav:has(.service-sidebar-modes) { scrollbar-color: #4a7868 transparent; }
+.service-sidebar-mode {
+  --service-mode-accent: #a3ebc7;
+  border: 1px solid #ffffff22;
+  border-radius: 12px;
+  background: #ffffff08;
+}
+.service-sidebar-mode[data-mode="manual"] { --service-mode-accent: #f6d186; }
+.service-sidebar-mode > summary {
+  min-height: 54px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  color: var(--service-mode-accent);
+  transition: background-color 160ms ease;
+}
+.service-sidebar-mode[open] > summary, .service-sidebar-mode > summary:hover { background: #ffffff12; }
+.service-sidebar-mode > summary > span:first-child { flex: 1; min-width: 0; }
+.service-sidebar-mode > summary strong { display: block; font-size: 15px; line-height: 1.45; }
+.service-sidebar-mode > summary small { display: block; color: #c3d9ce; font-size: 11px; line-height: 1.45; }
+.service-sidebar-mode > summary::after { transition: transform 160ms ease; margin-inline-start: 0; }
+.service-sidebar-count {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #ffffff13;
+  color: inherit;
+  font-size: 12px;
+}
+.service-sidebar-modes .service-sidebar-groups { margin: 4px 6px 6px; padding: 0; }
+.service-sidebar-price { margin-inline-start: auto; flex: none; color: #b4dac8; font-size: 12px; }
+.service-sidebar-link[aria-current="page"], .service-sidebar-all[aria-current="page"] {
+  background: #ffffff1b;
+  box-shadow: inset 2px 0 var(--service-mode-accent);
+  color: #fff;
+}
+.service-sidebar-all {
+  margin-top: 4px;
+  border-top: 1px solid #ffffff20;
+  color: var(--service-mode-accent);
+  font-weight: 700;
+}
+.service-sidebar-message { padding: 8px; font-size: 13px; }
+.service-sidebar-message a { color: inherit; }
+.service-sidebar-modes :is(summary,a,button):focus-visible { outline: 2px solid #f6d186; outline-offset: -2px; }
+#mobileServiceMenu .service-sidebar-modes { padding: 9px; background: #08392d; border-radius: 14px; }
+@media (prefers-reduced-motion: reduce) {
+  .service-sidebar-mode > summary, .service-sidebar-mode > summary::after { transition: none; }
+}
 body:is(.flagship-app,.flagship-dashboard) .sidebar .service-disclosure > a:first-of-type { margin-top: 4px; }
 body:is(.flagship-app,.flagship-dashboard) .side-user-card { flex: 0 0 auto; margin-top: 12px; }
 .side-logout { flex: 0 0 auto; margin-top: 12px; min-height: 44px; width: 100%; border: 1px solid rgba(255,255,255,.14); border-radius: 12px; background: transparent; color: inherit; font: inherit; font-size: 14px; cursor: pointer; text-align: left; padding: 10px 14px; opacity: .85; }
