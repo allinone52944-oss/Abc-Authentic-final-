@@ -139,7 +139,7 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261128-4">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261129-9">
+<link rel="stylesheet" href="/css/manual-order.css?v=20261129-10">
 <script src="/js/promotions.js?v=20261129-2"></script>
 <script src="/js/manual-birth-order.js?v=20261129-2"></script>
 <script src="/js/birth-inbox-form.js?v=20261129-1"></script>
@@ -315,6 +315,20 @@
         <div style="font-size:12px;color:#64748b;margin-top:8px;text-align:center;">নিশ্চিত করলেই ওয়ালেট থেকে ফি কাটা হবে — তার আগে কোনো টাকা কাটা হয় না।</div>
       </div>
 
+      <section id="cardCheckoutSummary" class="card-checkout-summary" aria-labelledby="cardCheckoutTitle" hidden>
+        <h3 id="cardCheckoutTitle">অর্ডারের হিসাব</h3>
+        <dl aria-live="polite">
+          <div><dt>মোট প্রদেয়</dt><dd id="cardPayable">—</dd></div>
+          <div id="cardCreditRow" hidden><dt>সেবা ক্রেডিট থেকে</dt><dd id="cardCredit">—</dd></div>
+          <div><dt>ওয়ালেট থেকে কাটবে</dt><dd id="cardWalletDebit">—</dd></div>
+          <div><dt>বর্তমান ওয়ালেট ব্যালেন্স</dt><dd id="cardWalletBalance">—</dd></div>
+          <div id="cardRemainingRow"><dt>অর্ডারের পর ওয়ালেটে থাকবে</dt><dd id="cardRemaining">—</dd></div>
+        </dl>
+        <div id="cardShortfall" class="card-checkout-shortfall" hidden>
+          <p id="cardShortfallText" role="status"></p>
+          <a class="btn btn-secondary" href="/wallet.html">রিচার্জ করুন</a>
+        </div>
+      </section>
       <button class="btn" id="submitBtn" disabled>পর্যালোচনা করুন →</button>
       
       <div id="submitNotice" role="status" style="display:none;margin-top:12px;padding:12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;color:#1e40af;font-size:13px;text-align:center;"></div>
@@ -598,6 +612,22 @@ function feeSplit(price){
   const fromCredit = Math.min(lockedCredit, price);
   return { fromCredit, fromBalance: Math.round((price - fromCredit) * 100) / 100 };
 }
+function renderCardCheckout(price) {
+  const { fromCredit, fromBalance } = feeSplit(price);
+  const remaining = Math.round((userBal - fromBalance) * 100) / 100;
+  const short = remaining < 0;
+  document.getElementById('cardCheckoutSummary').hidden = false;
+  document.getElementById('cardPayable').textContent = '৳' + bnNum(price);
+  document.getElementById('cardCreditRow').hidden = fromCredit <= 0;
+  document.getElementById('cardCredit').textContent = '৳' + bnNum(fromCredit);
+  document.getElementById('cardWalletDebit').textContent = '৳' + bnNum(fromBalance);
+  document.getElementById('cardWalletBalance').textContent = '৳' + bnNum(userBal);
+  document.getElementById('cardRemainingRow').hidden = short;
+  document.getElementById('cardRemaining').textContent = short ? '' : '৳' + bnNum(remaining);
+  document.getElementById('cardShortfall').hidden = !short;
+  document.getElementById('cardShortfallText').textContent = short
+    ? 'এই অর্ডারের জন্য আরও ৳' + bnNum(-remaining) + ' রিচার্জ করুন।' : '';
+}
 function renderFeeBreakdown(price){
   const el = document.getElementById('feeBreakdown');
   if(!el) return;
@@ -844,6 +874,7 @@ async function init(){
     document.getElementById('svcPrice').textContent='৳'+bnNum(svcPrice);
     document.getElementById('userBalSub').textContent='ওয়ালেট: ৳'+bnNum(userBal);
     renderFeeBreakdown(svcPrice);
+    if (cardOrder()) renderCardCheckout(svcPrice);
     // Audit #45 — when this service has locked credit, say so in words
     // (the breakdown line above already shows the numbers).
     if (lockedCredit > 0) {
@@ -862,6 +893,7 @@ async function init(){
       if (svc.manual_birth_gender) { refreshBirthRate(); return; }
       document.getElementById('svcPrice').textContent='৳'+bnNum(checkoutPrice());
       renderFeeBreakdown(checkoutPrice());
+      if (cardOrder()) renderCardCheckout(checkoutPrice());
       const warning=document.getElementById('balWarning'); if(warning)warning.style.display=userBal+lockedCredit<checkoutPrice()?'block':'none';
     }});
     // Check balance affordability — on the REAL total (locked credit
@@ -1214,8 +1246,12 @@ function showReview(){
       (sp.fromCredit ? '<div style="display:flex;justify-content:space-between;margin-top:4px;"><span>লকড ক্রেডিট থেকে</span><span>৳' + bnNum(sp.fromCredit) + '</span></div>' : '') +
       '<div style="display:flex;justify-content:space-between;margin-top:4px;"><span>ওয়ালেট থেকে</span><span>৳' + bnNum(sp.fromBalance) + '</span></div>' +
       '<div style="display:flex;justify-content:space-between;margin-top:4px;"><span>ওয়ালেট ব্যালেন্স</span><span>৳' + bnNum(userBal) + '</span></div>' +
-      '<div style="display:flex;justify-content:space-between;margin-top:4px;border-top:1px solid #e2e8f0;padding-top:6px;"><span>কনফার্ম করলে ওয়ালেটে থাকবে</span><b style="color:' + (short ? '#b91c1c' : '#15803d') + ';">৳' + bnNum(after) + '</b></div>' +
-      (short ? '<div style="color:#b91c1c;font-size:13px;margin-top:6px;">⚠️ ব্যালেন্স অপর্যাপ্ত — কনফার্ম করলে ব্যালেন্সের অভাবে অর্ডার হবে না, আগে রিচার্জ করুন।</div>' : '') +
+      (short && cardOrder() ? '' : '<div style="display:flex;justify-content:space-between;margin-top:4px;border-top:1px solid #e2e8f0;padding-top:6px;"><span>কনফার্ম করলে ওয়ালেটে থাকবে</span><b style="color:' + (short ? '#b91c1c' : '#15803d') + ';">৳' + bnNum(after) + '</b></div>') +
+      (short ? '<div style="color:#b91c1c;font-size:13px;margin-top:6px;">⚠️ ব্যালেন্স অপর্যাপ্ত — ' +
+        (cardOrder()
+          ? '<a href="/wallet.html">আরও ৳' + bnNum(-after) + ' রিচার্জ করুন</a>।'
+          : 'কনফার্ম করলে ব্যালেন্সের অভাবে অর্ডার হবে না, আগে রিচার্জ করুন।') +
+        '</div>' : '') +
     '</div>';
   setReviewView(true);
   const confirmBtn = document.getElementById('reviewConfirmBtn');
