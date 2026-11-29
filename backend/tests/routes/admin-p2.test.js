@@ -142,6 +142,8 @@ describe('P2 item 9: stats on the Dhaka day + manual-order badge count', () => {
     const q = db.query.mock.calls.find((c) => /FROM orders/.test(c[0]) && /revenue_today/.test(c[0]));
     expect(q).toBeDefined();
     expect(q[0]).toContain("timezone('Asia/Dhaka', now())");
+    expect(q[0]).toContain('AND approved_at >=');
+    expect(q[0]).toContain('AND approved_at <');
     expect(q[0]).toContain('orders_manual');
   });
 });

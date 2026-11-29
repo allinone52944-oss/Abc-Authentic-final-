@@ -1089,15 +1089,20 @@ describe('settings (security: whatsapp token masking + rotation)', () => {
   });
 });
 
-describe('reports (security fix: date regex validation)', () => {
-  test('invalid from/to are dropped from the query (incl. SQLi-shaped)', async () => {
-    db.__routeQuery([['FROM orders o JOIN users', { rows: [] }]]);
-    const r = await withAdmin(request(app()).get(
-      "/api/admin/reports/orders?from=not-a-date&to=2026-10-01' OR '1'='1"
-    )).expect(200);
-    expect(r.headers['content-type']).toContain('application/pdf');
-    const q = db.query.mock.calls.find((c) => /FROM orders o JOIN users/.test(c[0]));
-    expect(q[1]).toEqual([]); // nothing passed as params
+describe('report dates and completeness', () => {
+  test.each(['from=not-a-date', 'from=2026-02-30', 'from=2026-10-31&to=2026-10-01'])(
+    'invalid date filter %s rejects instead of exporting all dates', async (query) => {
+      const r = await withAdmin(request(app()).get('/api/admin/reports/orders?' + query)).expect(400);
+      expect(r.body.error).toBe('INVALID_REPORT_DATES');
+      expect(db.query.mock.calls.some(([sql]) => /FROM orders o JOIN users/.test(sql))).toBe(false);
+    }
+  );
+
+  test.each(['orders', 'transactions'])('an oversized %s report never returns a partial PDF', async (kind) => {
+    const table = kind === 'orders' ? 'FROM orders o JOIN users' : 'FROM transactions t JOIN users';
+    db.__routeQuery([[table, { rows: Array.from({ length: 501 }, () => ({})) }]]);
+    const r = await withAdmin(request(app()).get('/api/admin/reports/' + kind)).expect(422);
+    expect(r.body.error).toBe('REPORT_TOO_MANY_ROWS');
   });
 
   test('valid YYYY-MM-DD from/to are passed as params', async () => {
@@ -1105,13 +1110,8 @@ describe('reports (security fix: date regex validation)', () => {
     await withAdmin(request(app()).get('/api/admin/reports/orders?from=2026-10-01&to=2026-10-31')).expect(200);
     const q = db.query.mock.calls.find((c) => /FROM orders o JOIN users/.test(c[0]));
     expect(q[1]).toEqual(['2026-10-01', '2026-10-31']);
-  });
-
-  test('format-valid but impossible date passes the regex (documented behavior)', async () => {
-    db.__routeQuery([['FROM orders o JOIN users', { rows: [] }]]);
-    await withAdmin(request(app()).get('/api/admin/reports/orders?from=2026-13-99')).expect(200);
-    const q = db.query.mock.calls.find((c) => /FROM orders o JOIN users/.test(c[0]));
-    expect(q[1]).toEqual(['2026-13-99']); // regex is format-only
+    expect(q[0]).toContain("o.created_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Dhaka')");
+    expect(q[0]).toContain("o.created_at < (($2::date + 1)::timestamp AT TIME ZONE 'Asia/Dhaka')");
   });
 
   test('GET /reports/transactions → 200 PDF', async () => {

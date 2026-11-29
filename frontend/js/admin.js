@@ -183,7 +183,7 @@ async function show(tab) {
     // P2: the orders list gets a retry button (a transient failure
     // must not leave the admin with a dead page and no recourse).
     content.innerHTML = '<div class="err">লোড ব্যর্থ: ' + esc(msg) + '</div>' +
-      (['orders', 'services', 'cats'].includes(tab) ? '<button class="mini-btn" style="margin-top:8px;" onclick="show(\'' + tab + '\')">আবার চেষ্টা করুন</button>' : '');
+      (['orders', 'services', 'cats', 'reports'].includes(tab) ? '<button class="mini-btn" style="margin-top:8px;" onclick="show(\'' + tab + '\')">আবার চেষ্টা করুন</button>' : '');
   }
 }
 window.show = show;
@@ -218,7 +218,7 @@ TABS.stats = async () => {
   const ordersTotal = num(s.orders_total);
   const usersTotal = num(s.users);
   const adminsTotal = num(s.admins);
-  const revenueToday = num(s.revenue_today);
+  const rechargeToday = num(s.revenue_today);
   const ordersToday = num(s.orders_today);
   const usersToday = num(s.users_today);
   const servicesActive = num(s.services_active);
@@ -269,7 +269,7 @@ TABS.stats = async () => {
 
   // 8-Card Stat Grid (Preserves .stat-grid, .stat, .n, .l for complete test compatibility)
   const statGridHtml = '<div class="stat-grid">' +
-    statCard('৳' + bn(revenueToday), 'আজকের আয়', '💰', 'recharge', 'text-emerald', revenueToday > 0 ? 'আজকের অনুমোদিত রিচার্জ' : 'আজকের মোট আয়') +
+    statCard('৳' + bn(rechargeToday), 'আজ অনুমোদিত রিচার্জ', '💰', 'recharge', 'text-emerald', 'ঢাকা সময় অনুযায়ী') +
     statCard(bn(ordersNew), 'নতুন অর্ডার', '🆕', 'orders', 'text-amber', ordersNew > 0 ? 'জরুরি প্রসেসিং প্রয়োজন' : 'সব প্রসেসড', 'new') +
     statCard(bn(ordersActive), 'চলমান প্রসেসিং', '⏳', 'orders', 'text-blue', 'প্রসেসিং বা যাচাইধীন', 'processing') +
     statCard(bn(ordersCompleted), 'সম্পন্ন অর্ডার', '✅', 'orders', 'text-teal', 'সফলভাবে তৈরি ও প্রেরিত', 'completed') +
@@ -372,12 +372,24 @@ window.AdmReports = {
     const tEl = document.getElementById('rp_to');
     const f = (fEl && fEl.value) || '';
     const t = (tEl && tEl.value) || '';
-    const q = (f ? 'from=' + f : '') + (t ? '&to=' + t : '');
+    if (f && t && f > t) { alert('শেষের তারিখ শুরুর তারিখের আগে হতে পারে না।'); return; }
+    const params = new URLSearchParams();
+    if (f) params.set('from', f);
+    if (t) params.set('to', t);
+    const q = params.toString();
     const token = getAuthToken();
     fetch('/api/admin/reports/' + kind + (q ? '?' + q : ''), {
       headers: { 'Authorization': 'Bearer ' + token },
     }).then(async (r) => {
-      if (!r.ok) { alert('রিপোর্ট ডাউনলোড ব্যর্থ হয়েছে'); return; }
+      if (!r.ok) {
+        const error = await r.json().catch(() => ({}));
+        const messages = {
+          REPORT_TOO_MANY_ROWS: 'এই সময়ে ৫০০টির বেশি রেকর্ড আছে। সম্পূর্ণ PDF পেতে আরও ছোট সময়সীমা বেছে নিন।',
+          INVALID_REPORT_DATES: 'শুরু ও শেষের তারিখ ঠিক করে আবার চেষ্টা করুন।'
+        };
+        alert(messages[error.error] || 'রিপোর্ট ডাউনলোড ব্যর্থ হয়েছে');
+        return;
+      }
       const blob = await r.blob();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -390,22 +402,18 @@ window.AdmReports = {
     const fromEl = document.getElementById('rp_from');
     const toEl = document.getElementById('rp_to');
     if (!fromEl || !toEl) return;
-    const now = new Date();
-    const fmt = (d) => {
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return y + '-' + m + '-' + day;
-    };
-    toEl.value = fmt(now);
+    const today = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(new Date());
+    toEl.value = today;
     if (preset === 'today') {
-      fromEl.value = fmt(now);
+      fromEl.value = today;
     } else if (preset === '7d') {
-      const d = new Date(now.getTime() - 7 * 86400000);
-      fromEl.value = fmt(d);
+      const start = new Date(today + 'T00:00:00Z');
+      start.setUTCDate(start.getUTCDate() - 6);
+      fromEl.value = start.toISOString().slice(0, 10);
     } else if (preset === 'month') {
-      const d = new Date(now.getFullYear(), now.getMonth(), 1);
-      fromEl.value = fmt(d);
+      fromEl.value = today.slice(0, 7) + '-01';
     } else if (preset === 'all') {
       fromEl.value = '';
       toEl.value = '';
@@ -4945,11 +4953,14 @@ window.closeModal = closeModal;
 
 /* ---------------- REPORTS (Financial & Operations Hub) ---------------- */
 TABS.reports = async () => {
-  let sum = { revenue: 0, recharge: 0, byStatus: {}, users: 0 };
-  try {
-    const r = await ABC.api('/admin/reports/summary');
-    if (r.ok) sum = await r.json();
-  } catch (e) { /* show zeros with fallback */ }
+  const generation = _showGen;
+  const r = await ABC.api('/admin/reports/summary').catch(() => null);
+  const sum = r && r.ok ? await r.json().catch(() => null) : null;
+  if (generation !== _showGen) return;
+  if (!sum || ![sum.revenue, sum.recharge, sum.users].every(Number.isFinite) ||
+      !sum.byStatus || typeof sum.byStatus !== 'object') {
+    throw new Error('হিসাবের রিপোর্ট আনা যায়নি।');
+  }
 
   const revenue = sum.revenue || 0;
   const walletTotal = sum.recharge || 0;
@@ -4992,7 +5003,7 @@ TABS.reports = async () => {
     '<div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:18px; box-shadow:0 1px 3px rgba(0,0,0,0.03);">' +
       '<div style="font-size:12px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.04em;">👥 নিবন্ধিত ইউজার</div>' +
       '<div style="font-size:26px; font-weight:800; color:#0f172a; margin-top:6px;">' + bn(sum.users || 0) + ' জন</div>' +
-      '<div style="font-size:11px; color:#64748b; margin-top:4px;">সক্রিয় অ্যাকাউন্ট সংখ্যা</div>' +
+      '<div style="font-size:11px; color:#64748b; margin-top:4px;">মোট অ্যাকাউন্ট সংখ্যা</div>' +
     '</div>' +
     '<div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:18px; box-shadow:0 1px 3px rgba(0,0,0,0.03);">' +
       '<div style="font-size:12px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.04em;">📦 মোট অর্ডার প্রবাহ</div>' +
@@ -5004,7 +5015,7 @@ TABS.reports = async () => {
   // 2. Custom PDF Report Generator
   html += '<div class="form-card" style="margin-bottom:20px; background:#ffffff; border:1px solid #e2e8f0; border-radius:14px; padding:20px;">' +
     '<h3 style="margin:0 0 6px; font-size:16px; color:#1e40af; display:flex; align-items:center; gap:8px;">📄 কাস্টম PDF স্টেটমেন্ট ডাউনলোড</h3>' +
-    '<p style="margin:0 0 16px; font-size:13px; color:#64748b;">তারিখ নির্বাচন করে নির্দিষ্ট সময়কালের অর্ডার বা ওয়ালেট লেনদেনের অফিসিয়াল PDF ডাউনলোড করুন</p>' +
+    '<p style="margin:0 0 16px; font-size:13px; color:#64748b;">ঢাকা সময় অনুযায়ী তারিখ বেছে নিন। প্রতি PDF-এ সর্বোচ্চ ৫০০টি রেকর্ড।</p>' +
     '<div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;">' +
       '<div class="field" style="margin:0; flex:1; min-width:160px;"><label>শুরুর তারিখ</label><input type="date" id="rp_from"></div>' +
       '<div class="field" style="margin:0; flex:1; min-width:160px;"><label>শেষের তারিখ</label><input type="date" id="rp_to"></div>' +

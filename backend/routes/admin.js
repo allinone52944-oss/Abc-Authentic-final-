@@ -2590,8 +2590,8 @@ router.get('/stats', async (req, res) => {
         -- calendar date even when the DB runs on UTC.
         (SELECT COALESCE(SUM(amount),0) FROM transactions
           WHERE type = 'recharge' AND status = 'approved'
-            AND created_at >= (DATE(timezone('Asia/Dhaka', now())) AT TIME ZONE 'Asia/Dhaka')::timestamptz
-            AND created_at < ((DATE(timezone('Asia/Dhaka', now())) + 1) AT TIME ZONE 'Asia/Dhaka')::timestamptz) AS revenue_today,
+            AND approved_at >= (DATE(timezone('Asia/Dhaka', now()))::timestamp AT TIME ZONE 'Asia/Dhaka')
+            AND approved_at < ((DATE(timezone('Asia/Dhaka', now())) + 1)::timestamp AT TIME ZONE 'Asia/Dhaka')) AS revenue_today,
         -- P2 (2026-11-03): paid manual ORDER count, on the exact
         -- condition of the orders list type=manual filter — so the
         -- manual type-tab badge counts what the tab shows. This is
@@ -2887,8 +2887,7 @@ function reportDoc(title) {
   } catch (e) { /* fallback to Helvetica */ }
   // Header
   doc.fillColor('#2b1d14').fontSize(20);
-  try { doc.font('bn-bold'); } catch (e) {}
-  doc.text('☕ All In One (Abc Authentic)', { align: 'center' });
+  doc.font('Helvetica-Bold').text('All In One (Abc Authentic)', { align: 'center' });
   doc.fillColor('#8a7a5f').fontSize(10);
   try { doc.font('bn'); } catch (e) {}
   doc.text('বিশ্বাস ও সেবার ঠিকানা', { align: 'center' });
@@ -2898,53 +2897,119 @@ function reportDoc(title) {
   doc.text(title, { align: 'center' });
   doc.fillColor('#333').fontSize(9);
   try { doc.font('bn'); } catch (e) {}
-  doc.text('তারিখ: ' + new Date().toLocaleString('bn-BD'), { align: 'center' });
+  doc.text('তারিখ: ' + new Date().toLocaleString('bn-BD', { timeZone: 'Asia/Dhaka', hourCycle: 'h23' }), { align: 'center' });
   doc.moveDown(1);
   return doc;
+}
+
+function reportCellLines(doc, value, width) {
+  const lines = [];
+  const segmenter = new Intl.Segmenter('bn');
+  let runs = [], lineWidth = 0;
+  const wrap = () => { lines.push(runs); runs = []; lineWidth = 0; };
+  const measure = text => (text.match(/[\x20-\x7e]+|[^\x20-\x7e]+/g) || []).map(part => {
+    const font = /^[\x20-\x7e]+$/.test(part) ? 'Helvetica' : 'bn';
+    return { text: part, font, width: doc.font(font).widthOfString(part) };
+  });
+  const add = parts => {
+    for (const part of parts) {
+      if (lineWidth + part.width > width && runs.length) wrap();
+      runs.push(part);
+      lineWidth += part.width;
+    }
+  };
+  for (const word of String(value).trim().split(/\s+/)) {
+    const parts = measure(word);
+    const wordWidth = parts.reduce((sum, part) => sum + part.width, 0);
+    const space = measure(' ');
+    if (lineWidth + (runs.length ? space[0].width : 0) + wordWidth > width && runs.length) wrap();
+    if (runs.length) add(space);
+    if (wordWidth <= width) add(parts);
+    else for (const { segment } of segmenter.segment(word)) add(measure(segment));
+  }
+  if (runs.length) wrap();
+  return lines;
 }
 
 function reportTable(doc, headers, rows) {
   const startX = 40, colW = (doc.page.width - 80) / headers.length;
   let y = doc.y;
-  doc.fillColor('#fff').rect(startX, y - 4, doc.page.width - 80, 20).fill('#2b1d14');
-  doc.fillColor('#d4af37').fontSize(9);
-  try { doc.font('bn-bold'); } catch (e) {}
-  headers.forEach((h, i) => doc.text(h, startX + i * colW + 4, y, { width: colW - 8 }));
-  y += 22;
-  doc.fillColor('#222').fontSize(8);
-  try { doc.font('bn'); } catch (e) {}
+  const cell = { width: colW - 8 };
+  const bottom = doc.page.height - 40;
+  const footerSpace = 24;
+  const writeHeader = () => {
+    doc.rect(startX, y - 4, doc.page.width - 80, 20).fill('#2b1d14');
+    doc.fillColor('#d4af37').fontSize(9);
+    try { doc.font('bn-bold'); } catch (e) {}
+    headers.forEach((h, i) => doc.text(h, startX + i * colW + 4, y, cell));
+    y += 22;
+    doc.fillColor('#222').fontSize(8);
+    try { doc.font('bn'); } catch (e) {}
+  };
+  writeHeader();
+  const lineHeight = Math.ceil(doc.currentLineHeight(true));
   for (const row of rows) {
-    if (y > doc.page.height - 60) { doc.addPage(); y = 40; }
-    row.forEach((c, i) => doc.text(String(c), startX + i * colW + 4, y, { width: colW - 8 }));
-    y += 16;
+    const columns = row.map(c => reportCellLines(doc, c, cell.width));
+    const height = Math.max(16, Math.max(...columns.map(lines => lines.length)) * lineHeight + 8);
+    if (y + height + footerSpace > bottom) { doc.addPage(); y = 40; writeHeader(); }
+    columns.forEach((lines, i) => lines.forEach((runs, j) => {
+      let x = startX + i * colW + 4;
+      for (const run of runs) {
+        doc.font(run.font).text(run.text, x, y + j * lineHeight, { lineBreak: false });
+        x += run.width;
+      }
+    }));
+    y += height;
     doc.strokeColor('#e8dcc0').lineWidth(0.5).moveTo(startX, y - 4).lineTo(doc.page.width - 40, y - 4).stroke();
   }
-  doc.moveDown(2);
+  try { doc.font('bn'); } catch (e) {}
   doc.fillColor('#8a7a5f').fontSize(8);
-  doc.text('মোট: ' + rows.length.toLocaleString('bn-BD') + ' টি রেকর্ড', { align: 'right' });
+  doc.text('মোট: ' + rows.length.toLocaleString('bn-BD') + ' টি রেকর্ড', startX, y + 8,
+    { width: doc.page.width - 80, align: 'right' });
+}
+
+const REPORT_ROW_LIMIT = 500;
+
+function reportDateFilter({ from, to }, column) {
+  const valid = value => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+    const day = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
+  };
+  if ((from !== undefined && !valid(from)) || (to !== undefined && !valid(to)) ||
+      (from && to && from > to)) return null;
+  const params = [], conditions = [];
+  if (from) {
+    params.push(from);
+    conditions.push(`${column} >= ($${params.length}::date::timestamp AT TIME ZONE 'Asia/Dhaka')`);
+  }
+  if (to) {
+    params.push(to);
+    conditions.push(`${column} < (($${params.length}::date + 1)::timestamp AT TIME ZONE 'Asia/Dhaka')`);
+  }
+  return { where: conditions.length ? 'WHERE ' + conditions.join(' AND ') : '', params };
 }
 
 // GET /api/admin/reports/orders?from=YYYY-MM-DD&to=YYYY-MM-DD
 router.get('/reports/orders', async (req, res) => {
   try {
     const { from, to } = req.query;
-    const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-    const conds = []; const params = []; let i = 1;
-    if (from && DATE_RE.test(from)) { conds.push(`o.created_at >= $${i++}`); params.push(from); }
-    if (to && DATE_RE.test(to)) { conds.push(`o.created_at <= $${i++}::date + INTERVAL '1 day'`); params.push(to); }
-    const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
+    const filter = reportDateFilter(req.query, 'o.created_at');
+    if (!filter) return res.status(400).json({ error: 'INVALID_REPORT_DATES' });
+    const { where, params } = filter;
     const rows = await db.query(
       `SELECT o.id, o.status, o.price, o.created_at, u.name AS user_name, u.phone AS user_phone,
               COALESCE(s.name_bn, s.name) AS service
        FROM orders o JOIN users u ON u.id = o.user_id
        LEFT JOIN services s ON s.id = o.service_id
-       ${where} ORDER BY o.created_at DESC LIMIT 500`, params);
+       ${where} ORDER BY o.created_at DESC, o.id DESC LIMIT ${REPORT_ROW_LIMIT + 1}`, params);
+    if (rows.rows.length > REPORT_ROW_LIMIT) return res.status(422).json({ error: 'REPORT_TOO_MANY_ROWS' });
 
     const doc = reportDoc('অর্ডার রিপোর্ট');
     reportTable(doc,
       ['তারিখ', 'ইউজার', 'সেবা', 'দাম', 'স্ট্যাটাস'],
       rows.rows.map(r => [
-        new Date(r.created_at).toLocaleDateString('bn-BD'),
+        new Date(r.created_at).toLocaleDateString('bn-BD', { timeZone: 'Asia/Dhaka' }),
         (r.user_name || '') + ' (' + (r.user_phone || '') + ')',
         r.service || '-', '৳' + Number(r.price).toLocaleString('bn-BD'), r.status,
       ]));
@@ -2962,21 +3027,20 @@ router.get('/reports/orders', async (req, res) => {
 router.get('/reports/transactions', async (req, res) => {
   try {
     const { from, to } = req.query;
-    const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-    const conds = []; const params = []; let i = 1;
-    if (from && DATE_RE.test(from)) { conds.push(`t.created_at >= $${i++}`); params.push(from); }
-    if (to && DATE_RE.test(to)) { conds.push(`t.created_at <= $${i++}::date + INTERVAL '1 day'`); params.push(to); }
-    const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
+    const filter = reportDateFilter(req.query, 't.created_at');
+    if (!filter) return res.status(400).json({ error: 'INVALID_REPORT_DATES' });
+    const { where, params } = filter;
     const rows = await db.query(
       `SELECT t.type, t.amount, t.method, t.status, t.created_at, u.name AS user_name, u.phone AS user_phone
        FROM transactions t JOIN users u ON u.id = t.user_id
-       ${where} ORDER BY t.created_at DESC LIMIT 500`, params);
+       ${where} ORDER BY t.created_at DESC, t.id DESC LIMIT ${REPORT_ROW_LIMIT + 1}`, params);
+    if (rows.rows.length > REPORT_ROW_LIMIT) return res.status(422).json({ error: 'REPORT_TOO_MANY_ROWS' });
 
     const doc = reportDoc('লেনদেন রিপোর্ট');
     reportTable(doc,
       ['তারিখ', 'ইউজার', 'ধরন', 'টাকা', 'মাধ্যম', 'স্ট্যাটাস'],
       rows.rows.map(r => [
-        new Date(r.created_at).toLocaleDateString('bn-BD'),
+        new Date(r.created_at).toLocaleDateString('bn-BD', { timeZone: 'Asia/Dhaka' }),
         (r.user_name || '') + ' (' + (r.user_phone || '') + ')',
         r.type, '৳' + Number(r.amount).toLocaleString('bn-BD'), r.method || '-', r.status,
       ]));
