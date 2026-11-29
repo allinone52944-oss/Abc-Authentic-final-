@@ -3,10 +3,19 @@
 // Port 3001 | Fresh rebuild, no legacy code
 // Security: helmet, rate limits, XSS clean, same-origin check.
 // ============================================================
-require('dotenv').config();
+const path = require('path');
+const dotenv = require('dotenv');
+dotenv.config();
+
+// Production starts in backend/, while the Telegram bot is configured in
+// the deployment root. Import just its settings and give the service env priority.
+const deploymentEnv = dotenv.config({ path: path.join(__dirname, '..', '.env'), processEnv: {} }).parsed || {};
+for (const key of ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_ANIMATED_STICKER_ID']) {
+  if (process.env[key] === undefined && deploymentEnv[key] !== undefined) process.env[key] = deploymentEnv[key];
+}
+
 const express = require('express');
 const cors = require('cors');
-const path = require('path');
 const db = require('./db');
 const { loadEngines } = require('./engines-loader');
 const { requireAuth } = require('./auth');
