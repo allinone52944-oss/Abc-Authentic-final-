@@ -1,4 +1,5 @@
 const { lookupBdxNid } = require('../../lib/bdxNidClient');
+const { buildAutoNidReportPdf } = require('../../lib/autoNidReportPdf');
 
 const input = { type: 'backup', nid: '0000000000', dob: '1901-02-03', apiKey: 'test-only-key' };
 const identity = { name: 'পরীক্ষার রেকর্ড', nationalId: input.nid, dateOfBirth: input.dob };
@@ -96,8 +97,31 @@ describe('BD-X NID adapter', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     const [url, options] = fetchImpl.mock.calls[1];
     expect(url.href).toBe(photo);
-    expect(options).toMatchObject({ redirect: 'error', headers: { Accept: 'image/jpeg' } });
+    expect(options).toMatchObject({ redirect: 'error', headers: { Accept: 'image/jpeg, image/png' } });
     expect(options.headers).not.toHaveProperty('Authorization');
+  });
+
+  test('embeds a Premium PNG returned next to data and served as generic binary', async () => {
+    const photo = 'https://apisheba.com/api-portal/images/sample-portrait.png';
+    const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAKCAIAAAAGpYjXAAAAFElEQVR4nGPcp+DFgA0wYRUdRhIAKgEBPLQA/HYAAAAASUVORK5CYII=', 'base64');
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(reply({ status: 'success', data: identity, photo }))
+      .mockResolvedValueOnce(new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream' } }));
+
+    const record = await lookupBdxNid({ ...input, type: 'premium' }, fetchImpl);
+    const pdf = await buildAutoNidReportPdf({ type: 'premium', label: 'SV Copy Premium', record });
+    expect(pdf.toString('latin1')).toMatch(/\/Subtype \/Image\b/);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  test('rejects a non-image body served as generic binary', async () => {
+    const photo = 'https://apisheba.com/api-portal/images/sample-portrait.jpg';
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(reply({ status: 'success', data: { ...identity, photo } }))
+      .mockResolvedValueOnce(new Response('<html>error</html>', { headers: { 'Content-Type': 'application/octet-stream' } }));
+
+    const record = await lookupBdxNid({ ...input, type: 'premium' }, fetchImpl);
+    expect(record).not.toHaveProperty('portrait');
   });
 
   test('a photo request failure leaves the verified Premium report data available', async () => {
@@ -107,6 +131,23 @@ describe('BD-X NID adapter', () => {
       .mockRejectedValueOnce(new Error('Optional media request failed'));
     await expect(lookupBdxNid({ ...input, type: 'premium' }, fetchImpl))
       .resolves.toMatchObject({ nameBn: identity.name, nationalId: identity.nationalId, dateOfBirth: identity.dateOfBirth });
+    expect(fetchImpl.mock.calls.map(([url]) => url.pathname)).toEqual([
+      '/api-portal/api/of-sv-copy.php', '/api-portal/images/sample-portrait.jpg',
+    ]);
+  });
+
+  test('a confirmed free Premium miss embeds the portrait of the fallback record', async () => {
+    const photo = 'https://apisheba.com/api-portal/images/sample-portrait.jpg';
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(reply({ status: 'not_found' }, 404, 404, { charged: false, amount: 0 }))
+      .mockResolvedValueOnce(reply({ status: 'success', data: { ...identity, photo } }, 200, 200, { charged: true, amount: 24 }))
+      .mockResolvedValueOnce(new Response(bytes, { headers: { 'Content-Type': 'image/jpeg' } }));
+
+    await expect(lookupBdxNid({ ...input, type: 'premium' }, fetchImpl)).resolves.toHaveProperty('portrait', bytes);
+    expect(fetchImpl.mock.calls.map(([url]) => url.pathname)).toEqual([
+      '/api-portal/api/of-sv-copy.php', '/api-portal/api/sv-copy.php', '/api-portal/images/sample-portrait.jpg',
+    ]);
   });
 
   test('a verified response near the lookup deadline still gets its own portrait download window', async () => {

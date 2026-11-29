@@ -1,3 +1,5 @@
+const { safeLog } = require('../security');
+
 const ORIGIN = 'https://api.bd-x.com';
 const PATHS = new Map([
   ['backup', '/api-portal/api/s-v-becup.php'],
@@ -10,7 +12,9 @@ const PORTRAIT_TIMEOUT_MS = 8_000;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_PORTRAIT_BYTES = 1024 * 1024;
 const PORTRAIT_ORIGIN = 'https://apisheba.com';
-const PORTRAIT_PATH = /^\/api-portal\/images\/[a-z0-9_-][a-z0-9._-]{0,159}\.jpe?g$/i;
+const PORTRAIT_PATH = /^\/api-portal\/images\/[a-z0-9_-][a-z0-9._-]{0,159}\.(?:jpe?g|png)$/i;
+const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
+const PORTRAIT_TYPES = new Set(['image/jpeg', 'image/png', 'application/octet-stream']);
 const NID_PATTERN = /^(?:[0-9]{10}|[0-9]{13}|[0-9]{17})$/;
 const NO_RECORD_CODES = new Set(['not_found', 'record_not_found', 'no_record', 'no_data']);
 const RESPONSE_STATUS_FIELDS = new Set(['status', 'code', 'message', 'error', 'success', 'data']);
@@ -144,28 +148,36 @@ async function readBoundedBody(response, maxBytes) {
 }
 
 async function fetchPortrait(value, fetchImpl) {
-  if (typeof value !== 'string' || value.length > 256) return null;
+  if (!value) return { reason: 'missing' };
+  if (value.length > 256) return { reason: 'unsupported_url' };
+  let url;
   try {
-    const url = new URL(value);
-    if (url.origin !== PORTRAIT_ORIGIN || !PORTRAIT_PATH.test(url.pathname) ||
-        url.username || url.password || url.search || url.hash) return null;
+    url = new URL(value);
+  } catch {
+    return { reason: 'unsupported_url' };
+  }
+  if (url.origin !== PORTRAIT_ORIGIN || !PORTRAIT_PATH.test(url.pathname) ||
+      url.username || url.password || url.search || url.hash) return { reason: 'unsupported_url' };
 
+  const signal = AbortSignal.timeout(PORTRAIT_TIMEOUT_MS);
+  try {
     const response = await fetchImpl(url, {
       method: 'GET',
-      headers: { Accept: 'image/jpeg', 'Cache-Control': 'no-store' },
+      headers: { Accept: 'image/jpeg, image/png', 'Cache-Control': 'no-store' },
       redirect: 'error',
-      signal: AbortSignal.timeout(PORTRAIT_TIMEOUT_MS),
+      signal,
     });
     const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-    if (!response.ok || contentType !== 'image/jpeg') {
+    if (!response.ok || (contentType && !PORTRAIT_TYPES.has(contentType))) {
       await response.body?.cancel();
-      return null;
+      return { reason: response.ok ? 'unsupported_media_type' : 'media_http_error' };
     }
     const bytes = await readBoundedBody(response, MAX_PORTRAIT_BYTES);
-    return bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? bytes : null;
+    const jpeg = bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const png = bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
+    return jpeg || png ? { bytes } : { reason: 'invalid_media_bytes' };
   } catch {
-    // The optional media URL and bytes can contain private data.
-    return null;
+    return { reason: signal.aborted ? 'media_timeout' : 'media_download_failed' };
   }
 }
 
@@ -242,10 +254,14 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
   try {
     if (!response.ok && (response.status !== 404 || payload?.http_status !== 404)) throw providerError();
     const record = normalizeResult(payload, { type, nid, dob });
-    const data = payload.response.data ?? payload.response;
+    const { response: result } = payload;
+    const data = result.data ?? result;
     // A verified result can arrive at the end of the lookup budget.
-    const portrait = await fetchPortrait(data.photo, fetchImpl);
-    if (portrait) record.portrait = portrait;
+    const photo = [data.photo, result.photo].find(value => typeof value === 'string' && value.trim());
+    const portrait = await fetchPortrait(photo?.trim(), fetchImpl);
+    if (portrait.bytes) record.portrait = portrait.bytes;
+    else safeLog('[nid-auto-server-copy] portrait unavailable', type,
+      path === PREMIUM_FALLBACK_PATH ? 'fallback' : 'primary', portrait.reason);
     return record;
   } catch (e) {
     const error = providerError(e.code === 'record_not_found' ? 'record_not_found' : undefined);

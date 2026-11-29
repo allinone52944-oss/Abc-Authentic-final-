@@ -4,6 +4,7 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
 const { buildTinCertificatePdf } = require('./tinCertificatePdf');
+const { safeLog } = require('../security');
 
 const FONT_DIR = path.join(__dirname, '..', '..', 'frontend', 'fonts');
 const SERVER_COPY_ASSETS = path.join(__dirname, 'nid-server-copy', 'assets');
@@ -289,6 +290,8 @@ async function buildVerificationPdf({ type, label, record }) {
       height: portraitHeight,
     })) {
       portraitBottom = cursorY + portraitHeight + 8;
+    } else if (Buffer.isBuffer(record.portrait)) {
+      safeLog('[nid-auto-server-copy] portrait unavailable', type, 'pdf_image_rejected');
     }
     for (const [title, value] of identity) detailRow(title, value);
     if (pageNumber === 1) cursorY = Math.max(cursorY, portraitBottom);
