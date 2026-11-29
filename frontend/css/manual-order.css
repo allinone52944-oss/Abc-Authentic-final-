@@ -161,6 +161,19 @@
   box-shadow: none;
 }
 .page-order-create #newServiceOrder { margin-top: 12px; }
+.page-order-create .birth-rate-hint { margin: 8px 0 0; color: #ffe19b; font-size: 13px; }
+.page-order-create .birth-form-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 10px 12px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--order-line);
+  border-radius: 12px;
+}
+.page-order-create .birth-form-group legend { padding-inline: 6px; color: #07563e; font-weight: 700; }
+.page-order-create .birth-form-group .field { margin: 0; min-width: 0; }
 
 @media (max-width: 920px) {
   .page-order-create .main > .manual-workspace { grid-template-columns: minmax(0,1fr); }

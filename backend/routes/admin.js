@@ -1,4 +1,6 @@
 const promotions = require('../lib/promotions');
+const { validateRates } = require('../../frontend/js/manual-birth-order');
+const manualBirthOrder = require('../lib/manualBirthOrder');
 // ============================================================
 // All In One (Abc Authentic) - Admin routes (Phase 2)
 // Mounted at /api/admin with requireAuth + requireAdmin.
@@ -570,7 +572,7 @@ router.get('/orders', async (req, res) => {
        JOIN services s ON s.id = o.service_id ${where}`, params);
     const rows = await db.query(
       `SELECT o.*, u.name AS user_name, u.phone AS user_phone,
-              s.name AS service_name, s.name_bn AS service_name_bn,
+              s.name AS service_name, ${manualBirthOrder.displayNameSql} AS service_name_bn,
               s.type AS service_type, s.engine_id AS service_engine,
               (SELECT amount FROM transactions
                 WHERE user_id = o.user_id AND trxid = 'refund-' || o.id::text
@@ -744,7 +746,7 @@ router.get('/unified-services', async (req, res) => {
         `SELECT o.id, o.created_at, o.price, o.status,
                 u.name AS user_name, u.phone AS user_phone,
                 s.id AS service_id, s.engine_id AS service_engine,
-                s.name AS service_name, s.name_bn AS service_name_bn,
+                s.name AS service_name, ${manualBirthOrder.displayNameSql} AS service_name_bn,
                 s.type AS service_type,
                 (s.type = 'manual' OR o.data::text LIKE '%_manual_form%') AS is_manual,
                 (SELECT amount FROM transactions
@@ -1028,15 +1030,16 @@ router.get('/orders/:id', async (req, res) => {
   try {
     const r = await db.query(
       `SELECT o.*, u.name AS user_name, u.phone AS user_phone,
-              s.name AS service_name, s.name_bn AS service_name_bn,
+              s.name AS service_name, ${manualBirthOrder.displayNameSql} AS service_name_bn,
               s.type AS service_type, s.engine_id AS service_engine,
-              s.fields_required AS service_fields
+              s.fields_required AS service_fields, s.manual_birth_gender
        FROM orders o JOIN users u ON u.id = o.user_id
        JOIN services s ON s.id = o.service_id
        WHERE o.id = $1`,
       [req.params.id]);
     if (!r.rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
     const order = r.rows[0];
+    if (order.manual_birth_gender) order.service_fields = manualBirthOrder.fields;
     let refund = null;
     try { refund = await refundInfoForOrder(db, order); } catch (_) { refund = null; }
     res.json({ order, refund });
@@ -1879,7 +1882,7 @@ router.put('/services/:id/order-availability', async (req, res) => {
 
 router.put('/services/:id', async (req, res) => {
   try {
-    const { name, name_bn, type, price, status, documents_required, fields_required, schedule, rules_text, engine_id, category_id, manual_instructions, manual_sample, manual_doc_count } = req.body || {};
+    const { name, name_bn, type, price, status, documents_required, fields_required, schedule, rules_text, engine_id, category_id, manual_instructions, manual_sample, manual_doc_count, manual_birth_rates } = req.body || {};
     const sets = []; const params = []; let i = 1;
     const put = (col, val) => { sets.push(`${col} = $${i++}`); params.push(val); };
     if (name !== undefined) {
@@ -1898,6 +1901,11 @@ router.put('/services/:id', async (req, res) => {
     if (manual_instructions !== undefined) put('manual_instructions', manual_instructions || null);
     if (manual_sample !== undefined) put('manual_sample', manual_sample || null);
     if (manual_doc_count !== undefined) put('manual_doc_count', manualDocumentCount(manual_doc_count));
+    if (manual_birth_rates !== undefined) {
+      const rates = validateRates(manual_birth_rates);
+      if (!rates) return res.status(400).json({ error: 'INVALID_BIRTH_RATES' });
+      put('manual_birth_rates', JSON.stringify(rates));
+    }
     if (category_id !== undefined) {
       const catId = await resolveCategoryId(category_id);
       if (catId === false) return res.status(400).json({ error: 'INVALID_CATEGORY' });

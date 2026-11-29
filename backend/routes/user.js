@@ -21,6 +21,7 @@ const wa = require('../utils/whatsapp');
 const { tryAutoMatchRecharge, tryAutoMatchBySender } = require('./sms');
 const serviceCredits = require('../lib/serviceCredits');
 const promotions = require('../lib/promotions');
+const manualBirthOrder = require('../lib/manualBirthOrder');
 const { bdrisOriginalDoc } = require('../lib/storedOriginal'); // past-applications list (2026-11-07)
 const { products: autoNidProducts, engineIds: autoNidEngineIds } = require('../lib/autoNidProducts');
 const { storageKey: autoNidStorageKey, decryptReport: decryptAutoNidReport } = require('../lib/autoNidReportStore');
@@ -133,7 +134,7 @@ async function effectivePrice(userId, service) {
   if (r.rows.length) {
     if (r.rows[0].access_enabled === false) return { allowed: false };
     const p = r.rows[0].custom_price;
-    return { allowed: true, price: p === null ? Number(service.price) : Number(p) };
+    return { allowed: true, price: p == null ? Number(service.price) : Number(p), custom: p != null };
   }
   return { allowed: true, price: Number(service.price) };
 }
@@ -206,11 +207,18 @@ router.get('/services/:id', async (req, res) => {
     }
     const eff = await effectivePrice(req.user.id, s);
     if (!eff.allowed) return res.status(403).json({ error: 'NO_ACCESS' });
+    const birthPlans = manualBirthOrder.applies(s) ? await manualBirthOrder.feePlans(db) : null;
+    if (birthPlans && eff.custom) {
+      for (const gender of Object.keys(birthPlans)) birthPlans[gender] = { base: eff.price, rates: {} };
+    }
     res.json({
       service: {
         id: s.id, name: s.name, name_bn: s.name_bn, type: s.type,
         price: eff.price, service_credit: Number(s.service_credit || 0), documents_required: safeJsonArray(s.documents_required),
-        fields_required: safeJsonArray(s.fields_required), schedule: s.schedule,
+        fields_required: manualBirthOrder.applies(s) ? manualBirthOrder.fields : safeJsonArray(s.fields_required), schedule: s.schedule,
+        ...(birthPlans ? {
+          manual_birth_gender: s.manual_birth_gender, manual_birth_plans: birthPlans,
+        } : {}),
         rules_text: s.rules_text, engine_id: s.engine_id,
         open: serviceAcceptsNewWork(s),
         charge_rule: chargeRuleFor(s), // audit #49 — when the fee is cut
@@ -278,20 +286,28 @@ router.post('/orders', async (req, res) => {
       await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [req.user.id]);
       const existing = await client.query('SELECT * FROM orders WHERE user_id = $1 AND idempotency_key = $2 LIMIT 1', [req.user.id, clientKey]);
       if (existing.rows.length) { duplicate = true; return existing.rows[0]; }
+      let basePrice = eff.price;
       if (manualOrder) {
         // Hold the service row until the debit and order commit. The
         // office switch and a simultaneous checkout are then ordered.
         const current = await client.query(
-          "SELECT type, engine_id, schedule, manual_doc_count, documents_required FROM services WHERE id = $1 AND status = 'active' FOR SHARE",
+          "SELECT type, engine_id, schedule, manual_doc_count, documents_required, price, manual_birth_gender, manual_birth_rates FROM services WHERE id = $1 AND status = 'active' FOR SHARE",
           [service_id]);
         const latest = current.rows[0];
         if (!latest || !isManualOrderService(latest) || !serviceAcceptsNewWork(latest)) {
           throw Object.assign(new Error('SERVICE_CLOSED'), { statusCode: 403, schedule: latest?.schedule ?? null });
         }
         validateDocuments(latest);
+        if (manualBirthOrder.applies(latest)) {
+          basePrice = await manualBirthOrder.basePrice(client, latest, eff, data, true);
+          if (typeof expected_payable !== 'number') promotions.fail('PRICE_CHANGED', 409);
+          const missing = manualBirthOrder.fields.find(f =>
+            f.required && (typeof data?.[f.name] !== 'string' || !data[f.name].trim()));
+          if (missing) throw Object.assign(new Error('MISSING_BIRTH_FIELD'), { field: missing.name });
+        }
       }
-      const offer = promo_code ? await promotions.quote(client, promo_code, req.user.id, service_id, eff.price, true) : null;
-      const payable = offer ? offer.payable : eff.price;
+      const offer = promo_code ? await promotions.quote(client, promo_code, req.user.id, service_id, basePrice, true) : null;
+      const payable = offer ? offer.payable : basePrice;
       if (expected_payable !== undefined && (typeof expected_payable !== 'number' || !Number.isFinite(expected_payable) || Math.round(expected_payable * 100) !== Math.round(payable * 100))) promotions.fail('PRICE_CHANGED',409);
       // Pay for the service: service-locked credit for THIS service
       // is consumed first, the rest comes from the wallet balance
@@ -332,6 +348,10 @@ router.post('/orders', async (req, res) => {
     if (e.message === 'MISSING_DOCUMENTS') {
       return res.status(400).json({ error: 'MISSING_DOCUMENTS', missing: e.missing });
     }
+    if (['INVALID_BIRTH_DATE','INVALID_BIRTH_GENDER','MISSING_BIRTH_FIELD'].includes(e.message)) {
+      return res.status(400).json({ error: e.message, ...(e.field ? { field: e.field } : {}) });
+    }
+    if (e.message === 'BIRTH_RATE_UNAVAILABLE') return res.status(409).json({ error: e.message });
     safeLog('[user] order create error:', e.message);
     if (e.statusCode) return res.status(e.statusCode).json({error:e.message});
     if (/INSUFFICIENT_BALANCE/.test(e.message)) {
@@ -385,7 +405,7 @@ router.get('/orders', async (req, res) => {
     const where = 'WHERE ' + conds.join(' AND ');
     const total = await db.query(`SELECT COUNT(*) FROM orders o JOIN services s ON s.id = o.service_id ${where}`, params);
     const rows = await db.query(
-      `SELECT o.*, s.name AS service_name, s.name_bn AS service_name_bn,
+      `SELECT o.*, s.name AS service_name, ${manualBirthOrder.displayNameSql} AS service_name_bn,
               s.type AS service_type
        FROM orders o JOIN services s ON s.id = o.service_id
        ${where} ORDER BY o.created_at DESC, o.id DESC LIMIT $${i} OFFSET $${i + 1}`,
@@ -438,7 +458,7 @@ router.get('/orders/:id', async (req, res) => {
       `SELECT o.id, o.user_id, o.service_id, o.status, o.data, o.documents,
               o.notes, o.price, o.idempotency_key, o.created_at, o.updated_at,
               o.cancel_reason, o.refund_balance, o.refund_credit,
-              s.name AS service_name, s.name_bn AS service_name_bn
+              s.name AS service_name, ${manualBirthOrder.displayNameSql} AS service_name_bn
        FROM orders o JOIN services s ON s.id = o.service_id
        WHERE o.id = $1 AND o.user_id = $2`,
       [req.params.id, req.user.id]);
@@ -797,7 +817,7 @@ router.get('/history', async (req, res) => {
       // failures appear as charge records without files.
       db.query(
         `SELECT o.id, o.documents, o.created_at, o.status, o.price,
-                s.name AS service_name, s.name_bn AS service_name_bn,
+                s.name AS service_name, ${manualBirthOrder.displayNameSql} AS service_name_bn,
                 s.type AS service_type, s.engine_id,
                 (s.engine_id = $2 AND o.data->>'auto_nid_paid_failure' = 'true') AS premium_paid_failure,
                 (s.engine_id = 'auto-tin' AND o.data->>'auto_tin_paid_failure' = 'true') AS tin_paid_failure
@@ -1386,13 +1406,14 @@ router.get('/banners', async (req, res) => {
 // Read-only quote; never consumes a use or changes a balance.
 router.post('/promos/quote', async (req,res) => {
   try {
-    const {service_id,code} = req.body || {};
+    const {service_id,code,birth_date,gender} = req.body || {};
     const sr = await db.query("SELECT * FROM services WHERE id = $1 AND status = 'active'",[service_id]);
     if (!sr.rows.length) return res.status(404).json({error:'SERVICE_NOT_FOUND'});
     const eff = await effectivePrice(req.user.id,sr.rows[0]);
     if (!eff.allowed) return res.status(403).json({error:'NO_ACCESS'});
     if (!serviceAcceptsNewWork(sr.rows[0])) promotions.fail('SERVICE_CLOSED');
-    const q = await promotions.quote(db,code,req.user.id,service_id,eff.price);
+    const base = await manualBirthOrder.basePrice(db, sr.rows[0], eff, {birth_date, gender});
+    const q = await promotions.quote(db,code,req.user.id,service_id,base);
     res.json(promotions.publicQuote(q));
   } catch(e) { res.status(e.statusCode || 500).json({error:e.statusCode ? e.message : 'FAILED'}); }
 });

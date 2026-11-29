@@ -3470,6 +3470,7 @@ window.AdmSvc = {
         documentCountField('esv_doccount', s.manual_doc_count) +
       '</div>' +
       fld('দাম (৳) *', 'number', 'esv_price', s.price) +
+      (isManual && s.manual_birth_gender ? birthRateFields(s) : '') +
       '<div class="field"><label>স্ট্যাটাস</label><select id="esv_status">' +
       ['active', 'disabled'].map(x => '<option value="' + x + '"' + (s.status === x ? ' selected' : '') + '>' + (x === 'active' ? '🟢 সক্রিয়' : '🔴 নিষ্ক্রিয়') + '</option>').join('') +
       '</select></div>' +
@@ -3480,6 +3481,13 @@ window.AdmSvc = {
   async save(id) {
     const docs = parseDocsInput(v('esv_docs'));
     const type = document.getElementById('esv_type').value;
+    const rateFields = [...document.querySelectorAll('[data-birth-rate-year]')];
+    const rates = Object.fromEntries(rateFields.filter(field => field.value !== '').map(field =>
+      [field.dataset.birthRateYear, Number(field.value)]));
+    if (rateFields.length && (!rateFields.every(field => field.validity.valid) || !ManualBirthOrder.validateRates(rates))) {
+      alert('জন্মসালের ফি শূন্য বা তার বেশি দিন। দশমিকের পর সর্বোচ্চ দুই ঘর ব্যবহার করুন।');
+      return;
+    }
     const r = await ABC.api('/admin/services/' + id, { method: 'PUT', body: {
       name: v('esv_name'),
       name_bn: v('esv_bn'),
@@ -3492,6 +3500,7 @@ window.AdmSvc = {
       manual_sample: type === 'manual' ? (v('esv_sample') || null) : null,
       manual_instructions: type === 'manual' ? (v('esv_man_inst') || null) : null,
       manual_doc_count: type === 'manual' ? Number(v('esv_doccount') || 1) : 1,
+      ...(type === 'manual' && rateFields.length ? { manual_birth_rates: rates } : {}),
       rules_text: v('esv_rules') || null,
     }});
     if (!r.ok) { alert('সংরক্ষণ ব্যর্থ'); return; }
@@ -5001,6 +5010,17 @@ function documentCountField(id, count) {
   return '<div class="field"><label for="' + id + '">ডকুমেন্ট সংখ্যা (০–৬)</label>' +
     '<input type="number" id="' + id + '" min="0" max="6" step="1" value="' + esc(String(count ?? 1)) + '">' +
     '<small>০ দিলে আবেদন ফর্মে কোনো ফাইল লাগবে না।</small></div>';
+}
+
+function birthRateFields(service) {
+  const gender = service.manual_birth_gender === 'female' ? 'মেয়ে' : 'ছেলে';
+  return '<details class="field"><summary>জন্মসাল অনুযায়ী ফি · ' + gender + '</summary>' +
+    '<p>যে সালের ঘর খালি থাকবে বা ২০০০–২০১২-এর বাইরে হলে সাধারণ ফি চলবে।</p>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;">' +
+    ManualBirthOrder.years.map(year => '<label>' + bn(year).replace(/,/g,'') +
+      '<input aria-label="' + year + ' ফি" type="number" min="0" max="9999999999.99" step="0.01" data-birth-rate-year="' +
+      year + '" value="' + esc(String(service.manual_birth_rates?.[year] ?? '')) + '">' +
+      '</label>').join('') + '</div></details>';
 }
 function fld(label, type, id, val) {
   // P2: label programmatically tied to its input (for=).

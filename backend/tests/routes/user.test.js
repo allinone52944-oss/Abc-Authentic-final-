@@ -123,6 +123,40 @@ describe('POST /api/orders', () => {
     expect(db.withTransaction).toHaveBeenCalled();
   });
 
+  test.each([
+    ['male', '৩১/১২/২০১২', 1100],
+    ['female', '01/01/2000', 1420],
+    ['female', '2000-04-20', 1420],
+    ['female', '01/01/2013', 1250],
+  ])('uses the configured %s birth fee for %s', async (gender, birth_date, expected_payable) => {
+    const service = { ...SERVICE, manual_birth_gender: 'male', manual_doc_count: 0, price: 1000 };
+    const female = { ...service, manual_birth_gender: 'female', price: 1250, manual_birth_rates: { 2000: 1420 } };
+    db.__routeQuery([
+      ["WHERE manual_birth_gender IN", { rows: [{ ...service, manual_birth_rates: { 2012: 1100 } }, female] }],
+      ...serviceHandlers(service),
+    ]);
+    const data = { gender, birth_date, child_name_bn: 'নমুনা', contact_phone: '01000000000',
+      district: 'নমুনা জেলা', subdistrict: 'নমুনা উপজেলা', father_name_bn: 'নমুনা', mother_name_bn: 'নমুনা' };
+    await withUser(request(app()).post('/api/orders')).send({ service_id: service.id, data, expected_payable }).expect(201);
+    const insert = db.__client.query.mock.calls.find(([sql])=>sql.includes('INSERT INTO orders'));
+    expect(insert[1][5]).toBe(expected_payable);
+    expect(JSON.parse(insert[1][2]).gender).toBe(gender);
+  });
+
+  test('a stale birth order amount cannot debit the wallet', async () => {
+    const service = { ...SERVICE, manual_birth_gender: 'male', manual_doc_count: 0, price: 1000 };
+    db.__routeQuery([
+      ["WHERE manual_birth_gender IN", { rows: [{ ...service, manual_birth_rates: { 2012: 1300 } }] }],
+      ...serviceHandlers(service),
+    ]);
+    const data = { gender:'male', birth_date:'31/12/2012', child_name_bn:'নমুনা', contact_phone:'01000000000',
+      district:'নমুনা', subdistrict:'নমুনা', father_name_bn:'নমুনা', mother_name_bn:'নমুনা' };
+    const result = await withUser(request(app()).post('/api/orders'))
+      .send({ service_id: service.id, data, expected_payable: 1000 }).expect(409);
+    expect(result.body.error).toBe('PRICE_CHANGED');
+    expect(db.__client.query.mock.calls.some(([sql])=>/wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
+  });
+
   test('missing service_id → 400 MISSING_SERVICE', async () => {
     const r = await withUser(request(app()).post('/api/orders')).send({}).expect(400);
     expect(r.body.error).toBe('MISSING_SERVICE');

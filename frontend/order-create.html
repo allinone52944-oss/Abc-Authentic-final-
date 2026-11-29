@@ -139,8 +139,9 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261128-4">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261129-2">
-<script src="/js/promotions.js?v=20261111-2"></script>
+<link rel="stylesheet" href="/css/manual-order.css?v=20261129-3">
+<script src="/js/promotions.js?v=20261129-1"></script>
+<script src="/js/manual-birth-order.js?v=20261129-1"></script>
 <script src="/js/service-navigation.js?v=20261128-3" defer></script>
 <script src="/js/sidebar-nav.js?v=20261128-3" defer></script>
 </head>
@@ -205,6 +206,7 @@
         </div>
         <div id="userBalSub">ওয়ালেট: লোড হচ্ছে…</div>
         <div id="feeBreakdown"></div>
+        <p id="birthRateHint" class="birth-rate-hint" aria-live="polite" hidden></p>
         <p class="order-payment-note">অর্ডার কনফার্ম করার সাথে সাথে ওয়ালেট থেকে ফি কর্তন হবে</p>
       </aside>
 
@@ -226,6 +228,10 @@
       <div id="fieldsContainer">
         <!-- Rendered dynamically -->
       </div>
+      <details id="legacyBirthDraft" class="manual-sample" hidden>
+        <summary>আগে সংরক্ষিত খসড়া দেখুন</summary>
+        <pre class="sample-code"></pre>
+      </details>
 
       </section>
       <section id="orderDocumentsSection" class="manual-section" aria-labelledby="documentsHeading" hidden>
@@ -524,7 +530,40 @@ function renderFeeBreakdown(price){
 }
 
 let promoQuote = null;
-function checkoutPrice(){return promoQuote ? promoQuote.payable : Number(svc?.price || 0);}
+let resetOrderPromo;
+let legacyManualDraft = '';
+const birthGenderLabels = { male: 'ছেলে', female: 'মেয়ে' };
+function birthQuoteInputs() {
+  return {
+    birth_date: document.querySelector('[data-field="birth_date"]')?.value || '',
+    gender: document.querySelector('[data-field="gender"]')?.value || svc?.manual_birth_gender,
+  };
+}
+function checkoutPrice(){
+  const base = Number(svc?.price || 0);
+  if (promoQuote) return promoQuote.payable;
+  if (!svc?.manual_birth_gender) return base;
+  const { birth_date, gender } = birthQuoteInputs();
+  const plan = svc.manual_birth_plans?.[gender];
+  return plan ? ManualBirthOrder.price(plan.base, plan.rates, birth_date) : base;
+}
+
+function refreshBirthRate() {
+  const { birth_date, gender } = birthQuoteInputs();
+  const year = ManualBirthOrder.birthYear(birth_date);
+  const amount = checkoutPrice();
+  document.getElementById('svcPrice').textContent = '৳' + bnNum(amount);
+  renderFeeBreakdown(amount);
+  const hint = document.getElementById('birthRateHint');
+  hint.hidden = false;
+  hint.textContent = year ? birthGenderLabels[gender] + ' · জন্মসাল ' + bnNum(year).replace(/,/g, '')
+    : 'জন্মতারিখ দিলে প্রযোজ্য ফি দেখাবে।';
+  const warning = document.getElementById('balWarning');
+  const short = userBal + lockedCredit < amount;
+  warning.style.display = short ? 'block' : 'none';
+  if (short) document.getElementById('balWarningText').textContent =
+    'এই অর্ডারের জন্য আরও ৳' + bnNum(amount - userBal - lockedCredit) + ' রিচার্জ করুন।';
+}
 function showClosedOrderService() {
   svc.open = false;
   document.getElementById('closedServiceTitle').textContent = svc.type === 'manual' ? 'এখন অফিস বন্ধ' : 'এই সেবা সাময়িকভাবে বন্ধ';
@@ -597,7 +636,7 @@ async function init(){
 
     lockedCredit = Number(svc.service_credit || 0);
 
-    document.getElementById('svcName').textContent=svc.name_bn||svc.name;
+    document.getElementById('svcName').textContent=svc.manual_birth_gender ? 'নতুন জন্ম নিবন্ধন' : svc.name_bn||svc.name;
     document.getElementById('svcPrice').textContent='৳'+bnNum(svcPrice);
     document.getElementById('userBalSub').textContent='ওয়ালেট: ৳'+bnNum(userBal);
     renderFeeBreakdown(svcPrice);
@@ -611,10 +650,13 @@ async function init(){
       }
     }
 
-    ABCPromo.mount(document.getElementById('promoCheckout'), {service:svc,onQuote:q=>{
-      promoQuote=q; document.getElementById('svcPrice').textContent='৳'+bnNum(checkoutPrice());
-      renderFeeBreakdown(checkoutPrice());
+    resetOrderPromo = ABCPromo.mount(document.getElementById('promoCheckout'), {
+      service:svc, getQuoteData:svc.manual_birth_gender ? birthQuoteInputs : undefined, onQuote:q=>{
+      promoQuote=q;
       setReviewView(false);
+      if (svc.manual_birth_gender) { refreshBirthRate(); return; }
+      document.getElementById('svcPrice').textContent='৳'+bnNum(checkoutPrice());
+      renderFeeBreakdown(checkoutPrice());
       const warning=document.getElementById('balWarning'); if(warning)warning.style.display=userBal+lockedCredit<checkoutPrice()?'block':'none';
     }});
     // Check balance affordability — on the REAL total (locked credit
@@ -650,16 +692,25 @@ async function init(){
     if(fields && fields.length > 0){
       // Admin configured structured fields — the fields ARE the guided
       // form; the free-text template is not shown here.
-      fieldsContainer.innerHTML = fields.map((f, index)=>{
+      const renderField = (f, index)=>{
         const id = 'applicationField' + index;
         const type = ['text', 'number', 'date', 'email', 'tel', 'time', 'datetime-local', 'url', 'textarea'].includes(f.type) ? f.type : 'text';
         const attrs = ' id="' + id + '" data-field="' + esc(f.name) + '" placeholder="' +
           esc(f.placeholder || '') + '"' + (f.required ? ' aria-required="true"' : '');
         return '<div class="field"><label for="' + id + '">' + esc(f.label || f.name) +
           (f.required ? ' <span style="color:#ef4444;">*</span>' : '') + '</label>' +
-          (type === 'textarea' ? '<textarea' + attrs + ' rows="3"></textarea>' :
+          (f.type === 'birth-gender' && svc.manual_birth_gender ? '<select' + attrs + '>' +
+            Object.entries(birthGenderLabels).filter(([gender]) => svc.manual_birth_plans?.[gender])
+              .map(([gender, label])=>'<option value="' + gender + '"' +
+                (gender === svc.manual_birth_gender ? ' selected' : '') + '>' + label + '</option>').join('') + '</select>' :
+          type === 'textarea' ? '<textarea' + attrs + ' rows="3"></textarea>' :
             '<input type="' + type + '"' + attrs + '>') + '</div>';
-      }).join('');
+      };
+      const groups = { applicant:'আবেদনকারীর তথ্য', address:'ঠিকানা', father:'পিতার তথ্য', mother:'মাতার তথ্য' };
+      fieldsContainer.innerHTML = svc.manual_birth_gender ? Object.entries(groups).map(([key,title]) =>
+        '<fieldset class="birth-form-group"><legend>' + title + '</legend>' +
+        fields.map((f,i)=>f.section === key ? renderField(f,i) : '').join('') + '</fieldset>').join('')
+        : fields.map(renderField).join('');
     } else {
       // Manual / General fallback: ONE guided form. The sample appears
       // once, as a read-only reference above the box; the box itself
@@ -743,10 +794,25 @@ async function init(){
       const manualEl = document.getElementById('manualDetailsInput');
       if(draft.manualDetails && manualEl){
         manualEl.value = draft.manualDetails;
+      } else if (svc.manual_birth_gender && draft.manualDetails) {
+        legacyManualDraft = draft.manualDetails;
+        const legacy = document.getElementById('legacyBirthDraft');
+        legacy.querySelector('pre').textContent = legacyManualDraft;
+        legacy.hidden = false;
       }
     }
   } catch(err) {
     console.warn('Draft restore warning:', err);
+  }
+
+  if (svc.manual_birth_gender) {
+    for (const name of ['birth_date','gender']) {
+      document.querySelector('[data-field="' + name + '"]')?.addEventListener('input', () => {
+        if (resetOrderPromo) resetOrderPromo();
+        else refreshBirthRate();
+      });
+    }
+    refreshBirthRate();
   }
 
   // Audit #50 — prefill the applicant's own name/phone from the
@@ -776,7 +842,7 @@ async function init(){
   }
 
   // Auto-save draft on input
-  const cardEl = document.querySelector('.card');
+  const cardEl = document.getElementById('manualOrderForm');
   if(cardEl) cardEl.addEventListener('input', triggerDraftSave);
 }
 
@@ -786,7 +852,7 @@ function triggerDraftSave(){
     const manualEl = document.getElementById('manualDetailsInput');
     const d = {
       notes: notesEl ? notesEl.value : '',
-      manualDetails: manualEl ? manualEl.value : ''
+      manualDetails: manualEl ? manualEl.value : legacyManualDraft
     };
     document.querySelectorAll('[data-field]').forEach(el=>{ d[el.dataset.field] = el.value; });
     if(draftKey) LocalDraft.save(draftKey, d);
@@ -815,6 +881,12 @@ function collectOrder(){
 
   const data = {};
   document.querySelectorAll('[data-field]').forEach(el=>{ data[el.dataset.field] = el.value.trim(); });
+  if (svc.manual_birth_gender && !ManualBirthOrder.birthYear(data.birth_date)) {
+    err.textContent = 'জন্ম তারিখ দিন/মাস/বছর ফরম্যাটে সঠিকভাবে লিখুন।';
+    err.style.display = 'block';
+    flagField('birth_date');
+    return null;
+  }
 
   const fields = safeArray(svc.fields_required);
   if(fields && fields.length > 0){
@@ -907,7 +979,7 @@ function showReview(){
   const fields = safeArray(svc.fields_required);
   const infoRows = fields.length > 0
     ? fields.map(f=>{
-        const v = c.data[f.name] || '';
+        const v = f.name === 'gender' && svc.manual_birth_gender ? birthGenderLabels[c.data.gender] : c.data[f.name] || '';
         return v ? '<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #f1f5f9;"><span style="color:#64748b;">' + esc(f.label || f.name) + '</span><span style="font-weight:600;text-align:right;">' + esc(v) + '</span></div>' : '';
       }).join('')
     : '<div style="padding:6px 0;white-space:pre-wrap;">' + esc(c.data._manual_form || '') + '</div>';
@@ -1033,6 +1105,10 @@ async function submit(){
     err.style.display = 'block';
     err.textContent = d.error === 'INSUFFICIENT_BALANCE' ? '⚠️ ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই! আগে টাকা রিচার্জ করুন।' :
       d.error === 'MISSING_DOCUMENTS' ? '⚠️ প্রয়োজনীয় ডকুমেন্ট দিন: ' + (d.missing || []).join(', ') :
+      d.error === 'INVALID_BIRTH_DATE' ? 'জন্ম তারিখ সঠিকভাবে লিখুন।' :
+      d.error === 'INVALID_BIRTH_GENDER' ? 'সঠিক লিঙ্গ নির্বাচন করুন।' :
+      d.error === 'BIRTH_RATE_UNAVAILABLE' ? 'এই লিঙ্গের ফি এখন পাওয়া যাচ্ছে না। পাতা রিফ্রেশ করুন।' :
+      d.error === 'MISSING_BIRTH_FIELD' ? 'চিহ্নিত আবশ্যক তথ্যগুলো পূরণ করুন।' :
       (promoQuote && ['EXPIRED_CODE','USER_LIMIT','OFFER_LIMIT','INVALID_CODE','WRONG_SERVICE','OFFER_NOT_STARTED'].includes(d.error)) ? ABCPromo.message(d.error) :
       '❌ ' + (d.error || 'অর্ডার করতে সমস্যা হয়েছে');
     return;
