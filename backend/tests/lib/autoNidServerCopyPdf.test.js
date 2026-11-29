@@ -48,6 +48,17 @@ describe('server copy premium output', () => {
     expect(imageCount(withPortrait)).toBe(imageCount(without) + 1);
   });
 
+  test.each([[289, 1], [575, 2]])('fits two %i-character addresses across %i page(s)', async (length, pages) => {
+    const segment = 'বাসা হোল্ডিং ১২৩, গ্রাম নমুনা পাড়া, রাস্তা দীর্ঘ নমুনা সড়ক, ডাকঘর নমুনা ডাকঘর, ইউনিয়ন পূর্ব নমুনা, পৌরসভা নমুনা, ওয়ার্ড ০৫, থানা নমুনা, পোস্ট কোড ১২৩৪, উপজেলা নমুনা সদর, জেলা নমুনা, বিভাগ নমুনা। ';
+    const address = segment.repeat(6).slice(0, length);
+    const pdf = await buildAutoNidReportPdf({
+      type: 'premium',
+      label: 'Sample',
+      record: { ...record, presentAddress: address, permanentAddress: address },
+    });
+    expect(pdf.toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(pages);
+  });
+
   test('non-premium build still returns a report PDF', async () => {
     const pdf = await buildAutoNidReportPdf({ type: 'backup', label: 'Server Copy (SV Backup)', record });
     expect(Buffer.isBuffer(pdf)).toBe(true);

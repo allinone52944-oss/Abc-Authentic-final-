@@ -126,26 +126,61 @@ function drawServerCopyReport(doc, record, qr) {
   heading('অন্যান্য তথ্য', 470);
   row(498, 498, 'লিঙ্গ', value(record.gender), 'hind', 'hind');
   row(519, 519, 'ধর্ম', value(record.religion), 'hind', 'hind');
-  row(541, 541, 'পেশা', value(record.profession), 'hind', 'hind');
-  // The portal background draws a fourth (empty) row under পেশা, but the
-  // record has no fourth field here — hide that empty cell so the section
-  // closes right under পেশা (the row's own bottom border at y=558 stays).
-  doc.rect(COPY.labelX, 559, COPY.tableRight - COPY.labelX, 20).fill('#ffffff');
-
-  // Addresses wrap inside the template's cells (9pt, 12pt line pitch).
-  function address(title, y, text) {
-    heading(title, y);
-    doc.font('hind').fontSize(9).fillColor(ink)
-      .text(value(text), COPY.labelX, y + 22,
-        { width: COPY.tableRight - COPY.labelX, lineGap: 3 });
+  const tableWidth = COPY.tableRight - COPY.labelX;
+  const pageNoteY = 736;
+  const addressLimit = pageNoteY - 9;
+  const profession = value(record.profession);
+  const professionBottom = Math.max(558, 541 + doc.font('hind').fontSize(10.5)
+    .heightOfString(profession, { width: COPY.tableRight - COPY.valueX }) + 2);
+  // Replace the fixed address cells and the unused row below profession.
+  doc.rect(COPY.labelX - 2, 559, tableWidth + 3, addressLimit - 559).fill('#fafafa');
+  if (professionBottom > 559) {
+    doc.rect(COPY.labelX, 558, tableWidth, professionBottom - 558)
+      .lineWidth(0.4).fillAndStroke('#ffffff', '#e4e9e7');
   }
-  address('বর্তমান ঠিকানা', 582, record.presentAddress);
-  address('স্থায়ী ঠিকানা', 656, record.permanentAddress);
+  row(541, 541, 'পেশা', profession, 'hind', 'hind');
+
+  const addresses = [
+    ['বর্তমান ঠিকানা', value(record.presentAddress)],
+    ['স্থায়ী ঠিকানা', value(record.permanentAddress)],
+  ];
+  const headerHeight = 21;
+  let addressY = professionBottom + 5;
+  const options = { width: tableWidth - 4, lineGap: -1 };
+  const bodyHeights = (fontSize, textOptions) => addresses.map(([, text]) =>
+    doc.font('hind').fontSize(fontSize).heightOfString(text, textOptions) + 5);
+  let fontSize = 9;
+  let addressOptions = options;
+  let heights = bodyHeights(fontSize, addressOptions);
+  if (addressY + heights[0] + heights[1] + 2 * headerHeight + 4 > addressLimit) {
+    const compactOptions = { ...options, lineGap: -2 };
+    const compactHeights = bodyHeights(8.5, compactOptions);
+    if (addressY + compactHeights[0] + compactHeights[1] + 2 * headerHeight + 4 <= addressLimit) {
+      fontSize = 8.5;
+      addressOptions = compactOptions;
+      heights = compactHeights;
+    }
+  }
+  for (const [index, [title, text]] of addresses.entries()) {
+    const bodyHeight = heights[index];
+    const sectionHeight = headerHeight + bodyHeight;
+    if (addressY + sectionHeight > addressLimit) {
+      doc.addPage();
+      addressY = 44;
+    }
+    doc.rect(COPY.labelX, addressY, tableWidth, headerHeight).fill('#c6e5ea');
+    doc.rect(COPY.labelX, addressY + headerHeight, tableWidth, bodyHeight)
+      .lineWidth(0.4).fillAndStroke('#ffffff', '#e4e9e7');
+    heading(title, addressY + 2);
+    doc.font('hind').fontSize(fontSize).fillColor(ink)
+      .text(text, COPY.labelX + 2, addressY + headerHeight + 2, addressOptions);
+    addressY += sectionHeight + 4;
+  }
 
   // Footer disclaimers.
   doc.font('hind').fontSize(9).fillColor('#ff0000')
     .text('উপরে প্রদর্শিত তথ্যসমূহ জাতীয় পরিচয়পত্র সংশ্লিষ্ট, ভোটার তালিকার সাথে সরাসরি সম্পর্কযুক্ত নয়।',
-      0, 736, { width: doc.page.width, align: 'center' });
+      0, pageNoteY, { width: doc.page.width, align: 'center' });
   doc.font('serif').fontSize(9).fillColor('#030303')
     .text("This is Software Generated Report From Bangladesh Election Commission, Signature & Seal Aren't Required.",
       0, 747, { width: doc.page.width, align: 'center' });
