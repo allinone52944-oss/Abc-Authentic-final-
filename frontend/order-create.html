@@ -139,11 +139,12 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261128-4">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261129-8">
+<link rel="stylesheet" href="/css/manual-order.css?v=20261129-9">
 <script src="/js/promotions.js?v=20261129-2"></script>
 <script src="/js/manual-birth-order.js?v=20261129-2"></script>
 <script src="/js/birth-inbox-form.js?v=20261129-1"></script>
 <script src="/js/manual-sign-order.js?v=20261129-1"></script>
+<script src="/js/manual-nid-card-order.js?v=20261129-1"></script>
 <script src="/js/service-navigation.js?v=20261128-3" defer></script>
 <script src="/js/sidebar-nav.js?v=20261128-3" defer></script>
 </head>
@@ -415,7 +416,13 @@ function fileTooBig(f){ return f && f.size > MAX_FILE_BYTES; }
 function documentService() { return selectedBirthPlan() || svc || {}; }
 function orderNeedsDocuments() { return documentService().manual_doc_count !== 0; }
 function signOrder() { return svc?.manual_order_kind === 'nid_sign_copy'; }
+function cardOrder() { return svc?.manual_order_kind === 'nid_card'; }
 
+const cardErrors = {
+  CARD_NAME_REQUIRED: 'কার্ডধারীর পূর্ণ নাম লিখুন।',
+  CARD_NID_INVALID: 'এনআইডি নম্বর ১০, ১৩ বা ১৭ সংখ্যায় লিখুন।',
+  CARD_DATE_INVALID: 'জন্ম তারিখ দিন/মাস/বছর হিসেবে সঠিকভাবে লিখুন।',
+};
 const signFieldNames = new Set(['sign_mode', 'sign_number_type', 'sign_number', 'sign_birth_date']);
 const signErrors = {
   SIGN_TYPE_REQUIRED: ['sign_number_type', 'নম্বরের ধরন বেছে নিন।'],
@@ -820,6 +827,7 @@ async function init(){
     const d=await r.json();
     svc=d.service;
     document.getElementById('manualOrderForm').classList.toggle('birth-order-workspace', Boolean(svc.manual_birth_gender));
+    document.getElementById('manualOrderForm').classList.toggle('nid-card-order', cardOrder());
     if(String(svc.engine_id || '').trim()){location.href='/service-detail.html?id='+encodeURIComponent(sid);return;}
     const catalog = '/services.html?' + new URLSearchParams({ category: svc.category_id || 'uncategorized' });
     document.getElementById('backToOrderCatalog').href = catalog;
@@ -893,7 +901,8 @@ async function init(){
         const id = 'applicationField' + index;
         const type = ['text', 'number', 'date', 'email', 'tel', 'time', 'datetime-local', 'url', 'textarea'].includes(f.type) ? f.type : 'text';
         const attrs = ' id="' + id + '" data-field="' + esc(f.name) + '" placeholder="' +
-          esc(f.placeholder || '') + '"' + (f.required ? ' aria-required="true"' : '');
+          esc(f.placeholder || '') + '"' + (f.required ? ' aria-required="true"' : '') +
+          (f.inputmode === 'numeric' ? ' inputmode="numeric"' : '');
         return '<div class="field"><label for="' + id + '">' + esc(f.label || f.name) +
           (f.required ? ' <span style="color:#ef4444;">*</span>' : '') + '</label>' +
           (f.type === 'birth-gender' && svc.manual_birth_gender ? '<select' + attrs + '>' +
@@ -955,11 +964,17 @@ async function init(){
       if(draft.manualDetails && manualEl){
         manualEl.value = draft.manualDetails;
         legacySignDraft = signOrder() && !draft.sign_mode;
-      } else if (svc.manual_birth_gender && draft.manualDetails) {
+      } else if ((svc.manual_birth_gender || cardOrder()) && draft.manualDetails) {
         legacyManualDraft = draft.manualDetails;
         const legacy = document.getElementById('legacyBirthDraft');
         legacy.querySelector('pre').textContent = legacyManualDraft;
         legacy.hidden = false;
+        if (cardOrder()) {
+          for (const [key, value] of Object.entries(ManualNidCardOrder.readDraft(legacyManualDraft))) {
+            const field = document.querySelector('[data-field="' + key + '"]');
+            if (field && !field.value) field.value = value;
+          }
+        }
       }
     }
   } catch(err) {
@@ -1072,7 +1087,16 @@ function collectOrder(){
   }
 
   const fields = safeArray(svc.fields_required);
-  if (signOrder()) {
+  if (cardOrder()) {
+    const validated = ManualNidCardOrder.normalize(data);
+    if (validated.error) {
+      err.textContent = cardErrors[validated.error];
+      err.style.display = 'block';
+      flagField(validated.field);
+      return null;
+    }
+    data = validated.data;
+  } else if (signOrder()) {
     const validated = ManualSignOrder.normalize(data);
     if (validated.error) {
       const [field, message] = signErrors[validated.error];
@@ -1305,6 +1329,7 @@ async function submit(){
       d.error === 'BIRTH_RATE_UNAVAILABLE' ? 'এই লিঙ্গের ফি এখন পাওয়া যাচ্ছে না। পাতা রিফ্রেশ করুন।' :
       d.error === 'MISSING_BIRTH_FIELD' ? 'চিহ্নিত আবশ্যক তথ্যগুলো পূরণ করুন।' :
       signErrors[d.error] ? signErrors[d.error][1] :
+      cardErrors[d.error] ? cardErrors[d.error] :
       (promoQuote && ['EXPIRED_CODE','USER_LIMIT','OFFER_LIMIT','INVALID_CODE','WRONG_SERVICE','OFFER_NOT_STARTED'].includes(d.error)) ? ABCPromo.message(d.error) :
       '❌ ' + (d.error || 'অর্ডার করতে সমস্যা হয়েছে');
     return;

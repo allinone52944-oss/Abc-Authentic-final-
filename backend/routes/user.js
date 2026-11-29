@@ -23,6 +23,7 @@ const serviceCredits = require('../lib/serviceCredits');
 const promotions = require('../lib/promotions');
 const manualBirthOrder = require('../lib/manualBirthOrder');
 const manualSignOrder = require('../../frontend/js/manual-sign-order');
+const manualNidCardOrder = require('../../frontend/js/manual-nid-card-order');
 const { bdrisOriginalDoc } = require('../lib/storedOriginal'); // past-applications list (2026-11-07)
 const { products: autoNidProducts, engineIds: autoNidEngineIds } = require('../lib/autoNidProducts');
 const { storageKey: autoNidStorageKey, decryptReport: decryptAutoNidReport } = require('../lib/autoNidReportStore');
@@ -231,12 +232,14 @@ router.get('/services/:id', async (req, res) => {
         id: s.id, name: birthRows ? manualBirthOrder.catalogName : s.name,
         name_bn: birthRows ? manualBirthOrder.catalogName : s.name_bn, type: s.type,
         price: eff.price, service_credit: Number(s.service_credit || 0), documents_required: safeJsonArray(s.documents_required),
-        fields_required: manualBirthOrder.applies(s) ? manualBirthOrder.fields : safeJsonArray(s.fields_required), schedule: s.schedule,
+        fields_required: manualBirthOrder.applies(s) ? manualBirthOrder.fields
+          : s.manual_order_kind === 'nid_card' && isManualOrderService(s) ? manualNidCardOrder.fields : safeJsonArray(s.fields_required),
+        schedule: s.schedule,
         ...(birthPlans ? {
           manual_birth_gender: birthGender || s.manual_birth_gender, manual_birth_plans: birthPlans,
           manual_birth_service_ids: birthRows.map(row => row.id),
         } : {}),
-        ...(isManualOrderService(s) && s.manual_order_kind === 'nid_sign_copy' ? { manual_order_kind: s.manual_order_kind } : {}),
+        ...(isManualOrderService(s) && s.manual_order_kind ? { manual_order_kind: s.manual_order_kind } : {}),
         rules_text: s.rules_text, engine_id: s.engine_id,
         open: birthPlans ? Boolean(birthGender) : serviceAcceptsNewWork(s),
         charge_rule: chargeRuleFor(s), // audit #49 — when the fee is cut
@@ -323,6 +326,11 @@ router.post('/orders', async (req, res) => {
         if (latest.manual_order_kind === 'nid_sign_copy') {
           const validated = manualSignOrder.normalize(data);
           if (validated.error) throw Object.assign(new Error(validated.error), { statusCode: 400 });
+          orderData = validated.data;
+        }
+        if (latest.manual_order_kind === 'nid_card') {
+          const validated = manualNidCardOrder.normalize(data);
+          if (validated.error) throw Object.assign(new Error(validated.error), { statusCode:400 });
           orderData = validated.data;
         }
         if (birthRows) {

@@ -279,3 +279,26 @@
   .page-order-create .birth-order-workspace .order-meta { gap: 2px 12px; }
   .page-order-create .birth-order-workspace .order-payment-note { flex-basis: 100%; }
 }
+
+.page-order-create .main > .nid-card-order { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.page-order-create .nid-card-order :is(.order-heading,.order-application,.order-meta) { grid-column: 1; grid-row: auto; }
+.page-order-create .nid-card-order .order-heading { padding-bottom: 8px; }
+.page-order-create .nid-card-order .order-meta {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 16px;
+  padding: 9px 14px;
+  border-radius: 10px;
+}
+.page-order-create .nid-card-order #svcPrice { font-size: 22px; }
+.page-order-create .nid-card-order :is(#userBalSub,#feeBreakdown,.order-payment-note) { margin: 0; }
+.page-order-create .nid-card-order .order-payment-note { border: 0; padding: 0; }
+.page-order-create .nid-card-order:not(.reviewing-order) .manual-progress { display: none; }
+.page-order-create .nid-card-order #fieldsContainer {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px 14px;
+}
+.page-order-create .nid-card-order #fieldsContainer .field label { font-size: 16px !important; }
+.page-order-create .nid-card-order #fieldsContainer input { font-size: 17px; }

@@ -224,6 +224,27 @@ describe('POST /api/orders', () => {
     expect(db.__client.query.mock.calls.some(([sql])=>/wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
   });
 
+  test('NID card orders accept the previous sample format and normalize the three fields', async () => {
+    const service = { ...SERVICE, manual_order_kind:'nid_card' };
+    db.__routeQuery(serviceHandlers(service));
+    await withUser(request(app()).post('/api/orders')).send({service_id:service.id,
+      data:{_manual_form:'Name- নমুনা নাম    nid no- ০০০০০০০০০০    dob- ৯/২/২০০৮'},
+    }).expect(201);
+    const insert=db.__client.query.mock.calls.find(([sql])=>sql.includes('INSERT INTO orders'));
+    expect(JSON.parse(insert[1][2])).toEqual({
+      cardholder_name:'নমুনা নাম',nid_number:'0000000000',nid_birth_date:'09/02/2008',
+    });
+  });
+
+  test('NID card orders with invalid dates fail before any charge', async () => {
+    const service = { ...SERVICE, manual_order_kind:'nid_card' };
+    db.__routeQuery(serviceHandlers(service));
+    const data={cardholder_name:'নমুনা',nid_number:'0000000000',nid_birth_date:'31/02/2008'};
+    const result=await withUser(request(app()).post('/api/orders')).send({service_id:service.id,data}).expect(400);
+    expect(result.body.error).toBe('CARD_DATE_INVALID');
+    expect(db.__client.query.mock.calls.some(([sql])=>/wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
+  });
+
   test('missing service_id → 400 MISSING_SERVICE', async () => {
     const r = await withUser(request(app()).post('/api/orders')).send({}).expect(400);
     expect(r.body.error).toBe('MISSING_SERVICE');
