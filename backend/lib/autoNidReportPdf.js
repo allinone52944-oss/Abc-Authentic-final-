@@ -47,12 +47,27 @@ async function makeServerCopyQr(record) {
   });
 }
 
-function drawPortrait(doc, portrait, { x, y, width, height }) {
+function drawPortrait(doc, portrait, { x, y, width, height }, borderColor) {
   if (!Buffer.isBuffer(portrait)) return false;
   try {
     const image = doc.openImage(portrait);
     if (!(image.width > 0 && image.height > 0 && image.width * image.height <= 4_000_000)) return false;
-    doc.image(image, x, y, { fit: [width, height], align: 'center', valign: 'center' });
+    if (!borderColor) {
+      doc.image(image, x, y, { fit: [width, height], align: 'center', valign: 'center' });
+      return true;
+    }
+
+    const padding = 1;
+    const [sourceWidth, sourceHeight] = image.orientation > 4
+      ? [image.height, image.width] : [image.width, image.height];
+    const scale = Math.min((width - 2 * padding) / sourceWidth, (height - 2 * padding) / sourceHeight);
+    const fittedWidth = sourceWidth * scale;
+    const fittedHeight = sourceHeight * scale;
+    const left = x + (width - fittedWidth) / 2;
+    const top = y + (height - fittedHeight) / 2;
+    doc.image(image, left, top, { width: fittedWidth, height: fittedHeight });
+    doc.save().lineWidth(0.5).rect(left - padding, top - padding,
+      fittedWidth + 2 * padding, fittedHeight + 2 * padding).stroke(borderColor).restore();
     return true;
   } catch {
     // A malformed optional portrait does not prevent delivery of verified information.
@@ -86,9 +101,14 @@ function drawServerCopyReport(doc, record, qr) {
   doc.font('serif').fontSize(8.2).fillColor('#ffffff').text('Submit', 370, 137);
 
   // Portrait + name + QR (left column).
-  doc.rect(COPY.portrait.x, COPY.portrait.y, COPY.portrait.width, COPY.portrait.height)
-    .fillAndStroke('#ffffff', '#dbe8e0');
-  drawPortrait(doc, record.portrait, COPY.portrait);
+  const portraitBorder = '#dbe8e0';
+  if (!drawPortrait(doc, record.portrait, COPY.portrait, portraitBorder)) {
+    doc.save().lineWidth(0.5).rect(COPY.portrait.x, COPY.portrait.y, COPY.portrait.width, COPY.portrait.height)
+      .fillAndStroke('#ffffff', portraitBorder).restore();
+    if (Buffer.isBuffer(record.portrait)) {
+      safeLog('[nid-auto-server-copy] portrait unavailable', 'premium', 'pdf_image_rejected');
+    }
+  }
   if (record.nameEn) {
     doc.font('serif-bold').fontSize(9.8).fillColor(ink)
       .text(record.nameEn, COPY.portraitName.x, COPY.portraitName.y,
