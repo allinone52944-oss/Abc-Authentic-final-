@@ -1001,6 +1001,7 @@
   box-shadow: 0 7px 18px #07543d35;
 }
 .dashboard-telegram h2 { margin: 0; font-size: clamp(20px, 5vw, 25px); line-height: 1.35; }
+.dashboard-telegram [data-telegram-status]:empty { display: none; }
 .dashboard-telegram p { margin: 0; color: #385e51; font-size: 14px; line-height: 1.6; }
 .dashboard-telegram-actions { display: grid; gap: 4px; width: 100%; margin-top: 4px; }
 .dashboard-telegram :is(a, button) {
@@ -1008,7 +1009,7 @@
   font: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
 }
 .dashboard-telegram-join {
-  border-radius: 11px; background: #07543d; color: #fff; text-decoration: none;
+  border: 0; border-radius: 11px; background: #07543d; color: #fff;
 }
 .dashboard-telegram-dismiss, .dashboard-telegram-close { border: 0; background: transparent; color: #35594e; }
 .dashboard-telegram .dashboard-telegram-close {
@@ -1350,9 +1351,10 @@
     <button class="dashboard-telegram-close" type="button" aria-label="বন্ধ করুন" autofocus>×</button>
     <span class="dashboard-telegram-icon" aria-hidden="true">➤</span>
     <h2 id="telegramInviteTitle">টেলিগ্রামে All In One আপডেট</h2>
-    <p id="telegramInviteDescription">নতুন সেবার খবর ও কাজের আপডেট এক জায়গায় পাবেন।</p>
-    <div class="dashboard-telegram-actions">
-      <a class="dashboard-telegram-join" href="https://t.me/+vT8HVTCZ2zFmNjRl" target="_blank" rel="noopener noreferrer">গ্রুপে যোগ দিন ↗</a>
+    <p id="telegramInviteDescription">গ্রুপে যোগ দিলেই বট আপনার সদস্যপদ যাচাই করে গ্রুপে জানাবে।</p>
+    <div class="dashboard-telegram-actions" data-telegram-connection>
+      <button class="dashboard-telegram-join" type="button" data-telegram-connect>Telegram গ্রুপে যোগ দিন ↗</button>
+      <p data-telegram-status role="status"></p>
       <button class="dashboard-telegram-dismiss" type="button">আর দেখাবেন না</button>
     </div>
   </div>
@@ -1613,7 +1615,7 @@ function showTelegramInvite(user) {
     if (sessionStorage.getItem('abc_telegram_invite_login') !== String(userId)) return false;
     sessionStorage.removeItem('abc_telegram_invite_login');
   } catch (_) { return false; }
-  if (user.telegram_joined === true) return false;
+  if (user.telegram_verified_at) return false;
   try { if (localStorage.getItem(key) === '1') return false; } catch (_) {}
   if (document.querySelector('dialog[open], .bn-popup-overlay')) return false;
 
@@ -1623,7 +1625,6 @@ function showTelegramInvite(user) {
   }
 
   dialog.querySelector('.dashboard-telegram-close').addEventListener('click', () => dialog.close());
-  dialog.querySelector('.dashboard-telegram-join').addEventListener('click', () => setTimeout(dismiss, 0));
   dialog.querySelector('.dashboard-telegram-dismiss').addEventListener('click', dismiss);
   dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
   dialog.showModal();
@@ -2041,5 +2042,6 @@ async function showNotices() {
 init();
 </script>
 <script src="/js/dashboard-v2.js?v=20261128-2"></script>
+<script src="/js/telegram-connect.js?v=20261129-1"></script>
 </body>
 </html>

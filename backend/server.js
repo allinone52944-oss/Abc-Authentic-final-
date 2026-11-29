@@ -199,6 +199,8 @@ app.use('/api/auth', authLimiter, authRoutes);
 const adminRoutes = require('./routes/admin');
 app.use('/api/admin', apiLimiter, adminRoutes);
 
+app.use('/api/telegram', require('./routes/telegram').router);
+
 // ---- SMS routes: webhook (token-guarded) + admin SMS (JWT admin) --
 const { webhook: smsWebhook, adminSms } = require('./routes/sms');
 app.use('/api/sms', smsWebhook); // webhook has its own strict rate limiter

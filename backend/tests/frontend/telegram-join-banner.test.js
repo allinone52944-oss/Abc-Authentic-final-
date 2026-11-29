@@ -27,7 +27,7 @@ function fixture({ joined = false, loggedIn = 'preview', overlay = false } = {})
   const start = dashboard.indexOf('function showTelegramInvite(');
   const end = dashboard.indexOf('let dashboardLoading', start);
   vm.runInNewContext(dashboard.slice(start, end), context);
-  return { show: (id = 'preview') => context.showTelegramInvite({ id, telegram_joined: joined }), preferences, pending, dialog, controls };
+  return { show: (id = 'preview') => context.showTelegramInvite({ id, telegram_verified_at: joined ? "2026-11-29T00:00:00Z" : null }), preferences, pending, dialog, controls };
 }
 
 test('successful customer login prepares the accessible dashboard popup', () => {
@@ -46,17 +46,14 @@ test('the login marker is consumed once per dashboard entry', () => {
   expect(dialog.showModal).toHaveBeenCalledTimes(1);
 });
 
-test('close is temporary and opening the group hides future invites without recording membership', () => {
+test('closing the popup keeps it eligible at the next login', () => {
   const { show, dialog, controls, pending, preferences } = fixture();
   show();
   controls['.dashboard-telegram-close']();
   expect(dialog.close).toHaveBeenCalledTimes(1);
   expect(preferences.size).toBe(0);
   pending.set('abc_telegram_invite_login', 'preview');
-  show();
-  controls['.dashboard-telegram-join']();
-  expect(preferences.get('abc_telegram_invite_hidden:preview')).toBe('1');
-  expect(dashboard).not.toContain('/user/telegram-joined');
+  expect(show()).toBe(true);
 });
 
 test('opt-out applies to the same account and leaves other accounts eligible', () => {
@@ -77,3 +74,26 @@ test.each([{ joined: true }, { loggedIn: 'other' }, { overlay: true }])(
     expect(dialog.showModal).not.toHaveBeenCalled();
   }
 );
+
+test('the setup button requests a direct group invite and rejects another origin', async () => {
+  const connect = fs.readFileSync(path.join(frontend, 'js/telegram-connect.js'), 'utf8');
+  let click;
+  const status = { textContent: '' };
+  const assign = jest.fn();
+  const button = { disabled: false, closest: () => ({ querySelector: () => status }),
+    addEventListener: (_, listener) => { click = listener; } };
+  const api = jest.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ url: 'https://t.me/+exampleInviteToken' }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ url: 'https://example.test/+exampleInviteToken' }) });
+  vm.runInNewContext(connect, {
+    document: { querySelectorAll: () => [button] },
+    ABC: { api }, URL, window: { location: { assign } },
+  });
+  await click();
+  await click();
+  expect(api).toHaveBeenCalledWith('/telegram/link', { method: 'POST', retryNetwork: false });
+  expect(assign).toHaveBeenCalledWith('https://t.me/+exampleInviteToken');
+  expect(assign).toHaveBeenCalledTimes(1);
+  expect(status.textContent).toContain('খোলা যায়নি');
+  expect(button.disabled).toBe(false);
+});

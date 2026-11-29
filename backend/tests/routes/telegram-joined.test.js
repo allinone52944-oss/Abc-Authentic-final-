@@ -1,13 +1,3 @@
-/**
- * Telegram join banner — server-side flag endpoints (user.js).
- *
- * GET  /api/user/telegram-joined — reads the per-user flag.
- * POST /api/user/telegram-joined — sets it (idempotent).
- * Both are user-scoped (requireAuth + req.user.id). The flag is the
- * cross-device source of truth for the banner; localStorage is the
- * same-device fast path.
- */
-
 jest.mock('../../db', () => require('../helpers/mockDb').createDbMock());
 const express = require('express');
 const request = require('supertest');
@@ -27,13 +17,13 @@ beforeEach(() => {
 
 describe('GET /api/user/telegram-joined', () => {
   test('returns joined:false when the flag is false', async () => {
-    db.__routeQuery([['FROM users WHERE id', { rows: [{ telegram_joined: false }] }]]);
+    db.__routeQuery([['FROM users WHERE id', { rows: [{ telegram_verified_at: null }] }]]);
     const r = await authed('get', '/user/telegram-joined').expect(200);
     expect(r.body).toEqual({ joined: false });
   });
 
   test('returns joined:true when the flag is true', async () => {
-    db.__routeQuery([['FROM users WHERE id', { rows: [{ telegram_joined: true }] }]]);
+    db.__routeQuery([['FROM users WHERE id', { rows: [{ telegram_verified_at: "2026-11-29T00:00:00Z" }] }]]);
     const r = await authed('get', '/user/telegram-joined').expect(200);
     expect(r.body).toEqual({ joined: true });
   });
@@ -44,7 +34,7 @@ describe('GET /api/user/telegram-joined', () => {
   });
 
   test('is scoped to the authenticated user id', async () => {
-    db.__routeQuery([['FROM users WHERE id', { rows: [{ telegram_joined: false }] }]]);
+    db.__routeQuery([['FROM users WHERE id', { rows: [{ telegram_verified_at: null }] }]]);
     await authed('get', '/user/telegram-joined').expect(200);
     const call = db.query.mock.calls.find(([sql]) => sql.includes('FROM users WHERE id'));
     expect(call).toBeDefined();
@@ -57,19 +47,9 @@ describe('GET /api/user/telegram-joined', () => {
 });
 
 describe('POST /api/user/telegram-joined', () => {
-  test('sets the flag and returns joined:true', async () => {
-    const r = await authed('post', '/user/telegram-joined').expect(200);
-    expect(r.body).toEqual({ joined: true });
-    const call = db.query.mock.calls.find(([sql]) => sql.includes('UPDATE users SET telegram_joined'));
-    expect(call).toBeDefined();
-    expect(call[0]).toContain('telegram_joined = TRUE');
-    expect(call[1]).toEqual(['u1']);
-  });
-
-  test('is idempotent: a second POST still returns joined:true', async () => {
-    await authed('post', '/user/telegram-joined').expect(200);
-    const r = await authed('post', '/user/telegram-joined').expect(200);
-    expect(r.body).toEqual({ joined: true });
+  test('clicking an old invite endpoint cannot set verified status', async () => {
+    await authed('post', '/user/telegram-joined').expect(410);
+    expect(db.query).not.toHaveBeenCalled();
   });
 
   test('requires auth', async () => {
