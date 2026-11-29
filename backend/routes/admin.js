@@ -2050,7 +2050,7 @@ router.get('/service-categories', async (req, res) => {
   try {
     const rows = await db.query(
       `SELECT sc.*, (SELECT COUNT(*) FROM services s WHERE s.category_id = sc.id) AS service_count
-       FROM service_categories sc ORDER BY serial ASC, created_at ASC`);
+       FROM service_categories sc ORDER BY serial ASC, created_at ASC, id ASC`);
     res.json({ categories: rows.rows });
   } catch (e) {
     safeLog('[admin] service-categories list error:', e.message);
@@ -2061,14 +2061,20 @@ router.get('/service-categories', async (req, res) => {
 router.post('/service-categories', async (req, res) => {
   try {
     const { name, name_bn, icon } = req.body || {};
-    if (!name || String(name).trim().length < 2) return res.status(400).json({ error: 'INVALID_NAME' });
-    const maxSerial = await db.query('SELECT COALESCE(MAX(serial), -1) + 1 AS s FROM service_categories');
-    const r = await db.query(
-      `INSERT INTO service_categories (name, name_bn, icon, serial)
-       VALUES ($1,$2,$3,$4) RETURNING *`,
-      [String(name).trim(), name_bn || null, String(icon || '📁').slice(0, 20),
-       Number(maxSerial.rows[0].s)]
-    );
+    const normalizedName = typeof name === 'string' ? name.trim() : '';
+    if (normalizedName.length < 2 || normalizedName.length > 160 ||
+        (name_bn != null && (typeof name_bn !== 'string' || name_bn.trim().length > 160))) {
+      return res.status(400).json({ error: 'INVALID_NAME' });
+    }
+    const r = await db.withTransaction(async client => {
+      await client.query('LOCK TABLE service_categories IN SHARE ROW EXCLUSIVE MODE');
+      return client.query(
+        `INSERT INTO service_categories (name, name_bn, icon, serial)
+         SELECT $1, $2, $3, COALESCE(MAX(serial), -1) + 1 FROM service_categories
+         RETURNING *`,
+        [normalizedName, name_bn?.trim() || null, [...String(icon || '📁')].slice(0, 20).join('')]
+      );
+    });
     await logActivity(req.user.id, 'service_category.create', { category_id: r.rows[0].id, name });
     res.status(201).json({ category: r.rows[0] });
   } catch (e) {
@@ -2080,13 +2086,26 @@ router.post('/service-categories', async (req, res) => {
 // NOTE: reorder BEFORE :id so "reorder" isn't captured as an id
 router.put('/service-categories/reorder', async (req, res) => {
   try {
-    const { order } = req.body || {};
-    if (!Array.isArray(order)) return res.status(400).json({ error: 'INVALID_ORDER' });
-    await db.withTransaction(async (client) => {
-      for (let idx = 0; idx < order.length; idx++) {
-        await client.query('UPDATE service_categories SET serial = $1 WHERE id = $2', [idx, order[idx]]);
-      }
+    const { order, previous_order: previous } = req.body || {};
+    const validOrder = ids => Array.isArray(ids) && ids.every(id => typeof id === 'string' && id.length > 0) &&
+      new Set(ids).size === ids.length;
+    if (!validOrder(order) || (previous !== undefined && !validOrder(previous))) {
+      return res.status(400).json({ error: 'INVALID_ORDER' });
+    }
+    const saved = await db.withTransaction(async client => {
+      await client.query('LOCK TABLE service_categories IN SHARE ROW EXCLUSIVE MODE');
+      const { rows } = await client.query('SELECT id FROM service_categories ORDER BY serial ASC, created_at ASC, id ASC');
+      if (previous && (previous.length !== rows.length || rows.some((row, index) => row.id !== previous[index]))) return false;
+      const requested = new Set(order);
+      if (order.length !== rows.length || rows.some(row => !requested.has(row.id))) return false;
+      await client.query(
+        `UPDATE service_categories sc SET serial = (requested.position - 1)::int
+         FROM unnest($1::uuid[]) WITH ORDINALITY AS requested(id, position)
+         WHERE sc.id = requested.id AND sc.serial <> (requested.position - 1)::int`, [order]
+      );
+      return true;
     });
+    if (!saved) return res.status(409).json({ error: 'CATEGORY_ORDER_CHANGED' });
     await logActivity(req.user.id, 'service_category.reorder', { count: order.length });
     res.json({ ok: true });
   } catch (e) {
@@ -2101,12 +2120,21 @@ router.put('/service-categories/:id', async (req, res) => {
     const sets = []; const params = []; let i = 1;
     const put = (col, val) => { sets.push(`${col} = $${i++}`); params.push(val); };
     if (name !== undefined) {
-      if (String(name).trim().length < 2) return res.status(400).json({ error: 'INVALID_NAME' });
-      put('name', String(name).trim());
+      const normalizedName = typeof name === 'string' ? name.trim() : '';
+      if (normalizedName.length < 2 || normalizedName.length > 160) return res.status(400).json({ error: 'INVALID_NAME' });
+      put('name', normalizedName);
     }
-    if (name_bn !== undefined) put('name_bn', name_bn || null);
-    if (icon !== undefined) put('icon', String(icon || '📁').slice(0, 20));
-    if (status !== undefined && ['active', 'disabled'].includes(status)) put('status', status);
+    if (name_bn !== undefined) {
+      if (name_bn !== null && (typeof name_bn !== 'string' || name_bn.trim().length > 160)) {
+        return res.status(400).json({ error: 'INVALID_NAME' });
+      }
+      put('name_bn', name_bn?.trim() || null);
+    }
+    if (icon !== undefined) put('icon', [...String(icon || '📁')].slice(0, 20).join(''));
+    if (status !== undefined) {
+      if (!['active', 'disabled'].includes(status)) return res.status(400).json({ error: 'INVALID_STATUS' });
+      put('status', status);
+    }
     if (!sets.length) return res.status(400).json({ error: 'NOTHING_TO_UPDATE' });
     params.push(req.params.id);
     const r = await db.query(`UPDATE service_categories SET ${sets.join(', ')} WHERE id = $${i} RETURNING *`, params);

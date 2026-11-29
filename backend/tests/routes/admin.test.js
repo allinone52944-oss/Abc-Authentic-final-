@@ -660,7 +660,6 @@ describe('service categories', () => {
       .send({ name: 'A' }).expect(400);
     expect(r1.body.error).toBe('INVALID_NAME');
     db.__routeQuery([
-      ['SELECT COALESCE(MAX(serial)', { rows: [{ s: 0 }] }],
       ['INSERT INTO service_categories', { rows: [{ id: 'c1', name: 'Docs' }] }],
     ]);
     const r2 = await withAdmin(request(app()).post('/api/admin/service-categories'))
@@ -668,9 +667,20 @@ describe('service categories', () => {
     expect(r2.body.category.id).toBe('c1');
   });
   test('PUT /service-categories/reorder → 200 via transaction', async () => {
+    db.__routeQuery([['SELECT id FROM service_categories ORDER BY', { rows: [{id:'c1'}, {id:'c2'}] }]]);
     await withAdmin(request(app()).put('/api/admin/service-categories/reorder'))
-      .send({ order: ['c1'] }).expect(200);
+      .send({ order: ['c2', 'c1'], previous_order: ['c1', 'c2'] }).expect(200);
     expect(db.withTransaction).toHaveBeenCalled();
+    expect(db.__client.query).toHaveBeenCalledWith(expect.stringContaining('WITH ORDINALITY'), [['c2', 'c1']]);
+  });
+  test('reorder rejects duplicate and stale category lists before changing positions', async () => {
+    const endpoint = '/api/admin/service-categories/reorder';
+    await withAdmin(request(app()).put(endpoint)).send({ order: ['c1', 'c1'] }).expect(400);
+    db.__routeQuery([['SELECT id FROM service_categories ORDER BY', { rows: [{id:'c2'}, {id:'c1'}] }]]);
+    const stale = await withAdmin(request(app()).put(endpoint))
+      .send({ order: ['c2', 'c1'], previous_order: ['c1', 'c2'] }).expect(409);
+    expect(stale.body.error).toBe('CATEGORY_ORDER_CHANGED');
+    expect(db.__client.query).not.toHaveBeenCalledWith(expect.stringContaining('WITH ORDINALITY'), expect.anything());
   });
   test('DELETE requires confirm; 404 when missing', async () => {
     await withAdmin(request(app()).delete('/api/admin/service-categories/c1')).expect(400);

@@ -301,6 +301,7 @@ describe('admin.js full-script smoke test', () => {
       head: { appendChild() {} },
     };
     require('../../../frontend/js/admin-notify.js');
+    require('../../../frontend/js/admin-categories.js');
     require('../../../frontend/js/admin.js');
   });
 

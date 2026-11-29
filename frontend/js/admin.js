@@ -183,7 +183,7 @@ async function show(tab) {
     // P2: the orders list gets a retry button (a transient failure
     // must not leave the admin with a dead page and no recourse).
     content.innerHTML = '<div class="err">লোড ব্যর্থ: ' + esc(msg) + '</div>' +
-      (tab === 'orders' ? '<button class="mini-btn" style="margin-top:8px;" onclick="show(\'orders\')">🔄 আবার চেষ্টা করুন</button>' : '');
+      (['orders', 'services', 'cats'].includes(tab) ? '<button class="mini-btn" style="margin-top:8px;" onclick="show(\'' + tab + '\')">আবার চেষ্টা করুন</button>' : '');
   }
 }
 window.show = show;
@@ -3002,18 +3002,15 @@ window.AdmManual = {
 };
 
 /* ---------------- SERVICES ---------------- */
-let catCache = null;
 async function loadCats() {
-  try {
-    const r = await ABC.api('/admin/service-categories');
-    catCache = r.ok ? (await r.json()).categories : [];
-    TABS._cats = catCache;
-  } catch (e) { catCache = []; TABS._cats = []; }
-  return catCache;
+  const response = await ABC.api('/admin/service-categories');
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !Array.isArray(data?.categories)) throw new Error('ক্যাটাগরির তালিকা আনা যায়নি।');
+  return data.categories;
 }
 function catOptions(selected) {
   let h = '<option value="">— ক্যাটাগরি নেই —</option>';
-  (catCache || []).forEach(c => {
+  (TABS._cats || []).forEach(c => {
     h += '<option value="' + c.id + '"' + (selected === c.id ? ' selected' : '') + '>' +
       esc((c.icon || '📁') + ' ' + (c.name_bn || c.name)) + '</option>';
   });
@@ -3029,11 +3026,13 @@ function catOptions(selected) {
    - Category ordering, edit, creation without leaving services
    ============================================================ */
 TABS.services = async () => {
-  await loadCats();
-  const r = await ABC.api('/admin/services?view=catalog');
-  const d = await r.json();
-  const allServices = d.services || [];
-  const cats = catCache || [];
+  const generation = _showGen;
+  const [cats, response] = await Promise.all([loadCats(), ABC.api('/admin/services?view=catalog')]);
+  const data = await response.json().catch(() => null);
+  if (generation !== _showGen) return;
+  if (!response.ok || !Array.isArray(data?.services)) throw new Error('সেবার তালিকা আনা যায়নি।');
+  const allServices = data.services;
+  TABS._cats = cats;
   window._allAdminServices = allServices;
 
   const currentView = TABS._svcView || 'services';
@@ -3063,56 +3062,7 @@ TABS.services = async () => {
     '</div>';
 
   if (currentView === 'cats') {
-    if (!cats.length) {
-      html += '<div style="background:#ffffff;border:1px dashed #cbd5e1;border-radius:var(--r-xl);padding:40px 20px;text-align:center;color:#64748b;">' +
-        '<div style="font-size:32px;margin-bottom:8px;">📁</div>' +
-        '<b style="font-size:15px;color:#0f172a;">কোনো ক্যাটাগরি তৈরি করা হয়নি</b><br>' +
-        '<span style="font-size:13px;">প্রথম ক্যাটাগরি তৈরি করুন (যেমন: জন্মনিবন্ধন সেবা, NID সেবা ইত্যাদি)।</span>' +
-        '<div style="margin-top:14px;"><button class="mini-btn ok" onclick="AdmCat.createForm()">+ নতুন ক্যাটাগরি তৈরি করুন</button></div>' +
-        '</div>';
-    } else {
-      html += '<div style="background:#ffffff;border:1px solid var(--border-light);border-radius:var(--r-xl);overflow:hidden;box-shadow:var(--shadow-xs);">' +
-        '<table class="adm" style="margin:0;border:none;">' +
-          '<thead>' +
-            '<tr>' +
-              '<th style="width:40px;text-align:center;">#</th>' +
-              '<th style="width:50px;text-align:center;">আইকন</th>' +
-              '<th>ক্যাটাগরির নাম</th>' +
-              '<th style="text-align:center;">সেবা সংখ্যা</th>' +
-              '<th style="text-align:center;">স্ট্যাটাস</th>' +
-              '<th style="text-align:center;">ক্রম (Order)</th>' +
-              '<th style="text-align:right;">কাজ</th>' +
-            '</tr>' +
-          '</thead>' +
-          '<tbody>';
-
-      cats.forEach((c, i) => {
-        const isActive = c.status === 'active';
-        html += '<tr>' +
-          '<td style="text-align:center;color:#64748b;font-weight:600;">' + bn(i + 1) + '</td>' +
-          '<td style="text-align:center;font-size:24px;">' + esc(c.icon || '📁') + '</td>' +
-          '<td>' +
-            '<b style="font-size:14px;color:#0f172a;">' + esc(c.name_bn || c.name) + '</b>' +
-            (c.name_bn && c.name && c.name_bn !== c.name ? '<br><small style="color:#64748b;">' + esc(c.name) + '</small>' : '') +
-          '</td>' +
-          '<td style="text-align:center;"><span class="badge" style="background:#f1f5f9;color:#334155;font-weight:700;">' + bn(c.service_count || 0) + 'টি</span></td>' +
-          '<td style="text-align:center;"><span class="badge ' + (isActive ? 'st-active' : 'st-disabled') + '">' + (isActive ? '🟢 সক্রিয়' : '🔴 নিষ্ক্রিয়') + '</span></td>' +
-          '<td style="text-align:center;">' +
-            '<button class="mini-btn" onclick="AdmCat.move(\'' + c.id + '\',-1)"' + (i === 0 ? ' disabled' : '') + ' style="padding:4px 8px;">↑</button> ' +
-            '<button class="mini-btn" onclick="AdmCat.move(\'' + c.id + '\',1)"' + (i === cats.length - 1 ? ' disabled' : '') + ' style="padding:4px 8px;">↓</button>' +
-          '</td>' +
-          '<td style="text-align:right;">' +
-            '<button class="mini-btn" onclick="AdmCat.edit(\'' + c.id + '\')" style="margin-right:4px;">✏️ এডিট</button>' +
-            '<button class="mini-btn danger" onclick="AdmCat.del(\'' + c.id + '\')">🗑️ ডিলিট</button>' +
-          '</td>' +
-        '</tr>';
-      });
-
-      html += '</tbody></table></div>' +
-        '<div style="color:#64748b;margin-top:14px;font-size:12px;display:flex;align-items:center;gap:6px;">' +
-          '<span>💡</span> ক্যাটাগরি ডিলিট করলে ভিতরের সেবাগুলো অক্ষত থাকবে — সেগুলো স্বয়ংক্রিয়ভাবে "অন্যান্য সেবা" ক্যাটাগরিতে স্থানান্তরিত হবে।' +
-        '</div>';
-    }
+    html += AdmCat.render(cats, allServices);
   } else {
     const activeCat = TABS._svcCatFilter || '';
     const activeType = TABS._svcTypeFilter || '';
@@ -3533,86 +3483,9 @@ window.AdmSvc = {
   },
 };
 
-window.AdmCat = {
-  createForm() {
-    modal('📁 নতুন ক্যাটাগরি তৈরি করুন',
-      fld('নাম (বাংলা) *', 'text', 'ct_bn') +
-      fld('নাম (English) *', 'text', 'ct_name') +
-      fld('আইকন (Emoji) *', 'text', 'ct_icon', '📁') +
-      '<button class="btn" onclick="AdmCat.create()" style="width:100%;padding:12px;font-weight:700;margin-top:10px;">✅ ক্যাটাগরি সংরক্ষণ</button>');
-  },
-  async inlineCreate(selectId) {
-    const name = prompt('নতুন ক্যাটাগরির নাম লিখুন:');
-    if (!name || !name.trim()) return;
-    const r = await ABC.api('/admin/service-categories', {
-      method: 'POST',
-      body: { name: name.trim(), name_bn: name.trim(), icon: '📁' }
-    });
-    const d = await r.json();
-    if (!r.ok) { alert('ক্যাটাগরি তৈরি ব্যর্থ: ' + (d.error || 'UNKNOWN')); return; }
-    await loadCats();
-    const sel = document.getElementById(selectId);
-    if (sel) {
-      sel.innerHTML = catOptions(d.category ? d.category.id : null);
-    }
-  },
-  async create() {
-    const bnName = v('ct_bn');
-    const enName = v('ct_name') || bnName;
-    if (!bnName && !enName) { alert('অনুগ্রহ করে ক্যাটাগরির নাম দিন'); return; }
-    const r = await ABC.api('/admin/service-categories', { method: 'POST', body: {
-      name: enName, name_bn: bnName, icon: v('ct_icon') || '📁',
-    }});
-    const d = await r.json();
-    if (!r.ok) { alert('ব্যর্থ: ' + (d.error || 'UNKNOWN')); return; }
-    await loadCats();
-    closeModal();
-    show('services');
-  },
-  async edit(id) {
-    await loadCats();
-    const c = (catCache || []).find(x => x.id === id);
-    if (!c) return;
-    modal('✏️ ' + (c.name_bn || c.name),
-      fld('নাম (বাংলা) *', 'text', 'ect_bn', c.name_bn || '') +
-      fld('নাম (English) *', 'text', 'ect_name', c.name || '') +
-      fld('আইকন (Emoji)', 'text', 'ect_icon', c.icon || '📁') +
-      '<div class="field"><label>স্ট্যাটাস</label><select id="ect_status">' +
-      ['active', 'disabled'].map(x => '<option value="' + x + '"' + (c.status === x ? ' selected' : '') + '>' + (x === 'active' ? '🟢 সক্রিয়' : '🔴 নিষ্ক্রিয়') + '</option>').join('') +
-      '</select></div>' +
-      '<button class="btn" onclick="AdmCat.save(\'' + id + '\')" style="width:100%;padding:12px;font-weight:700;margin-top:10px;">💾 পরিবর্তন সংরক্ষণ</button>');
-  },
-  async save(id) {
-    const r = await ABC.api('/admin/service-categories/' + id, { method: 'PUT', body: {
-      name: v('ect_name'), name_bn: v('ect_bn'), icon: v('ect_icon') || '📁',
-      status: document.getElementById('ect_status').value,
-    }});
-    if (!r.ok) { alert('সংরক্ষণ ব্যর্থ'); return; }
-    await loadCats();
-    closeModal();
-    show('services');
-  },
-  async del(id) {
-    if (!confirm('ক্যাটাগরি ডিলিট করবেন? ভেতরের সেবাগুলো "অন্যান্য" বিভাগে চলে যাবে।')) return;
-    const r = await ABC.api('/admin/service-categories/' + id + '?confirm=yes', { method: 'DELETE' });
-    if (!r.ok) { alert('ডিলিট ব্যর্থ'); return; }
-    await loadCats();
-    show('services');
-  },
-  async move(id, dir) {
-    const r = await ABC.api('/admin/service-categories');
-    const cats = (await r.json()).categories || [];
-    const i = cats.findIndex(x => x.id === id);
-    const j = i + dir;
-    if (i < 0 || j < 0 || j >= cats.length) return;
-    const order = cats.map(x => x.id);
-    const t = order[i]; order[i] = order[j]; order[j] = t;
-    const rr = await ABC.api('/admin/service-categories/reorder', { method: 'PUT', body: { order } });
-    if (!rr.ok) { alert('ক্রম পরিবর্তন ব্যর্থ'); return; }
-    await loadCats();
-    show('services');
-  },
-};
+window.AdmCat = window.createAdminCategoryPanel?.({
+  esc, bn, jqAttr, modal, closeModal, show, tabs: TABS, catOptions, getGeneration: () => _showGen,
+});
 
 /* ---------------- RECHARGE ---------------- */
 TABS.recharge = async () => {

@@ -1673,6 +1673,41 @@
     }
   }
 
+.adm-category-list { display: grid; gap: 10px; }
+.adm-category-help, .adm-category-empty { margin: 0 0 4px; color: var(--text-muted, #475569); }
+.adm-category-empty { padding: 24px; background: #fff; border: 1px dashed #cbd5e1; border-radius: 14px; }
+.adm-category-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center;
+  gap: 12px; padding: 14px; border: 1px solid #dce7e0; border-radius: 14px;
+  background: #fff; box-shadow: var(--shadow-xs);
+}
+.adm-category-icon {
+  display: grid; place-items: center; width: 42px; height: 42px; border-radius: 10px;
+  background: #edf6f0; font-size: 21px; overflow: hidden;
+}
+.adm-category-info h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.adm-category-info small { display: block; color: #475569; overflow-wrap: anywhere; }
+.adm-category-counts, .adm-category-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.adm-category-counts { margin-top: 6px; color: #475569; font-size: 12px; }
+.adm-category-counts span { background: #f1f5f3; border-radius: 6px; padding: 2px 8px; }
+.adm-category-state {
+  border-radius: 7px; padding: 4px 8px; background: #fff3dc; color: #794610; font-size: 12px; font-weight: 700;
+}
+.adm-category-state.is-active { color: #145a40; background: #e6f4eb; }
+.adm-category-actions .mini-btn { min-height: 40px; min-width: 40px; }
+.adm-category-form { display: grid; gap: 10px; }
+.adm-category-form .field { display: grid; gap: 5px; margin: 0; }
+.adm-category-form .field > span { font-size: 13px; font-weight: 700; }
+.adm-category-form button[type="submit"] { margin-top: 6px; min-height: 44px; }
+.adm-category-status { margin: 0; padding: 10px 12px; border-radius: 8px; background: #fff5e5; color: #744312; }
+@media (max-width: 900px) {
+  .adm-category-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .adm-category-actions { grid-column: 2 / -1; }
+}
+@media (max-width: 480px) {
+  .adm-category-row { gap: 8px; padding: 10px; }
+  .adm-category-actions { grid-column: 1 / -1; }
+}
 </style>
 <link rel="stylesheet" href="/css/emerald-gold.css?v=20261110-1">
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
@@ -1752,7 +1787,8 @@
 <script src="/js/admin-notify.js?v=20261111-1"></script>
 <script src="/js/admin-sms.js?v=20261111-4"></script>
 <script src="/js/admin-birth-order.js?v=20261129-1"></script>
-<script src="/js/admin.js?v=20261129-6"></script>
+<script src="/js/admin-categories.js?v=20261129-1"></script>
+<script src="/js/admin.js?v=20261129-7"></script>
 <script src="/js/admin-reset.js?v=20261111-1"></script>
 <script>
 if ('serviceWorker' in navigator) {
