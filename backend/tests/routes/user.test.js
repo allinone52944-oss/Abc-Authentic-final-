@@ -128,6 +128,7 @@ describe('POST /api/orders', () => {
     ['female', '01/01/2000', 1420],
     ['female', '2000-04-20', 1420],
     ['female', '31/12/2012', 1520],
+    ['female', '01/01/2001', 1250],
     ['female', '01/01/2013', 1250],
   ])('uses the configured %s birth fee for %s', async (gender, birth_date, expected_payable) => {
     const service = { ...SERVICE, manual_birth_gender: 'male', manual_doc_count: 0, price: 1000 };

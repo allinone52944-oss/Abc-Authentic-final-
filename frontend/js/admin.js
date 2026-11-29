@@ -5015,7 +5015,7 @@ function documentCountField(id, count) {
 function birthRateFields(service) {
   const gender = service.manual_birth_gender === 'female' ? 'মেয়ে' : 'ছেলে';
   return '<details class="field"><summary>জন্মসাল অনুযায়ী অর্ডার ফি · ' + gender + '</summary>' +
-    '<p>২০০০ থেকে ২০১২ পর্যন্ত প্রতিটি জন্মসালের অর্ডার ফি লিখুন। ঘর খালি থাকলে বা সাল এই সীমার বাইরে হলে ' + gender + ' সেবার সাধারণ ফি চলবে।</p>' +
+    '<p>২০০০–২০১২-এর মধ্যে শুধু যে জন্মসালের ফি আলাদা, সেই ঘরে ফি লিখুন। বাকি সব জন্মসালে ' + gender + ' সেবার সাধারণ ফি চলবে।</p>' +
     '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;">' +
     ManualBirthOrder.years.map(year => '<label>' + year.toLocaleString('bn-BD', {useGrouping:false}) +
       '<input aria-label="' + year + ' ফি" type="number" min="0" max="9999999999.99" step="0.01" data-birth-rate-year="' +
