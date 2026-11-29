@@ -139,7 +139,7 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261128-4">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261129-1">
+<link rel="stylesheet" href="/css/manual-order.css?v=20261129-2">
 <script src="/js/promotions.js?v=20261111-2"></script>
 <script src="/js/service-navigation.js?v=20261128-3" defer></script>
 <script src="/js/sidebar-nav.js?v=20261128-3" defer></script>
@@ -193,19 +193,22 @@
       <a class="btn btn-secondary" id="closedServiceCatalogLink" href="/services.html">সেবার তালিকা দেখুন</a>
     </div>
 
-    <div id="manualOrderForm" class="card manual-workspace" style="max-width:780px;">
-      <div class="order-meta">
-        <div>
-          <h2 id="svcName" style="font-size:20px;font-weight:800;color:#0f172a;margin-bottom:4px;">লোড হচ্ছে…</h2>
-          <div style="font-size:12px;color:#64748b;">অর্ডার কনফার্ম করার সাথে সাথে ওয়ালেট থেকে ফি কর্তন হবে</div>
-        </div>
-        <div style="text-align:right;">
-          <span class="st st-new" id="svcPrice" style="font-size:18px;font-weight:800;padding:6px 16px;">—</span>
-          <div id="userBalSub" style="font-size:12px;color:#64748b;margin-top:4px;">ওয়ালেট: লোড হচ্ছে…</div>
-          <div id="feeBreakdown" style="font-size:12px;color:#475569;margin-top:2px;"></div>
-        </div>
+    <div id="manualOrderForm" class="card manual-workspace">
+      <div class="order-heading">
+        <h2 id="svcName">লোড হচ্ছে…</h2>
       </div>
 
+      <aside class="order-meta" aria-label="সেবার ফি ও ওয়ালেট">
+        <div class="order-price">
+          <span>সেবার ফি</span>
+          <strong id="svcPrice">—</strong>
+        </div>
+        <div id="userBalSub">ওয়ালেট: লোড হচ্ছে…</div>
+        <div id="feeBreakdown"></div>
+        <p class="order-payment-note">অর্ডার কনফার্ম করার সাথে সাথে ওয়ালেট থেকে ফি কর্তন হবে</p>
+      </aside>
+
+      <div class="order-application">
       <ol class="manual-progress" aria-label="অর্ডারের ধাপ">
         <li id="orderInputStep" aria-current="step">তথ্য দিন</li>
         <li id="orderReviewStep">অর্ডার নিশ্চিত করুন</li>
@@ -231,16 +234,11 @@
       <div id="namedDocs"></div>
 
       <!-- Universal Multi-file uploader (shown only when no specific required documents) -->
-      <div id="universalUploadSection" class="field" style="margin-top:20px;margin-bottom:20px;">
-        <label style="display:flex;justify-content:space-between;align-items:center;font-size:14px;font-weight:700;color:#1e293b;margin-bottom:6px;">
-          <span>📎 প্রয়োজনীয় ডকুমেন্টস ও ফাইল আপলোড</span>
-          <span style="font-size:12px;font-weight:normal;color:#64748b;">(ছবি বা PDF — সর্বোচ্চ ৬টি)</span>
-        </label>
+      <div id="universalUploadSection" class="field">
         <div class="multi-dropzone" onclick="document.getElementById('multiDocsInput').click()" id="dropArea" role="button" tabindex="0" aria-label="ডকুমেন্ট নির্বাচন করুন">
           <input type="file" id="multiDocsInput" multiple accept=".pdf,.jpg,.jpeg,.png" style="display:none;" onchange="handleFileSelect(this.files)">
-          <div style="font-size:32px;margin-bottom:6px;">📤</div>
-          <div style="font-weight:700;font-size:14px;color:#1d4ed8;">ফাইল নির্বাচন করতে এখানে ক্লিক করুন</div>
-          <div style="font-size:12px;color:#64748b;margin-top:4px;">JPG, PNG অথবা PDF ফাইল নির্বাচন করতে পারবেন (ড্র্যাগ ও ড্রপ করতে পারেন)</div>
+          <strong>ফাইল বাছুন বা এখানে টেনে আনুন</strong>
+          <span>JPG, PNG বা PDF · সর্বোচ্চ ৬টি</span>
         </div>
         <div id="fileListContainer" style="margin-top:10px;display:flex;flex-direction:column;gap:6px;"></div>
       </div>
@@ -259,19 +257,20 @@
       <div class="err" id="err" role="alert" style="display:none;margin-top:14px;padding:12px;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;color:#b91c1c;font-size:14px;"></div>
 
       <!-- Audit #40 — review step: তথ্য + ফাইল + ফি দেখে নিশ্চিত করুন। নিশ্চিত করার আগে কোনো টাকা কাটা হয় না। -->
-      <div id="reviewBox" style="display:none;margin-top:14px;padding:16px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;">
-        <div style="font-size:16px;font-weight:800;color:#0f172a;margin-bottom:10px;">🔍 অর্ডার পর্যালোচনা করুন</div>
+      <div id="reviewBox" style="display:none;">
+        <h3 class="manual-heading">অর্ডার পর্যালোচনা</h3>
         <div id="reviewBody"></div>
-        <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
+        <div class="order-review-actions">
           <button type="button" class="btn btn-secondary" id="reviewBackBtn" onclick="editAgain()" style="flex:1;padding:12px;font-weight:700;">✏️ ফিরে গিয়ে ঠিক করুন</button>
           <button type="button" class="btn" id="reviewConfirmBtn" onclick="submit()" style="flex:2;padding:12px;font-weight:700;">✅ নিশ্চিত করুন</button>
         </div>
         <div style="font-size:12px;color:#64748b;margin-top:8px;text-align:center;">নিশ্চিত করলেই ওয়ালেট থেকে ফি কাটা হবে — তার আগে কোনো টাকা কাটা হয় না।</div>
       </div>
 
-      <button class="btn" id="submitBtn" disabled style="width:100%;padding:14px;font-size:16px;font-weight:700;margin-top:14px;">পর্যালোচনা করুন →</button>
+      <button class="btn" id="submitBtn" disabled>পর্যালোচনা করুন →</button>
       
       <div id="submitNotice" role="status" style="display:none;margin-top:12px;padding:12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;color:#1e40af;font-size:13px;text-align:center;"></div>
+      </div>
     </div>
 
     <section id="serviceOrders" class="card service-orders" aria-labelledby="serviceOrdersTitle" tabindex="-1" hidden>

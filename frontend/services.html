@@ -130,7 +130,7 @@
 <link rel="stylesheet" href="/css/emerald-gold.css?v=20261110-1">
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
-<link rel="stylesheet" href="/css/service-journey.css?v=20261128-3">
+<link rel="stylesheet" href="/css/service-journey.css?v=20261129-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261128-4">
 </head>
 <body class="has-tabbar flagship-app page-services">
@@ -310,13 +310,15 @@ function card(s){
   const summary = isAuto ? SERVICE_SUMMARIES.get(s.engine_id) : '';
   const priceLabel = s.engine_id === 'nid-auto-server-copy' ? 'সেবাভেদে মূল্য' : '৳' + bnNum(s.price) + chargeRuleHtml(s);
   const target = window.ServiceNavigation?.destination(s) || '/service-detail.html?id=' + encodeURIComponent(s.id);
-  return '<a class="svc-card" href="'+esc(target)+'">'+
+  return '<a class="svc-card'+(isAuto?'':' svc-card-order')+'" href="'+esc(target)+'">'+
     '<div class="svc-ico">'+esc((s.icon&&s.icon!=='🛎️')?s.icon:autoIcon(s.name_bn||s.name))+'</div>'+
     '<div class="svc-info"><h4>'+esc(s.name_bn||s.name)+'</h4>'+
     (summary ? '<p class="svc-summary">' + esc(summary) + '</p>' : '') +
     '<div class="svc-card-tags">' + catHtml +
     '<span class="ptype '+(isAuto?'auto':'manual')+'">'+(isAuto?'⚡ স্বয়ংক্রিয়':'📝 অর্ডার')+'</span>'+closed+'</div></div>'+
-    '<div class="svc-pr">'+priceLabel+(s.engine_id === 'bdris-apply' ? '<div class="bdris-pdf-note" style="font-size:11px;color:#64748b;font-weight:600;margin-top:2px;">' + bdrisPdfNoteHtml() + '</div>' : '')+'</div></a>';
+    '<div class="svc-pr">'+(isAuto ? priceLabel : '<span>'+priceLabel+'</span><span class="svc-order-action">'+
+    (s.open?'অর্ডার করুন':'বিস্তারিত দেখুন')+' <span aria-hidden="true">→</span></span>')+
+    (s.engine_id === 'bdris-apply' ? '<div class="bdris-pdf-note" style="font-size:11px;color:#64748b;font-weight:600;margin-top:2px;">' + bdrisPdfNoteHtml() + '</div>' : '')+'</div></a>';
 }
 
 let GROUPS = [];
