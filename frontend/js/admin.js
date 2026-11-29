@@ -3469,7 +3469,7 @@ window.AdmSvc = {
         '<textarea id="esv_man_inst" rows="3" style="width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:10px;font-size:13px;background:#ffffff;">' + esc(s.manual_instructions || '') + '</textarea></div>' +
         documentCountField('esv_doccount', s.manual_doc_count) +
       '</div>' +
-      fld('দাম (৳) *', 'number', 'esv_price', s.price) +
+      fld(isManual && s.manual_birth_gender ? 'সাধারণ অর্ডার ফি (৳) *' : 'দাম (৳) *', 'number', 'esv_price', s.price) +
       (isManual && s.manual_birth_gender ? birthRateFields(s) : '') +
       '<div class="field"><label>স্ট্যাটাস</label><select id="esv_status">' +
       ['active', 'disabled'].map(x => '<option value="' + x + '"' + (s.status === x ? ' selected' : '') + '>' + (x === 'active' ? '🟢 সক্রিয়' : '🔴 নিষ্ক্রিয়') + '</option>').join('') +
@@ -5014,10 +5014,10 @@ function documentCountField(id, count) {
 
 function birthRateFields(service) {
   const gender = service.manual_birth_gender === 'female' ? 'মেয়ে' : 'ছেলে';
-  return '<details class="field"><summary>জন্মসাল অনুযায়ী ফি · ' + gender + '</summary>' +
-    '<p>যে সালের ঘর খালি থাকবে বা ২০০০–২০১২-এর বাইরে হলে সাধারণ ফি চলবে।</p>' +
+  return '<details class="field"><summary>জন্মসাল অনুযায়ী অর্ডার ফি · ' + gender + '</summary>' +
+    '<p>২০০০ থেকে ২০১২ পর্যন্ত প্রতিটি জন্মসালের অর্ডার ফি লিখুন। ঘর খালি থাকলে বা সাল এই সীমার বাইরে হলে ' + gender + ' সেবার সাধারণ ফি চলবে।</p>' +
     '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;">' +
-    ManualBirthOrder.years.map(year => '<label>' + bn(year).replace(/,/g,'') +
+    ManualBirthOrder.years.map(year => '<label>' + year.toLocaleString('bn-BD', {useGrouping:false}) +
       '<input aria-label="' + year + ' ফি" type="number" min="0" max="9999999999.99" step="0.01" data-birth-rate-year="' +
       year + '" value="' + esc(String(service.manual_birth_rates?.[year] ?? '')) + '">' +
       '</label>').join('') + '</div></details>';

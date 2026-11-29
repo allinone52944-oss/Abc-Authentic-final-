@@ -556,8 +556,9 @@ function refreshBirthRate() {
   renderFeeBreakdown(amount);
   const hint = document.getElementById('birthRateHint');
   hint.hidden = false;
-  hint.textContent = year ? birthGenderLabels[gender] + ' · জন্মসাল ' + bnNum(year).replace(/,/g, '')
-    : 'জন্মতারিখ দিলে প্রযোজ্য ফি দেখাবে।';
+  const genderLabel = birthGenderLabels[gender];
+  hint.textContent = year ? genderLabel + ' · জন্মসাল ' + year.toLocaleString('bn-BD', {useGrouping:false})
+    : genderLabel + ' · জন্মতারিখ লিখলে ওই সালের ফি দেখাবে।';
   const warning = document.getElementById('balWarning');
   const short = userBal + lockedCredit < amount;
   warning.style.display = short ? 'block' : 'none';
