@@ -15,16 +15,17 @@
       ? time.getUTCFullYear() : null;
   }
 
-  function price(base, rates, date) {
+  function price(base, rates, date, gender) {
     const year = birthYear(date);
-    return year >= 2000 && year <= 2012 && typeof rates?.[year] === 'number' ? rates[year] : base;
+    if (gender !== 'female' || year < 2000 || year > 2012) return base;
+    return rates?.[year] ?? rates?.range ?? base;
   }
 
   function validateRates(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
     const rates = {};
     for (const [year, amount] of Object.entries(input)) {
-      if (!years.includes(Number(year)) || year !== String(Number(year)) || typeof amount !== 'number'
+      if ((year !== 'range' && (!years.includes(Number(year)) || year !== String(Number(year)))) || typeof amount !== 'number'
         || !Number.isFinite(amount) || amount < 0 || amount > 9999999999.99
         || Math.abs(amount * 100 - Math.round(amount * 100)) > 0.001) return null;
       rates[year] = amount;

@@ -51,7 +51,7 @@ async function basePrice(queryable, service, effective, data, lock = false) {
   if (!['male', 'female'].includes(gender)) throw Object.assign(new Error('INVALID_BIRTH_GENDER'), { statusCode: 400 });
   const plan = (await feePlans(queryable, lock))[gender];
   if (!plan) throw Object.assign(new Error('BIRTH_RATE_UNAVAILABLE'), { statusCode: 409 });
-  return effective.custom ? effective.price : price(plan.base, plan.rates, data.birth_date);
+  return effective.custom ? effective.price : price(plan.base, plan.rates, data.birth_date, gender);
 }
 
 // Lists keep the original service association, but show the gender entered on the order.

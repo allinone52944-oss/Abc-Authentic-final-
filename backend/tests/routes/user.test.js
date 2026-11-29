@@ -124,15 +124,17 @@ describe('POST /api/orders', () => {
   });
 
   test.each([
-    ['male', '৩১/১২/২০১২', 1100],
+    ['male', '৩১/১২/২০১২', 1000],
     ['female', '01/01/2000', 1420],
     ['female', '2000-04-20', 1420],
     ['female', '31/12/2012', 1520],
-    ['female', '01/01/2001', 1250],
+    ['female', '01/01/2001', 1450],
+    ['female', '29/02/2004', 1450],
+    ['female', '31/12/1999', 1250],
     ['female', '01/01/2013', 1250],
   ])('uses the configured %s birth fee for %s', async (gender, birth_date, expected_payable) => {
     const service = { ...SERVICE, manual_birth_gender: 'male', manual_doc_count: 0, price: 1000 };
-    const female = { ...service, manual_birth_gender: 'female', price: 1250, manual_birth_rates: { 2000: 1420, 2012: 1520 } };
+    const female = { ...service, manual_birth_gender: 'female', price: 1250, manual_birth_rates: { range: 1450, 2000: 1420, 2012: 1520 } };
     db.__routeQuery([
       ["WHERE manual_birth_gender IN", { rows: [{ ...service, manual_birth_rates: { 2012: 1100 } }, female] }],
       ...serviceHandlers(service),
@@ -146,15 +148,15 @@ describe('POST /api/orders', () => {
   });
 
   test('a stale birth order amount cannot debit the wallet', async () => {
-    const service = { ...SERVICE, manual_birth_gender: 'male', manual_doc_count: 0, price: 1000 };
+    const service = { ...SERVICE, manual_birth_gender: 'female', manual_doc_count: 0, price: 1250 };
     db.__routeQuery([
-      ["WHERE manual_birth_gender IN", { rows: [{ ...service, manual_birth_rates: { 2012: 1300 } }] }],
+      ["WHERE manual_birth_gender IN", { rows: [{ ...service, manual_birth_rates: { range: 1300 } }] }],
       ...serviceHandlers(service),
     ]);
-    const data = { gender:'male', birth_date:'31/12/2012', child_name_bn:'নমুনা', contact_phone:'01000000000',
+    const data = { gender:'female', birth_date:'31/12/2012', child_name_bn:'নমুনা', contact_phone:'01000000000',
       district:'নমুনা', subdistrict:'নমুনা', father_name_bn:'নমুনা', mother_name_bn:'নমুনা' };
     const result = await withUser(request(app()).post('/api/orders'))
-      .send({ service_id: service.id, data, expected_payable: 1000 }).expect(409);
+      .send({ service_id: service.id, data, expected_payable: 1250 }).expect(409);
     expect(result.body.error).toBe('PRICE_CHANGED');
     expect(db.__client.query.mock.calls.some(([sql])=>/wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
   });

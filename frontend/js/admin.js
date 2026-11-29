@@ -3470,7 +3470,7 @@ window.AdmSvc = {
         documentCountField('esv_doccount', s.manual_doc_count) +
       '</div>' +
       fld(isManual && s.manual_birth_gender ? 'সাধারণ অর্ডার ফি (৳) *' : 'দাম (৳) *', 'number', 'esv_price', s.price) +
-      (isManual && s.manual_birth_gender ? birthRateFields(s) : '') +
+      (isManual && s.manual_birth_gender === 'female' ? birthRateFields(s) : '') +
       '<div class="field"><label>স্ট্যাটাস</label><select id="esv_status">' +
       ['active', 'disabled'].map(x => '<option value="' + x + '"' + (s.status === x ? ' selected' : '') + '>' + (x === 'active' ? '🟢 সক্রিয়' : '🔴 নিষ্ক্রিয়') + '</option>').join('') +
       '</select></div>' +
@@ -5013,14 +5013,16 @@ function documentCountField(id, count) {
 }
 
 function birthRateFields(service) {
-  const gender = service.manual_birth_gender === 'female' ? 'মেয়ে' : 'ছেলে';
-  return '<details class="field"><summary>জন্মসাল অনুযায়ী অর্ডার ফি · ' + gender + '</summary>' +
-    '<p>২০০০–২০১২-এর মধ্যে শুধু যে জন্মসালের ফি আলাদা, সেই ঘরে ফি লিখুন। বাকি সব জন্মসালে ' + gender + ' সেবার সাধারণ ফি চলবে।</p>' +
+  const rateInput = (key, label) => '<label>' + label +
+    '<input type="number" min="0" max="9999999999.99" step="0.01" data-birth-rate-year="' + key +
+    '" value="' + esc(String(service.manual_birth_rates?.[key] ?? '')) + '"></label>';
+  return '<div class="field">' + rateInput('range', 'মেয়ের অর্ডার ফি · জন্মসাল ২০০০–২০১২ (৳)') +
+    '<p>এই সীমার যেকোনো জন্মতারিখে এই ফি বসবে। ঘর খালি থাকলে সাধারণ ফি চলবে।</p></div>' +
+    '<details class="field"><summary>নির্দিষ্ট জন্মসালে আলাদা ফি</summary>' +
+    '<p>এই সীমার মধ্যে যে বছরের ফি আলাদা, শুধু সেই ঘরে লিখুন।</p>' +
     '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;">' +
-    ManualBirthOrder.years.map(year => '<label>' + year.toLocaleString('bn-BD', {useGrouping:false}) +
-      '<input aria-label="' + year + ' ফি" type="number" min="0" max="9999999999.99" step="0.01" data-birth-rate-year="' +
-      year + '" value="' + esc(String(service.manual_birth_rates?.[year] ?? '')) + '">' +
-      '</label>').join('') + '</div></details>';
+    ManualBirthOrder.years.map(year => rateInput(year, year.toLocaleString('bn-BD', {useGrouping:false}))).join('') +
+    '</div></details>';
 }
 function fld(label, type, id, val) {
   // P2: label programmatically tied to its input (for=).
