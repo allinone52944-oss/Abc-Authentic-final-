@@ -308,7 +308,8 @@ function card(s){
   const isAuto = !isOrderService(s);
   const closed = s.open ? '' : '<span class="ptype closed">' + (isAuto ? 'সাময়িক বন্ধ' : 'এখন অফিস বন্ধ') + '</span>';
   const summary = isAuto ? SERVICE_SUMMARIES.get(s.engine_id) : '';
-  const priceLabel = s.engine_id === 'nid-auto-server-copy' ? 'সেবাভেদে মূল্য' : '৳' + bnNum(s.price) + chargeRuleHtml(s);
+  const priceLabel = s.engine_id === 'nid-auto-server-copy' ? 'সেবাভেদে মূল্য'
+    : s.manual_birth_group ? 'ফর্মে ফি দেখুন' : '৳' + bnNum(s.price) + chargeRuleHtml(s);
   const target = window.ServiceNavigation?.destination(s) || '/service-detail.html?id=' + encodeURIComponent(s.id);
   return '<a class="svc-card'+(isAuto?'':' svc-card-order')+'" href="'+esc(target)+'">'+
     '<div class="svc-ico">'+esc((s.icon&&s.icon!=='🛎️')?s.icon:autoIcon(s.name_bn||s.name))+'</div>'+

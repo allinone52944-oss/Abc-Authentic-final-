@@ -156,13 +156,21 @@ router.get('/services', async (req, res) => {
        LEFT JOIN user_services us ON us.service_id = s.id AND us.user_id = $1
        WHERE s.status = 'active' ORDER BY s.serial ASC, s.created_at ASC`, [req.user.id]);
     const out = [];
+    const birthRows = rows.rows.filter(s => manualBirthOrder.applies(s) && s.access_enabled !== false);
+    const openBirthRows = birthRows.filter(manualBirthOrder.available);
+    const birthEntry = openBirthRows[0] || birthRows[0];
+    const birthPrices = (openBirthRows.length ? openBirthRows : birthRows).map(s => Number(s.custom_price ?? s.price));
     for (const s of rows.rows) {
       if (s.access_enabled === false) continue;
       if (autoNidEngineIds.includes(s.engine_id) &&
           (s.engine_id !== autoNidProducts.backup.engineId || s.access_enabled !== true)) continue;
+      const birth = manualBirthOrder.applies(s);
+      if (birth && s !== birthEntry) continue;
       out.push({
-        id: s.id, name: s.name, name_bn: s.name_bn, type: s.type,
-        price: Number(s.custom_price ?? s.price), serial: s.serial,
+        id: s.id, name: birth ? manualBirthOrder.catalogName : s.name,
+        name_bn: birth ? manualBirthOrder.catalogName : s.name_bn, type: s.type,
+        price: birth ? Math.min(...birthPrices) : Number(s.custom_price ?? s.price), serial: s.serial,
+        ...(birth ? { manual_birth_group: true } : {}),
         featured: s.featured === true, show_on_dashboard: s.show_on_dashboard !== false,
         // category (null when uncategorized or category disabled -> grouped under অন্যান্য)
         category_id: s.cat_id || null,
@@ -173,7 +181,7 @@ router.get('/services', async (req, res) => {
         documents_required: safeJsonArray(s.documents_required),
         fields_required: safeJsonArray(s.fields_required),
         schedule: s.schedule, rules_text: s.rules_text,
-        engine_id: s.engine_id, open: serviceAcceptsNewWork(s),
+        engine_id: s.engine_id, open: birth ? openBirthRows.length > 0 : serviceAcceptsNewWork(s),
         charge_rule: chargeRuleFor(s), // audit #49 — when the fee is cut
         manual_instructions: s.manual_instructions || null,
         manual_sample: s.manual_sample || null,
@@ -208,21 +216,29 @@ router.get('/services/:id', async (req, res) => {
     }
     const eff = await effectivePrice(req.user.id, s);
     if (!eff.allowed) return res.status(403).json({ error: 'NO_ACCESS' });
-    const birthPlans = manualBirthOrder.applies(s) ? await manualBirthOrder.feePlans(db) : null;
-    if (birthPlans && eff.custom) {
-      for (const gender of Object.keys(birthPlans)) birthPlans[gender] = { base: eff.price, rates: {} };
-    }
+    const birthRows = manualBirthOrder.applies(s) ? await manualBirthOrder.services(db, req.user.id) : null;
+    const birthPlans = birthRows && Object.fromEntries(birthRows.filter(manualBirthOrder.available)
+      .map(row => [row.manual_birth_gender, {
+        service_id: row.id, base: Number(row.custom_price ?? row.price),
+        rates: row.custom_price == null ? row.manual_birth_rates : {},
+        service_credit: Number(row.service_credit || 0),
+        manual_doc_count: manualDocumentCount(row.manual_doc_count),
+        documents_required: safeJsonArray(row.documents_required),
+      }]));
+    const birthGender = birthPlans && (birthPlans[s.manual_birth_gender] ? s.manual_birth_gender : Object.keys(birthPlans)[0]);
     res.json({
       service: {
-        id: s.id, name: s.name, name_bn: s.name_bn, type: s.type,
+        id: s.id, name: birthRows ? manualBirthOrder.catalogName : s.name,
+        name_bn: birthRows ? manualBirthOrder.catalogName : s.name_bn, type: s.type,
         price: eff.price, service_credit: Number(s.service_credit || 0), documents_required: safeJsonArray(s.documents_required),
         fields_required: manualBirthOrder.applies(s) ? manualBirthOrder.fields : safeJsonArray(s.fields_required), schedule: s.schedule,
         ...(birthPlans ? {
-          manual_birth_gender: s.manual_birth_gender, manual_birth_plans: birthPlans,
+          manual_birth_gender: birthGender || s.manual_birth_gender, manual_birth_plans: birthPlans,
+          manual_birth_service_ids: birthRows.map(row => row.id),
         } : {}),
         ...(isManualOrderService(s) && s.manual_order_kind === 'nid_sign_copy' ? { manual_order_kind: s.manual_order_kind } : {}),
         rules_text: s.rules_text, engine_id: s.engine_id,
-        open: serviceAcceptsNewWork(s),
+        open: birthPlans ? Boolean(birthGender) : serviceAcceptsNewWork(s),
         charge_rule: chargeRuleFor(s), // audit #49 — when the fee is cut
         category_id: s.cat_id || null,
         category_name: s.cat_name || null,
@@ -284,6 +300,7 @@ router.post('/orders', async (req, res) => {
 
     // M-15: idempotency key resolved at handler entry so catch block can access it
     let duplicate = false;
+    let fulfillmentService = service;
     const order = await db.withTransaction(async (client) => {
       await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [req.user.id]);
       const existing = await client.query('SELECT * FROM orders WHERE user_id = $1 AND idempotency_key = $2 LIMIT 1', [req.user.id, clientKey]);
@@ -297,24 +314,26 @@ router.post('/orders', async (req, res) => {
           "SELECT type, engine_id, schedule, manual_doc_count, documents_required, price, manual_birth_gender, manual_birth_rates, manual_order_kind FROM services WHERE id = $1 AND status = 'active' FOR SHARE",
           [service_id]);
         const latest = current.rows[0];
-        if (!latest || !isManualOrderService(latest) || !serviceAcceptsNewWork(latest)) {
+        if (!latest || !isManualOrderService(latest) || (!manualBirthOrder.applies(latest) && !serviceAcceptsNewWork(latest))) {
           throw Object.assign(new Error('SERVICE_CLOSED'), { statusCode: 403, schedule: latest?.schedule ?? null });
         }
-        validateDocuments(latest);
         if (latest.manual_order_kind === 'nid_sign_copy') {
           const validated = manualSignOrder.normalize(data);
           if (validated.error) throw Object.assign(new Error(validated.error), { statusCode: 400 });
           orderData = validated.data;
         }
         if (manualBirthOrder.applies(latest)) {
-          basePrice = await manualBirthOrder.basePrice(client, latest, eff, data, true);
+          fulfillmentService = manualBirthOrder.variant(await manualBirthOrder.services(client, req.user.id, true), data);
+          basePrice = manualBirthOrder.rate(fulfillmentService, data.birth_date);
           if (typeof expected_payable !== 'number') promotions.fail('PRICE_CHANGED', 409);
           const missing = manualBirthOrder.fields.find(f =>
             f.required && (typeof data?.[f.name] !== 'string' || !data[f.name].trim()));
           if (missing) throw Object.assign(new Error('MISSING_BIRTH_FIELD'), { field: missing.name });
         }
+        validateDocuments(manualBirthOrder.applies(latest) ? fulfillmentService : latest);
       }
-      const offer = promo_code ? await promotions.quote(client, promo_code, req.user.id, service_id, basePrice, true) : null;
+      const fulfillmentId = fulfillmentService.id || service_id;
+      const offer = promo_code ? await promotions.quote(client, promo_code, req.user.id, fulfillmentId, basePrice, true) : null;
       const payable = offer ? offer.payable : basePrice;
       if (expected_payable !== undefined && (typeof expected_payable !== 'number' || !Number.isFinite(expected_payable) || Math.round(expected_payable * 100) !== Math.round(payable * 100))) promotions.fail('PRICE_CHANGED',409);
       // Pay for the service: service-locked credit for THIS service
@@ -323,25 +342,25 @@ router.post('/orders', async (req, res) => {
       // together cannot cover the price; the payment ref dedupes
       // double submits exactly like wallet_apply did.
       await serviceCredits.payForService(client, {
-        userId: req.user.id, serviceId: service_id,
+        userId: req.user.id, serviceId: fulfillmentId,
         amount: payable, ref: 'order-' + clientKey + '-' + req.user.id,
       });
       const ins = await client.query(
         `INSERT INTO orders (user_id, service_id, status, data, documents, notes, price, idempotency_key)
          VALUES ($1, $2, 'new', $3, $4, $5, $6, $7) RETURNING *`,
-        [req.user.id, service_id,
+        [req.user.id, fulfillmentId,
          JSON.stringify(orderData || {}), JSON.stringify(docs),
          notes || null, payable, clientKey]
       );
-      if (offer) await promotions.record(client, offer, req.user.id, service_id, 'order-' + ins.rows[0].id);
+      if (offer) await promotions.record(client, offer, req.user.id, fulfillmentId, 'order-' + ins.rows[0].id);
       return ins.rows[0];
     });
 
     // Web Push: notify admins of new order (async, non-blocking)
     if (!duplicate) {
-      push.notifyNewOrder(db, order, service.name_bn || service.name, req.user.id).catch(() => {});
+      push.notifyNewOrder(db, order, fulfillmentService.name_bn || fulfillmentService.name, req.user.id).catch(() => {});
       // Telegram: same event to the group (async, non-blocking).
-      telegramOrderNotify(order, service.name_bn || service.name).catch(() => {});
+      telegramOrderNotify(order, fulfillmentService.name_bn || fulfillmentService.name).catch(() => {});
     }
 
     // C1 (2026-11-03): INSERT ... RETURNING * carries admin_note
@@ -407,7 +426,13 @@ router.get('/orders', async (req, res) => {
       if (typeof serviceId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(serviceId)) {
         return res.status(400).json({ error: 'INVALID_SERVICE' });
       }
-      conds.push(`o.service_id = $${i++}`);
+      const matchedService = `o.service_id = $${i}`;
+      conds.push(req.query.scope === 'birth-registration' ? `(${matchedService} OR (
+        s.manual_birth_gender IS NOT NULL AND EXISTS (
+          SELECT 1 FROM services requested WHERE requested.id=$${i}
+            AND requested.manual_birth_gender IS NOT NULL AND requested.type='manual'
+            AND NULLIF(BTRIM(requested.engine_id), '') IS NULL)))` : matchedService);
+      i++;
       params.push(serviceId);
     }
     const where = 'WHERE ' + conds.join(' AND ');
@@ -1419,9 +1444,11 @@ router.post('/promos/quote', async (req,res) => {
     if (!sr.rows.length) return res.status(404).json({error:'SERVICE_NOT_FOUND'});
     const eff = await effectivePrice(req.user.id,sr.rows[0]);
     if (!eff.allowed) return res.status(403).json({error:'NO_ACCESS'});
-    if (!serviceAcceptsNewWork(sr.rows[0])) promotions.fail('SERVICE_CLOSED');
-    const base = await manualBirthOrder.basePrice(db, sr.rows[0], eff, {birth_date, gender});
-    const q = await promotions.quote(db,code,req.user.id,service_id,base);
+    const birth = manualBirthOrder.applies(sr.rows[0]);
+    if (!birth && !serviceAcceptsNewWork(sr.rows[0])) promotions.fail('SERVICE_CLOSED');
+    const variant = birth && manualBirthOrder.variant(await manualBirthOrder.services(db, req.user.id), {birth_date, gender});
+    const base = variant ? manualBirthOrder.rate(variant, birth_date) : eff.price;
+    const q = await promotions.quote(db,code,req.user.id,variant?.id || service_id,base);
     res.json(promotions.publicQuote(q));
   } catch(e) { res.status(e.statusCode || 500).json({error:e.statusCode ? e.message : 'FAILED'}); }
 });

@@ -139,8 +139,8 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261128-4">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261129-7">
-<script src="/js/promotions.js?v=20261129-1"></script>
+<link rel="stylesheet" href="/css/manual-order.css?v=20261129-8">
+<script src="/js/promotions.js?v=20261129-2"></script>
 <script src="/js/manual-birth-order.js?v=20261129-2"></script>
 <script src="/js/birth-inbox-form.js?v=20261129-1"></script>
 <script src="/js/manual-sign-order.js?v=20261129-1"></script>
@@ -276,6 +276,7 @@
       </section>
       <section id="orderDocumentsSection" class="manual-section" aria-labelledby="documentsHeading" hidden>
       <h3 id="documentsHeading" class="manual-heading">ডকুমেন্ট</h3>
+      <p id="birthDocumentStatus" role="status"></p>
       <!-- Named required documents (if defined by admin) -->
       <div id="namedDocs"></div>
 
@@ -357,7 +358,7 @@
 </div>
 
 <script src="/js/app.js?v=26"></script>
-<script src="/js/service-order-panel.js?v=20261128-2"></script>
+<script src="/js/service-order-panel.js?v=20261129-1"></script>
 <script>
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function bnNum(n){return Number(n||0).toLocaleString('bn-BD');}
@@ -411,7 +412,8 @@ if(dropArea){
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 function fileTooBig(f){ return f && f.size > MAX_FILE_BYTES; }
 
-function orderNeedsDocuments() { return svc?.manual_doc_count !== 0; }
+function documentService() { return selectedBirthPlan() || svc || {}; }
+function orderNeedsDocuments() { return documentService().manual_doc_count !== 0; }
 function signOrder() { return svc?.manual_order_kind === 'nid_sign_copy'; }
 
 const signFieldNames = new Set(['sign_mode', 'sign_number_type', 'sign_number', 'sign_birth_date']);
@@ -601,12 +603,16 @@ let promoQuote = null;
 let resetOrderPromo;
 let legacyManualDraft = '';
 let legacySignDraft = false;
+let birthDocumentsKey;
 const birthGenderLabels = { male: 'ছেলে', female: 'মেয়ে' };
 function birthQuoteInputs() {
   return {
     birth_date: document.querySelector('[data-field="birth_date"]')?.value || '',
     gender: document.querySelector('[data-field="gender"]')?.value || svc?.manual_birth_gender,
   };
+}
+function selectedBirthPlan() {
+  return svc?.manual_birth_plans?.[birthQuoteInputs().gender];
 }
 function checkoutPrice(){
   const base = Number(svc?.price || 0);
@@ -617,14 +623,93 @@ function checkoutPrice(){
   return plan ? ManualBirthOrder.price(plan.base, plan.rates, birth_date, gender) : base;
 }
 
+function renderOrderDocuments() {
+  // Named required documents with safeArray
+  // B1#4/B2#9 — a named document is a string (required) or
+  // {name, required:false} (optional); optional docs show (ঐচ্ছিক)
+  // and no *, and the backend skips them in the MISSING_DOCUMENTS check.
+  const docName = d => (typeof d === 'string' ? d : (d && d.name) || '');
+  const docRequired = d => !(d && typeof d === 'object' && d.required === false);
+  const docs = orderNeedsDocuments() ? safeArray(documentService().documents_required) : [];
+  document.getElementById('orderDocumentsSection').hidden = !orderNeedsDocuments();
+  const universalSec = document.getElementById('universalUploadSection');
+
+  if(docs && docs.length > 0){
+    // Admin configured specific required documents -> hide universal uploader to avoid duplicate/double system
+    if(universalSec) universalSec.style.display = 'none';
+
+    document.getElementById('namedDocs').innerHTML =
+      '<div style="margin-top:20px;margin-bottom:12px;font-weight:700;font-size:15px;color:#1e293b;">📄 নির্দিষ্ট ডকুমেন্ট (' + docs.length + 'টি):</div>' +
+      docs.map((doc,i)=>
+        '<div class="field" style="margin-bottom:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;">' +
+          '<label style="font-size:13px;font-weight:700;color:#1e293b;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;">' +
+            '<span>📄 ' + esc(docName(doc)) + (docRequired(doc) ? ' <span style="color:#ef4444;">*</span>' : ' <span style="color:#64748b;font-weight:400;">(ঐচ্ছিক)</span>') + '</span>' +
+            '<span style="font-size:11px;font-weight:normal;color:#64748b;">(JPG, PNG বা PDF)</span>' +
+          '</label>' +
+          '<div class="file-drop" style="background:#ffffff;border:1.5px dashed #cbd5e1;border-radius:10px;padding:12px 14px;cursor:pointer;" role="button" tabindex="0" aria-label="ডকুমেন্ট নির্বাচন করুন" onkeydown="if(event.target===this &amp;&amp; (event.key===\'Enter\' || event.key===\' \')){event.preventDefault();this.querySelector(\'input\').click()}" onclick="if(event.target===this || !event.target.matches(\'input\'))this.querySelector(\'input\').click()">' +
+            '<input type="file" data-doc="' + i + '" data-doctype="' + esc(docName(doc)) + '" accept="image/*,.pdf" style="display:none;" onchange="updateDocFeedback(this, \'' + i + '\')">' +
+            '<div id="docFeedback_' + i + '" style="display:flex;align-items:center;gap:10px;color:#475569;font-size:13px;">' +
+              '<span style="font-size:22px;">📤</span>' +
+              '<div>' +
+                '<div style="font-weight:600;color:#2563eb;">' + esc(docName(doc)) + ' ফাইল নির্বাচন করতে এখানে ক্লিক করুন</div>' +
+                '<div style="font-size:11px;color:#64748b;">JPG, PNG অথবা PDF ফাইল নির্বাচন করতে পারেন</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      ).join('');
+  } else {
+    // No specific documents configured by admin -> show universal multi-dropzone
+    if(universalSec) universalSec.style.display = orderNeedsDocuments() ? 'block' : 'none';
+    document.getElementById('namedDocs').innerHTML = '';
+  }
+}
+
 function refreshBirthRate() {
+  const plan = selectedBirthPlan();
+  const hint = document.getElementById('birthRateHint');
+  hint.hidden = false;
+  if (!plan) {
+    lockedCredit = 0;
+    document.getElementById('svcPrice').textContent = '—';
+    document.getElementById('feeBreakdown').textContent = '';
+    document.getElementById('couponCreditNote').style.display = 'none';
+    document.getElementById('orderDocumentsSection').hidden = true;
+    document.getElementById('balWarning').style.display = 'none';
+    hint.textContent = birthGenderLabels[birthQuoteInputs().gender] + ' · অর্ডার গ্রহণ সাময়িক বন্ধ';
+    return;
+  }
+  document.getElementById('orderDocumentsSection').hidden = !orderNeedsDocuments();
+  lockedCredit = Number(plan.service_credit || 0);
+  const credit = document.getElementById('couponCreditNote');
+  credit.style.display = lockedCredit > 0 ? 'block' : 'none';
+  if (lockedCredit > 0) credit.textContent =
+    'এই সেবার জন্য ৳' + bnNum(lockedCredit) + ' লকড ক্রেডিট আছে। কনফার্ম করলে প্রথমে এখান থেকে কাটবে।';
+  const docs = plan.manual_doc_count === 0 ? [] : safeArray(plan.documents_required);
+  const signature = JSON.stringify([plan.manual_doc_count, docs.map(doc =>
+    [String(typeof doc === 'string' ? doc : doc?.name || '').trim().toLowerCase(), doc?.required !== false])]);
+  if (signature !== birthDocumentsKey) {
+    const hadFiles = selectedFiles.length || Array.from(document.querySelectorAll('[data-doc]')).some(input => input.files?.length);
+    if (birthDocumentsKey !== undefined) {
+      selectedFiles = [];
+      document.getElementById('multiDocsInput').value = '';
+      document.getElementById('fileListContainer').replaceChildren();
+    }
+    birthDocumentsKey = signature;
+    renderOrderDocuments();
+    document.getElementById('birthDocumentStatus').textContent = hadFiles && orderNeedsDocuments()
+      ? 'এই অর্ডারের ফাইলের তালিকা বদলেছে। প্রয়োজনীয় ফাইল আবার বেছে নিন।' : '';
+  } else {
+    document.querySelectorAll('[data-doc]').forEach((input, index) => {
+      const doc = docs[index];
+      input.dataset.doctype = typeof doc === 'string' ? doc : doc?.name || '';
+    });
+  }
   const { birth_date, gender } = birthQuoteInputs();
   const year = ManualBirthOrder.birthYear(birth_date);
   const amount = checkoutPrice();
   document.getElementById('svcPrice').textContent = '৳' + bnNum(amount);
   renderFeeBreakdown(amount);
-  const hint = document.getElementById('birthRateHint');
-  hint.hidden = false;
   const genderLabel = birthGenderLabels[gender];
   hint.textContent = year ? genderLabel + ' · জন্মসাল ' + year.toLocaleString('bn-BD', {useGrouping:false})
     : genderLabel + ' · জন্মতারিখ লিখলে ওই সালের ফি দেখাবে।';
@@ -650,7 +735,7 @@ function bindBirthInbox() {
     let applied = 0, skipped = 0, pricingChanged = false;
     for (const [field, value] of Object.entries(values)) {
       const target = document.querySelector('[data-field="' + field + '"]');
-      if (!target || (field === 'gender' && !svc.manual_birth_plans?.[value])) { skipped++; continue; }
+      if (!target) { skipped++; continue; }
       if (target.value.trim() && !(field === 'gender' && !genderEdited)) { skipped++; continue; }
       target.value = value;
       target.classList.remove('field-invalid');
@@ -762,7 +847,8 @@ async function init(){
     }
 
     resetOrderPromo = ABCPromo.mount(document.getElementById('promoCheckout'), {
-      service:svc, getQuoteData:svc.manual_birth_gender ? birthQuoteInputs : undefined, onQuote:q=>{
+      service:svc, getQuoteData:svc.manual_birth_gender ? birthQuoteInputs : undefined,
+      getOfferServiceId:svc.manual_birth_gender ? () => selectedBirthPlan()?.service_id : undefined, onQuote:q=>{
       promoQuote=q;
       setReviewView(false);
       if (svc.manual_birth_gender) { refreshBirthRate(); return; }
@@ -811,9 +897,10 @@ async function init(){
         return '<div class="field"><label for="' + id + '">' + esc(f.label || f.name) +
           (f.required ? ' <span style="color:#ef4444;">*</span>' : '') + '</label>' +
           (f.type === 'birth-gender' && svc.manual_birth_gender ? '<select' + attrs + '>' +
-            Object.entries(birthGenderLabels).filter(([gender]) => svc.manual_birth_plans?.[gender])
+            Object.entries(birthGenderLabels)
               .map(([gender, label])=>'<option value="' + gender + '"' +
-                (gender === svc.manual_birth_gender ? ' selected' : '') + '>' + label + '</option>').join('') + '</select>' :
+                (gender === svc.manual_birth_gender ? ' selected' : '') +
+                (svc.manual_birth_plans?.[gender] ? '>' + label : ' disabled>' + label + ' · সাময়িক বন্ধ') + '</option>').join('') + '</select>' :
           type === 'textarea' ? '<textarea' + attrs + ' rows="3"></textarea>' :
             '<input type="' + type + '"' + attrs + '>') + '</div>';
       };
@@ -839,45 +926,7 @@ async function init(){
         '</div>';
     }
 
-    // Named required documents with safeArray
-    // B1#4/B2#9 — a named document is a string (required) or
-    // {name, required:false} (optional); optional docs show (ঐচ্ছিক)
-    // and no *, and the backend skips them in the MISSING_DOCUMENTS check.
-    const docName = d => (typeof d === 'string' ? d : (d && d.name) || '');
-    const docRequired = d => !(d && typeof d === 'object' && d.required === false);
-    const docs = orderNeedsDocuments() ? safeArray(svc.documents_required) : [];
-    document.getElementById('orderDocumentsSection').hidden = !orderNeedsDocuments();
-    const universalSec = document.getElementById('universalUploadSection');
-
-    if(docs && docs.length > 0){
-      // Admin configured specific required documents -> hide universal uploader to avoid duplicate/double system
-      if(universalSec) universalSec.style.display = 'none';
-
-      document.getElementById('namedDocs').innerHTML =
-        '<div style="margin-top:20px;margin-bottom:12px;font-weight:700;font-size:15px;color:#1e293b;">📄 নির্দিষ্ট ডকুমেন্ট (' + docs.length + 'টি):</div>' +
-        docs.map((doc,i)=>
-          '<div class="field" style="margin-bottom:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;">' +
-            '<label style="font-size:13px;font-weight:700;color:#1e293b;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;">' +
-              '<span>📄 ' + esc(docName(doc)) + (docRequired(doc) ? ' <span style="color:#ef4444;">*</span>' : ' <span style="color:#64748b;font-weight:400;">(ঐচ্ছিক)</span>') + '</span>' +
-              '<span style="font-size:11px;font-weight:normal;color:#64748b;">(JPG, PNG বা PDF)</span>' +
-            '</label>' +
-            '<div class="file-drop" style="background:#ffffff;border:1.5px dashed #cbd5e1;border-radius:10px;padding:12px 14px;cursor:pointer;" role="button" tabindex="0" aria-label="ডকুমেন্ট নির্বাচন করুন" onkeydown="if(event.target===this &amp;&amp; (event.key===\'Enter\' || event.key===\' \')){event.preventDefault();this.querySelector(\'input\').click()}" onclick="if(event.target===this || !event.target.matches(\'input\'))this.querySelector(\'input\').click()">' +
-              '<input type="file" data-doc="' + i + '" data-doctype="' + esc(docName(doc)) + '" accept="image/*,.pdf" style="display:none;" onchange="updateDocFeedback(this, \'' + i + '\')">' +
-              '<div id="docFeedback_' + i + '" style="display:flex;align-items:center;gap:10px;color:#475569;font-size:13px;">' +
-                '<span style="font-size:22px;">📤</span>' +
-                '<div>' +
-                  '<div style="font-weight:600;color:#2563eb;">' + esc(docName(doc)) + ' ফাইল নির্বাচন করতে এখানে ক্লিক করুন</div>' +
-                  '<div style="font-size:11px;color:#64748b;">JPG, PNG অথবা PDF ফাইল নির্বাচন করতে পারেন</div>' +
-                '</div>' +
-              '</div>' +
-            '</div>' +
-          '</div>'
-        ).join('');
-    } else {
-      // No specific documents configured by admin -> show universal multi-dropzone
-      if(universalSec) universalSec.style.display = orderNeedsDocuments() ? 'block' : 'none';
-      document.getElementById('namedDocs').innerHTML = '';
-    }
+    if (!svc.manual_birth_gender) renderOrderDocuments();
   } catch(e) {
     svc = null;
     console.error('Init error:', e);
@@ -918,6 +967,8 @@ async function init(){
   }
 
   if (svc.manual_birth_gender) {
+    const genderInput = document.querySelector('[data-field="gender"]');
+    if (genderInput && !genderInput.value) genderInput.value = svc.manual_birth_gender;
     for (const name of ['birth_date','gender']) {
       document.querySelector('[data-field="' + name + '"]')?.addEventListener('input', () => {
         if (resetOrderPromo) resetOrderPromo();
@@ -1007,6 +1058,12 @@ function collectOrder(){
   document.querySelectorAll('[data-field]').forEach(el=>{
     if (signOrder() || !signFieldNames.has(el.dataset.field)) data[el.dataset.field] = el.value.trim();
   });
+  if (svc.manual_birth_gender && !selectedBirthPlan()) {
+    err.textContent = 'এই লিঙ্গের জন্য অর্ডার গ্রহণ এখন বন্ধ।';
+    err.style.display = 'block';
+    flagField('gender');
+    return null;
+  }
   if (svc.manual_birth_gender && !ManualBirthOrder.birthYear(data.birth_date)) {
     err.textContent = 'জন্ম তারিখ দিন/মাস/বছর ফরম্যাটে সঠিকভাবে লিখুন।';
     err.style.display = 'block';
@@ -1056,7 +1113,7 @@ function collectOrder(){
   if (!orderNeedsDocuments()) return { data, orderDocs: [], files: [] };
 
   // Validate required documents if any
-  const reqDocs = safeArray(svc.documents_required);
+  const reqDocs = safeArray(documentService().documents_required);
   if(reqDocs && reqDocs.length > 0){
     const missingDocs = [];
     reqDocs.forEach((doc, idx)=>{

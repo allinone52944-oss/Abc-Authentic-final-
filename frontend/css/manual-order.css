@@ -202,6 +202,7 @@
 .page-order-create .birth-paste-panel .btn { justify-self: start; min-height: 44px; }
 .page-order-create #birthInboxStatus { margin: 8px 0 0; color: #285c46; }
 .page-order-create #birthInboxStatus:empty { display: none; }
+.page-order-create #birthDocumentStatus:empty { display: none; }
 .page-order-create :is(#signOrderInputs,#signNumberFields,#fieldsContainer)[hidden] { display: none; }
 .page-order-create #signNumberFields {
   display: grid;

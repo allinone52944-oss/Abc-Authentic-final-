@@ -34,24 +34,38 @@ const fields = [
 ].map(([name, label, section, required = false, placeholder = '', type = 'text']) =>
   ({ name, label, section, required, placeholder, type }));
 
-async function feePlans(queryable, lock = false) {
+const catalogName = 'নতুন জন্ম নিবন্ধন';
+
+async function services(queryable, userId, lock = false) {
   const result = await queryable.query(
-    "SELECT manual_birth_gender, price, manual_birth_rates, type, engine_id, schedule FROM services WHERE manual_birth_gender IN ('male', 'female') AND status = 'active'" +
-      (lock ? ' FOR SHARE' : '')
+    `SELECT s.*, us.custom_price, us.access_enabled,
+       (SELECT COALESCE(SUM(c.remaining),0) FROM service_credits c
+         WHERE c.user_id=$1 AND c.service_id=s.id AND c.remaining>0
+           AND (c.expires_at IS NULL OR c.expires_at>NOW())) AS service_credit
+       FROM services s
+       LEFT JOIN user_services us ON us.service_id=s.id AND us.user_id=$1
+       WHERE manual_birth_gender IN ('male', 'female') ORDER BY s.id` +
+       (lock ? ' FOR SHARE OF s' : ''), [userId]
   );
-  return Object.fromEntries(result.rows.filter(row => applies(row) && serviceAcceptsNewWork(row)).map(row => [row.manual_birth_gender, {
-    base: Number(row.price), rates: row.manual_birth_rates,
-  }]));
+  return result.rows.filter(applies);
 }
 
-async function basePrice(queryable, service, effective, data, lock = false) {
-  if (!applies(service)) return effective.price;
+function available(row) {
+  return row?.status === 'active' && row.access_enabled !== false && serviceAcceptsNewWork(row);
+}
+
+function variant(rows, data) {
   if (!birthYear(data?.birth_date)) throw Object.assign(new Error('INVALID_BIRTH_DATE'), { statusCode: 400 });
   const gender = data?.gender;
   if (!['male', 'female'].includes(gender)) throw Object.assign(new Error('INVALID_BIRTH_GENDER'), { statusCode: 400 });
-  const plan = (await feePlans(queryable, lock))[gender];
-  if (!plan) throw Object.assign(new Error('BIRTH_RATE_UNAVAILABLE'), { statusCode: 409 });
-  return effective.custom ? effective.price : price(plan.base, plan.rates, data.birth_date, gender);
+  const row = rows.find(item => item.manual_birth_gender === gender);
+  if (!available(row)) throw Object.assign(new Error('BIRTH_RATE_UNAVAILABLE'), { statusCode: 409 });
+  return row;
+}
+
+function rate(row, birthDate) {
+  return row.custom_price != null ? Number(row.custom_price)
+    : price(Number(row.price), row.manual_birth_rates, birthDate, row.manual_birth_gender);
 }
 
 // Lists keep the original service association, but show the gender entered on the order.
@@ -59,4 +73,4 @@ const displayNameSql = `CASE WHEN s.manual_birth_gender IS NOT NULL AND o.data->
   THEN CASE o.data->>'gender' WHEN 'male' THEN 'নতুন জন্ম নিবন্ধন (ছেলে)' ELSE 'নতুন জন্ম নিবন্ধন (মেয়ে)' END
   ELSE s.name_bn END`;
 
-module.exports = { applies, fields, feePlans, basePrice, displayNameSql };
+module.exports = { applies, fields, services, available, variant, rate, catalogName, displayNameSql };

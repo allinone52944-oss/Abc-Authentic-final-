@@ -40,6 +40,16 @@ describe('GET /api/services', () => {
     expect(r.body.services).toEqual([]);
   });
 
+  test('the catalog uses one birth entry and prefers the open variant', async () => {
+    const female = { ...SERVICE, id:'female', manual_birth_gender:'female', schedule:{order_intake_open:false} };
+    const male = { ...SERVICE, id:'male', manual_birth_gender:'male' };
+    db.__routeQuery([['FROM services s', {rows:[female, male, SERVICE]}]]);
+    const result = await withUser(request(app()).get('/api/services')).expect(200);
+    expect(result.body.services).toHaveLength(2);
+    expect(result.body.services[1]).toMatchObject({id:'s1'});
+    expect(result.body.services[0]).toMatchObject({id:'male', name_bn:'নতুন জন্ম নিবন্ধন', manual_birth_group:true, open:true});
+  });
+
   test('returns services with effective price; access_enabled=false excluded', async () => {
     const s1 = { ...SERVICE, id: 's1' };
     const s2 = { ...SERVICE, id: 's2', price: 200 };
@@ -134,7 +144,7 @@ describe('POST /api/orders', () => {
     ['female', '01/01/2013', 1250],
   ])('uses the configured %s birth fee for %s', async (gender, birth_date, expected_payable) => {
     const service = { ...SERVICE, manual_birth_gender: 'male', manual_doc_count: 0, price: 1000 };
-    const female = { ...service, manual_birth_gender: 'female', price: 1250, manual_birth_rates: { range: 1450, 2000: 1420, 2012: 1520 } };
+    const female = { ...service, id:'birth-female', manual_birth_gender: 'female', price: 1250, manual_birth_rates: { range: 1450, 2000: 1420, 2012: 1520 } };
     db.__routeQuery([
       ["WHERE manual_birth_gender IN", { rows: [{ ...service, manual_birth_rates: { 2012: 1100 } }, female] }],
       ...serviceHandlers(service),
@@ -143,6 +153,7 @@ describe('POST /api/orders', () => {
       district: 'নমুনা জেলা', subdistrict: 'নমুনা উপজেলা', father_name_bn: 'নমুনা', mother_name_bn: 'নমুনা' };
     await withUser(request(app()).post('/api/orders')).send({ service_id: service.id, data, expected_payable }).expect(201);
     const insert = db.__client.query.mock.calls.find(([sql])=>sql.includes('INSERT INTO orders'));
+    expect(insert[1][1]).toBe(gender === 'female' ? female.id : service.id);
     expect(insert[1][5]).toBe(expected_payable);
     expect(JSON.parse(insert[1][2]).gender).toBe(gender);
   });
@@ -158,6 +169,29 @@ describe('POST /api/orders', () => {
     const result = await withUser(request(app()).post('/api/orders'))
       .send({ service_id: service.id, data, expected_payable: 1250 }).expect(409);
     expect(result.body.error).toBe('PRICE_CHANGED');
+    expect(db.__client.query.mock.calls.some(([sql])=>/wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
+  });
+
+  test('the selected birth variant supplies its own document requirements', async () => {
+    const service = { ...SERVICE, manual_birth_gender:'male', manual_doc_count:0, price:1000 };
+    const female = { ...service, id:'birth-female', manual_birth_gender:'female',
+      price:1250, manual_doc_count:1, documents_required:['Selected branch document'] };
+    db.__routeQuery([['WHERE manual_birth_gender IN', {rows:[service, female]}], ...serviceHandlers(service)]);
+    const data = { gender:'female', birth_date:'01/01/2008', child_name_bn:'নমুনা', contact_phone:'01000000000',
+      district:'নমুনা', subdistrict:'নমুনা', father_name_bn:'নমুনা', mother_name_bn:'নমুনা' };
+    const result = await withUser(request(app()).post('/api/orders'))
+      .send({service_id:service.id, data, expected_payable:1250}).expect(400);
+    expect(result.body).toEqual({error:'MISSING_DOCUMENTS', missing:['Selected branch document']});
+    expect(db.__client.query.mock.calls.some(([sql])=>/wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
+  });
+
+  test('the unified birth catalog cannot charge for a closed option', async () => {
+    const service = { ...SERVICE, manual_birth_gender:'male', manual_doc_count:0, price:1000 };
+    const female = { ...service, id:'birth-female', manual_birth_gender:'female', schedule:{order_intake_open:false} };
+    db.__routeQuery([['WHERE manual_birth_gender IN', {rows:[service, female]}], ...serviceHandlers(service)]);
+    const result = await withUser(request(app()).post('/api/orders'))
+      .send({service_id:service.id, data:{gender:'female',birth_date:'01/01/2008'}, expected_payable:1250}).expect(409);
+    expect(result.body.error).toBe('BIRTH_RATE_UNAVAILABLE');
     expect(db.__client.query.mock.calls.some(([sql])=>/wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
   });
 
@@ -333,6 +367,23 @@ describe('orders read + chat', () => {
   test('an invalid service filter returns 400', async () => {
     const result = await withUser(request(app()).get('/api/orders?service_id=invalid')).expect(400);
     expect(result.body.error).toBe('INVALID_SERVICE');
+  });
+
+  test('the birth history joins both variants within the same owner and pagination', async () => {
+    const primary = 'da426b90-e01b-42a6-9393-90805221d0a1';
+    db.__routeQuery([
+      ['SELECT COUNT(*) FROM orders o', {rows:[{count:'2'}]}],
+      ['FROM orders o JOIN services', (sql, params) => {
+        expect(sql).toContain('o.user_id = $1');
+        expect(sql).toContain('requested.manual_birth_gender IS NOT NULL');
+        expect(sql).toContain('s.manual_birth_gender IS NOT NULL');
+        expect(params.slice(0,2)).toEqual(['u1', primary]);
+        return {rows:[{id:'male-order',service_id:primary},{id:'female-order',service_id:'another-birth-id'}]};
+      }],
+    ]);
+    const result = await withUser(request(app())
+      .get('/api/orders?service_id=' + primary + '&scope=birth-registration&phase=past')).expect(200);
+    expect(result.body.orders.map(order => order.id)).toEqual(['male-order','female-order']);
   });
 
   test('audit #52 — list rows carry service_type, and a refunded row carries delivered_before_refund', async () => {

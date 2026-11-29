@@ -30,7 +30,7 @@
     return '/order-create.html?' + query + '#serviceOrders';
   }
 
-  function renderOrder(order, focusedId, expanded) {
+  function renderOrder(order, focusedId, expanded, grouped) {
     const row = document.createElement('details');
     row.className = 'service-order-row';
     row.dataset.orderId = order.id;
@@ -45,6 +45,7 @@
     meta.textContent = 'অর্ডার #' + String(order.id).slice(0, 8) +
       ' · ' + new Date(order.created_at).toLocaleDateString('bn-BD') +
       ' · ৳' + bn.format(Number(order.price) || 0);
+    if (grouped && order.service_name_bn) meta.textContent += ' · ' + order.service_name_bn;
     info.append(title, meta);
 
     const details = document.createElement('a');
@@ -172,6 +173,8 @@
     const message = document.getElementById('serviceOrderMessage');
     const refreshButton = document.getElementById('refreshServiceOrders');
     const focus = params.get('order');
+    const grouped = !!service.manual_birth_gender && Array.isArray(service.manual_birth_service_ids);
+    const serviceIds = new Set(grouped ? service.manual_birth_service_ids : [service.id]);
     let loading = false;
     let hasPending = false;
     let needsFocus = !!focus;
@@ -185,11 +188,12 @@
 
     async function readPage(phase, page) {
       const query = new URLSearchParams({ service_id: service.id, phase: phase.name, page, limit: 8 });
+      if (grouped) query.set('scope', 'birth-registration');
       const response = await ABC.api('/orders?' + query);
       if (!response.ok) throw new Error('Orders unavailable');
       const payload = await response.json();
       if (!Array.isArray(payload.orders) || !Number.isFinite(payload.total)) throw new Error('Orders unavailable');
-      return { orders: payload.orders.filter(order => order?.id && order.service_id === service.id), total: payload.total };
+      return { orders: payload.orders.filter(order => order?.id && serviceIds.has(order.service_id)), total: payload.total };
     }
 
     function renderPage(phase, page, payload, open) {
@@ -199,7 +203,7 @@
       ])]);
       if (content !== phase.fingerprint) {
         phase.list.replaceChildren(...orders.map(order => renderOrder(order, focus,
-          open.has(order.id) || (needsFocus && order.id === focus))));
+          open.has(order.id) || (needsFocus && order.id === focus), grouped)));
         if (!orders.length) phase.list.textContent = phase.name === 'active' ? 'এই সেবায় চলতি অর্ডার নেই।' : 'এই সেবায় আগের অর্ডার নেই।';
         phase.fingerprint = content;
       }
@@ -227,7 +231,7 @@
           try {
             const res = await ABC.api('/orders/' + encodeURIComponent(focus));
             const { order } = res.ok ? await res.json() : {};
-            if (order?.id === focus && order.service_id === service.id) {
+            if (order?.id === focus && serviceIds.has(order.service_id)) {
               const name = ACTIVE_STATUSES.has(order.status) ? 'active' : 'past';
               pages.find(entry => entry.phase.name === name)?.payload.orders.unshift(order);
             }

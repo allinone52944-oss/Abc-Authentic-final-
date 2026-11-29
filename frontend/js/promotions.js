@@ -9,7 +9,7 @@ function tickOne(el){const now=Date.now()+offset,starts=new Date(el.dataset.star
 setInterval(()=>document.querySelectorAll('.promo-clock').forEach(tickOne),1000);
 async function api(path,body){const r=await ABC.api(path,body?{method:'POST',body}:undefined);const d=await r.json();if(!r.ok)throw Error(errors[d.error]||'কাজটি হয়নি—আবার চেষ্টা করুন।');sync(d.server_now);return d;}
 function uiButton(text,fn){const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=text;b.addEventListener('click',fn);return b;}
-function mount(host,{service,engine=false,onQuote,getQuoteData}){
+function mount(host,{service,engine=false,onQuote,getQuoteData,getOfferServiceId}){
  host.classList.add('promo-scope','promo-checkout');host.innerHTML='<h3>🎟️ প্রোমো কোড</h3><div class="promo-available"></div><div class="promo-fields"><input aria-label="প্রোমো কোড" maxlength="40" placeholder="কোড লিখুন"><button type="button" class="btn promo-apply">প্রয়োগ করুন</button><button type="button" class="btn promo-remove" hidden>✕ সরান</button></div><div class="promo-status" role="status"></div><div class="promo-result"></div>';
  const input=host.querySelector('input'),apply=host.querySelector('.promo-apply'),remove=host.querySelector('.promo-remove'),status=host.querySelector('.promo-status'),result=host.querySelector('.promo-result');
  let seq=0,busy=false,claimKey=null,pendingQuote=null;
@@ -26,8 +26,15 @@ function mount(host,{service,engine=false,onQuote,getQuoteData}){
   }catch(e){if(id!==seq)return;result.replaceChildren();if(onQuote)onQuote(null);status.dataset.error='true';status.textContent=e.message;}
   finally{busy=false;if(!engine||status.dataset.error==='true'){input.disabled=false;apply.disabled=false;}apply.textContent='প্রয়োগ করুন';}
  });
- api('/promos').then(d=>{const available=host.querySelector('.promo-available');d.offers.filter(c=>!c.service_id||c.service_id===service.id).slice(0,6).forEach(c=>{const b=uiButton(c.code+' • '+(Number(c.amount)>0?money(c.amount):c.percent+'%'),()=>{if(busy||input.disabled)return;clear();input.value=c.code;});const t=document.createElement('span');t.className='promo-clock';clock(t,c.starts_at,c.expires_at);b.appendChild(t);available.appendChild(b);});}).catch(()=>{});
- return () => { clear(); status.textContent=''; };
+ let allowedOffers=[];
+ const renderOffers=()=>{
+   const available=host.querySelector('.promo-available');
+   const offerServiceId=getOfferServiceId?.() || service.id;
+   available.replaceChildren();
+   allowedOffers.filter(c=>!c.service_id||c.service_id===offerServiceId).slice(0,6).forEach(c=>{const b=uiButton(c.code+' • '+(Number(c.amount)>0?money(c.amount):c.percent+'%'),()=>{if(busy||input.disabled)return;clear();input.value=c.code;});const t=document.createElement('span');t.className='promo-clock';clock(t,c.starts_at,c.expires_at);b.appendChild(t);available.appendChild(b);});
+ };
+ api('/promos').then(d=>{allowedOffers=d.offers;renderOffers();}).catch(()=>{});
+ return () => { clear(); status.textContent=''; if(getOfferServiceId)renderOffers(); };
 }
 async function offers(host){try{const d=await api('/promos');if(!d.offers.length)return;host.className='promo-scope promo-strip';host.innerHTML='<h2>🎟️ চলমান অফার</h2><div class="promo-grid"></div>';d.offers.forEach(c=>{const card=document.createElement('article');card.className='promo-offer';const val=document.createElement('div');val.className='promo-value';val.textContent=Number(c.amount)>0?money(c.amount):c.percent+'%';const title=document.createElement('h3');title.textContent=c.code;const t=document.createElement('div');t.className='promo-clock';clock(t,c.starts_at,c.expires_at);const note=document.createElement('p');note.className='promo-muted';note.textContent='আপনার বাকি ব্যবহার: '+(Number(c.per_user_limit)-Number(c.my_uses));const link=document.createElement('a');link.className='btn';link.textContent='সেবা নিন →';link.href=c.service_id?'/service-detail.html?id='+encodeURIComponent(c.service_id):'/services.html';card.append(val,title,t,note,link);host.querySelector('.promo-grid').appendChild(card);});}catch(e){host.textContent='অফার লোড হয়নি—পাতা রিফ্রেশ করে চেষ্টা করুন।';}}
 window.ABCPromo={mount,offers,clock,sync,message:code=>errors[code]||'প্রোমো যাচাই হয়নি—আবার চেষ্টা করুন।'};

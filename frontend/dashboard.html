@@ -1867,7 +1867,7 @@ function renderServiceGrid(containerId, list) {
       '<div class="ico">' + ico + '</div>' +
       (s.featured ? '<span class="svc2-badge">⭐ বিশেষ</span>' : '') +
       '<h4>' + name + '</h4>' +
-      '<div class="pr">৳' + bnNum(s.price) +
+      '<div class="pr">' + (s.manual_birth_group ? 'ফর্মে ফি দেখুন' : '৳' + bnNum(s.price)) +
         (s.open === false ? '<small class="svc2-availability">' + (isManual ? 'এখন অফিস বন্ধ' : 'সাময়িক বন্ধ') + '</small>' : '') +
       '</div>' +
     '</a>';
