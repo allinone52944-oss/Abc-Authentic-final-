@@ -50,6 +50,31 @@ test('the service-level tracker returns to the authenticated order and service',
   expect(context.render).toHaveBeenCalledWith(order);
 });
 
+test.each([
+  [false, 'new', true],
+  [true, 'new', false],
+  [true, 'completed', true],
+])('tracking hides the customer upload for setting %s and status %s', (enabled, status, hidden) => {
+  const { context, nodes } = env();
+  const render = extract('order-status', 'function render(o) {', "  if ((st === 'completed'");
+  vm.runInNewContext(render + '}', context);
+  context.render({ customer_documents_enabled: enabled, status });
+  expect(nodes.customerUploadSection.hidden).toBe(hidden);
+});
+
+test('order details hide new uploads for zero documents but retain submitted files', () => {
+  const { context } = env();
+  const eligibility = extract('order-detail', '  const _canUpload =', '  const _done');
+  const upload = extract('order-detail', '  const userDocsHtml =', '  const docsHtml=');
+  vm.runInNewContext('function uploadSection(o, userDocs) {' + eligibility + upload + 'return userDocsHtml;}', context);
+  const order = { status:'new', customer_documents_enabled:false };
+  expect(context.uploadSection(order, [])).toBe('');
+  const saved = context.uploadSection(order, [{ filename:'previous.pdf' }]);
+  expect(saved).toContain('previous.pdf');
+  expect(saved).not.toContain('triggerExtraDoc');
+  expect(context.uploadSection({ ...order, customer_documents_enabled:true }, [])).toContain('triggerExtraDoc');
+});
+
 test('an unavailable notice request reports failure instead of showing an empty list', async () => {
   const { context } = env(async () => ({ ok: false, status: 503 }));
   vm.runInNewContext(extract('dashboard', 'async function showNotices()', '\ninit();'), context);

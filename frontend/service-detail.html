@@ -202,7 +202,10 @@ async function init(){
 
   // Docs — B1#4/B2#9: entries are strings (required) or
   // {name, required:false} (optional); optional docs are marked (ঐচ্ছিক).
-  const docs=(nav?.isManual(s) && s.manual_doc_count === 0 ? [] : safeArray(s.documents_required)).map(d=>{const n=typeof d==='string'?d:(d&&d.name)||'';const opt=d&&typeof d==='object'&&d.required===false;return '<li>📄 '+esc(n)+(opt?' <span style="color:#64748b;">(ঐচ্ছিক)</span>':'')+'</li>';}).join('')||'<li>কোনো বিশেষ ডকুমেন্ট প্রয়োজন নেই</li>';
+  const showDocuments = isAuto || hasEngine || s.manual_doc_count !== 0;
+  const docs = showDocuments
+    ? safeArray(s.documents_required).map(d=>{const n=typeof d==='string'?d:(d&&d.name)||'';const opt=d&&typeof d==='object'&&d.required===false;return '<li>📄 '+esc(n)+(opt?' <span style="color:#64748b;">(ঐচ্ছিক)</span>':'')+'</li>';}).join('')||'<li>কোনো বিশেষ ডকুমেন্ট প্রয়োজন নেই</li>'
+    : '';
   const sched = (s.schedule?.open && (isAuto || hasEngine || typeof s.schedule.order_intake_open !== 'boolean'))
     ? '<div style="color:#64748b;font-size:13px;margin:8px 0;">🕘 সেবার সময়সূচি: ' + esc(s.schedule.open) + ' - ' + esc(s.schedule.close || '') + '</div>' : '';
 
@@ -322,10 +325,10 @@ async function init(){
 
     ((!s.open && !isAuto && !hasEngine) || s.engine_id === 'nid-auto-server-copy' ? '' : balBoxHtml) +
 
-    '<div style="margin-bottom:16px;">' +
+    (showDocuments ? '<div style="margin-bottom:16px;">' +
       '<div style="font-size:15px;font-weight:700;color:#334155;">প্রয়োজনীয় তথ্যাদি ও ডকুমেন্ট:</div>' +
       '<ul class="doc-list">' + docs + '</ul>' +
-    '</div>' +
+    '</div>' : '') +
 
     instHtml +
 

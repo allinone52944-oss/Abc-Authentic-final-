@@ -535,7 +535,7 @@
     <!-- Audit #43 — chat + file upload live on this page too (they used
          to exist only on order-detail.html, so tracking meant hopping
          between two pages). Same /chat and /documents endpoints. -->
-    <div class="status-card" style="margin-top:20px;text-align:left;">
+    <div class="status-card" id="customerUploadSection" hidden style="margin-top:20px;text-align:left;">
       <h3 style="font-size:16px;font-weight:800;color:#0f172a;">📎 ফাইল যোগ করুন</h3>
       <p style="font-size:13px;color:#64748b;margin:6px 0 12px;">অর্ডারের জন্য অতিরিক্ত কোনো ডকুমেন্ট থাকলে এখান থেকে পাঠান (সর্বোচ্চ ১০ মেগাবাইট)।</p>
       <button type="button" class="btn btn-secondary" style="padding:10px 18px;font-size:13px;font-weight:700;" onclick="triggerExtraDoc()">+ নতুন ফাইল যোগ করুন</button>
@@ -887,6 +887,8 @@ function refundDesc(o) {
 
 function render(o) {
   const st = o.status;
+  document.getElementById('customerUploadSection').hidden = o.customer_documents_enabled === false ||
+    ['completed','delivered','failed','cancelled','refunded'].includes(st);
   if ((st === 'completed' || st === 'delivered') && !alreadyCelebrated(oid)) {
     setTimeout(celebrateCompletion, 600);
   }

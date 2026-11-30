@@ -502,6 +502,9 @@ router.get('/orders/:id', async (req, res) => {
       `SELECT o.id, o.user_id, o.service_id, o.status, o.data, o.documents,
               o.notes, o.price, o.idempotency_key, o.created_at, o.updated_at,
               o.cancel_reason, o.refund_balance, o.refund_credit,
+              CASE WHEN s.type = 'manual' AND NULLIF(BTRIM(s.engine_id), '') IS NULL
+                   THEN s.manual_doc_count IS DISTINCT FROM 0
+                   ELSE TRUE END AS customer_documents_enabled,
               s.name AS service_name, ${manualBirthOrder.displayNameSql} AS service_name_bn
        FROM orders o JOIN services s ON s.id = o.service_id
        WHERE o.id = $1 AND o.user_id = $2`,

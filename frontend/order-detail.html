@@ -364,7 +364,8 @@ async function init(){
   '</div>';
 
 
-  const _canUpload = !['completed','delivered','failed','cancelled','refunded'].includes(o.status);
+  const _canUpload = o.customer_documents_enabled !== false &&
+    !['completed','delivered','failed','cancelled','refunded'].includes(o.status);
   const _done = o.status==='completed' || o.status==='delivered';
   window._hasDeliveryFile = adminDocs.length > 0;
   const heroHtml = isTerminal
@@ -374,19 +375,19 @@ async function init(){
           ? '<div class="oc-hero ok"><div class="oc-ico">🎉</div><div class="oc-txt"><b>আপনার ফাইল তৈরি — ডাউনলোড করুন</b><span>নিচের বাটনে চাপ দিলেই ফাইল নেমে যাবে।</span></div>' + adminDocs.map((d,i)=>'<div class="oc-file-row"><span style="font-size:22px;">📄</span><span class="nm">'+esc(d.originalname||d.filename)+'<span class="ty">'+ftype(d.originalname||d.filename)+'</span></span><button class="oc-dl" onclick="dlDoc('+i+')">⬇️ ডাউনলোড</button></div>').join('') + '</div>'
           : '<div class="oc-hero wait"><div class="oc-ico">📭</div><div class="oc-txt"><b>কাজ সম্পন্ন, কিন্তু ফাইল এখনো যোগ হয়নি</b><span>এডমিন শিগগিরই ফাইল দেবেন। দেরি হলে নিচের চ্যাটে জানান।</span></div></div>')
       : '<div class="oc-hero wait"><div class="oc-ico">⏳</div><div class="oc-txt"><b>আপনার অর্ডারের কাজ চলছে</b><span>কাজ শেষ হলে ফাইল এখানেই দেখাবে — আলাদা কিছু করতে হবে না।</span></div></div>';
-  const userDocsHtml = '<div style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;">' +
+  const userDocsHtml = (_canUpload || userDocs.length) ? '<div style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
       '<div style="font-weight:700;font-size:14px;color:#0f172a;">📎 আপনার প্রেরিত ডকুমেন্টস (' + userDocs.length + 'টি)</div>' +
       (_canUpload ? '<button type="button" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;" onclick="triggerExtraDoc()">+ নতুন ফাইল যোগ করুন</button>' : '') +
     '</div>' +
-    '<input type="file" id="extraDocInp" style="display:none;" onchange="uploadExtraDoc(this.files)">' +
-    '<div id="extraDocNotice" style="font-size:12px;color:#2563eb;margin-bottom:6px;display:none;"></div>' +
+    (_canUpload ? '<input type="file" id="extraDocInp" style="display:none;" onchange="uploadExtraDoc(this.files)">' +
+    '<div id="extraDocNotice" style="font-size:12px;color:#2563eb;margin-bottom:6px;display:none;"></div>' : '') +
     (userDocs.length ? userDocs.map((d,i)=>
       '<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;padding:8px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">' +
         '<span style="font-size:16px;">📄</span><span style="flex:1;font-size:13px;font-weight:600;color:#0f172a;">'+esc(d.originalname||d.filename)+'</span>' +
         '<button type="button" class="mini-btn" style="padding:4px 8px;font-size:12px;background:#e2e8f0;" onclick="dlUserDoc('+i+')">⬇️ দেখুন</button>' +
       '</div>').join('') : '<div style="color:#64748b;font-size:12px;">'+(_canUpload?'কোনো ফাইল দেননি। দরকার হলে উপরের বাটন থেকে যোগ করুন।':'এই অর্ডারে আপনি কোনো ফাইল দেননি।')+'</div>') +
-    '</div>';
+    '</div>' : '';
 
   const docsHtml='<div style="margin-top:18px;padding-top:14px;border-top:1px solid #e2e8f0;">' +
     '<div style="font-weight:700;font-size:14px;color:#0f172a;margin-bottom:8px;">🎉 ডেলিভারি ফাইল / রেজাল্ট ডকুমেন্ট</div>'+
