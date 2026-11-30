@@ -139,11 +139,11 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261129-1">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261130-2">
+<link rel="stylesheet" href="/css/manual-order.css?v=20261130-4">
 <script src="/js/promotions.js?v=20261129-2"></script>
 <script src="/js/manual-birth-order.js?v=20261129-2"></script>
 <script src="/js/birth-inbox-form.js?v=20261129-1"></script>
-<script src="/js/manual-sign-order.js?v=20261129-1"></script>
+<script src="/js/manual-sign-order.js?v=20261130-2"></script>
 <script src="/js/manual-nid-card-order.js?v=20261130-1"></script>
 <script src="/js/service-navigation.js?v=20261128-3" defer></script>
 <script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
@@ -430,6 +430,9 @@ function fileTooBig(f){ return f && f.size > MAX_FILE_BYTES; }
 function documentService() { return selectedBirthPlan() || svc || {}; }
 function orderNeedsDocuments() { return documentService().manual_doc_count !== 0; }
 function signOrder() { return svc?.manual_order_kind === 'nid_sign_copy'; }
+function signAddressOnly() {
+  return signOrder() && [svc.name, svc.name_bn].includes(ManualSignOrder.addressServiceName);
+}
 function cardOrder() { return svc?.manual_order_kind === 'nid_card'; }
 
 const cardErrors = {
@@ -486,10 +489,87 @@ const signErrors = {
   SIGN_NUMBER_INVALID: ['sign_number', 'সঠিক নম্বর লিখুন। এনআইডি হলে ১০, ১৩ বা ১৭ সংখ্যা দিন।'],
   SIGN_BIRTH_DATE_INVALID: ['sign_birth_date', 'জন্ম তারিখ দিন/মাস/বছর হিসেবে সঠিকভাবে লিখুন।'],
   SIGN_DETAILS_REQUIRED: ['_manual_form', 'অর্ডারের জন্য নাম ও ঠিকানা লিখুন।'],
+  SIGN_ADDRESS_REQUIRED: ['', 'বাধ্যতামূলক ঘরটি পূরণ করুন।'],
+  SIGN_ADDRESS_VALUE_INVALID: ['', 'সঠিক তথ্য লিখুন। সর্বোচ্চ ১৬০ অক্ষর।'],
+  SIGN_ADDRESS_NID_INVALID: ['', 'এনআইডি নম্বর ১০, ১৩ বা ১৭ সংখ্যায় লিখুন।'],
 };
 
+function renderSignAddressForm(container) {
+  const compact = window.matchMedia?.('(max-width: 600px)').matches;
+  const groups = { person:'ব্যক্তিগত তথ্য', voter:'যে ঠিকানায় ভোটার', ids:'সহায়ক এনআইডি নম্বর (যদি থাকে)' };
+  container.innerHTML =
+    '<details class="sign-address-panel sign-address-inbox">' +
+      '<summary>নমুনা কপি ও পেস্ট</summary>' +
+      '<div class="birth-paste-panel">' +
+        '<label for="signInboxText">নমুনা পূরণ করে এই বক্সে পেস্ট করুন</label>' +
+        '<textarea id="signInboxText" aria-describedby="signInboxStatus" rows="6" maxlength="16000" autocomplete="off" spellcheck="false">' +
+          esc(ManualSignOrder.addressSample) + '</textarea>' +
+        '<div class="sign-inbox-actions">' +
+          '<button type="button" class="btn btn-secondary" id="signInboxCopy">নমুনা কপি করুন</button>' +
+          '<button type="button" class="btn btn-primary" id="signInboxApply">ফর্মে তথ্য বসান</button>' +
+        '</div><p id="signInboxStatus" role="status"></p>' +
+      '</div>' +
+    '</details>' +
+    Object.entries(groups).map(([key, title]) =>
+    '<details class="sign-address-panel"' + (compact ? ' name="sign-address-section"' : '') +
+    (key === 'person' || (!compact && key === 'voter') ? ' open' : '') + '>' +
+    '<summary id="sign-address-' + key + '">' + esc(title) + '</summary>' +
+    '<fieldset class="sign-address-fields" aria-labelledby="sign-address-' + key + '">' +
+    ManualSignOrder.addressFields.filter(field => field.group === key).map(field =>
+      '<div class="field"><label for="' + field.name + '">' + esc(field.label) +
+      (field.required ? ' <span aria-hidden="true">*</span>' : '') + '</label>' +
+      '<input id="' + field.name + '" data-field="' + field.name + '" type="text" autocomplete="off"' +
+      (field.required ? ' aria-required="true"' : '') +
+      (field.nid ? ' inputmode="numeric" maxlength="24" placeholder="১০, ১৩ বা ১৭ সংখ্যা"' : ' maxlength="160"') +
+      '></div>').join('') +
+    '</fieldset></details>').join('');
+}
+
+function bindSignAddressInbox() {
+  const source = document.getElementById('signInboxText');
+  const status = document.getElementById('signInboxStatus');
+  const apply = () => {
+    const { values, invalid } = ManualSignOrder.parseAddressSample(source.value);
+    let applied = 0, kept = 0;
+    for (const [name, value] of Object.entries(values)) {
+      const field = document.getElementById(name);
+      if (field.value.trim()) {
+        if (field.value !== value) kept++;
+        continue;
+      }
+      field.value = value;
+      field.classList.remove('field-invalid');
+      applied++;
+    }
+    if (applied) triggerDraftSave();
+    const messages = [];
+    if (applied) messages.push(bnNum(applied) + 'টি ঘরে তথ্য বসেছে।');
+    if (kept) messages.push(bnNum(kept) + 'টি পূরণ করা ঘর আগের মতো রাখা হয়েছে।');
+    if (invalid.length) messages.push(bnNum(invalid.length) + 'টি তথ্য মিলিয়ে আবার লিখুন।');
+    status.textContent = messages.join(' ') || 'বসানোর মতো নতুন তথ্য নেই। নমুনায় তথ্য লিখে আবার চেষ্টা করুন।';
+  };
+  document.getElementById('signInboxCopy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(ManualSignOrder.addressSample);
+      status.textContent = 'নমুনা কপি হয়েছে। পূরণ করে এই বক্সে পেস্ট করুন।';
+    } catch (_) {
+      source.focus();
+      source.select();
+      status.textContent = 'বক্সের লেখাটি নির্বাচন করা হয়েছে। এখান থেকে কপি করুন।';
+    }
+  });
+  document.getElementById('signInboxApply').addEventListener('click', apply);
+  source.addEventListener('paste', event => {
+    const pasted = event.clipboardData?.getData('text/plain');
+    if (!pasted) return;
+    event.preventDefault();
+    source.value = pasted.slice(0, 16000);
+    apply();
+  });
+}
+
 function syncSignForm() {
-  const address = document.getElementById('signNumberType').value === 'address';
+  const address = signAddressOnly() || document.getElementById('signNumberType').value === 'address';
   document.getElementById('signMode').value = address ? 'address' : 'number';
   document.getElementById('signNumberFields').hidden = address;
   document.getElementById('fieldsContainer').hidden = !address;
@@ -907,6 +987,7 @@ async function init(){
     document.getElementById('closedServiceCatalogLink').href = catalog;
     window.ServiceOrderPanel?.mount(cardOrder()
       ? { ...svc, fields_required:[...ManualNidCardOrder.fields, ...ManualNidCardOrder.legacyFields] }
+      : signAddressOnly() ? { ...svc, fields_required:[...ManualSignOrder.addressFields, ...ManualSignOrder.fields] }
       : svc);
     document.getElementById('jumpToServiceOrders').hidden = document.getElementById('serviceOrders').hidden !== false;
     if (svc.open === false) { showClosedOrderService(); return; }
@@ -971,7 +1052,9 @@ async function init(){
     const fields = safeArray(svc.fields_required);
     const fieldsContainer = document.getElementById("fieldsContainer");
 
-    if (cardOrder()) {
+    if (signAddressOnly()) {
+      renderSignAddressForm(fieldsContainer);
+    } else if (cardOrder()) {
       renderCardOrderFields(fieldsContainer);
     } else if(fields && fields.length > 0 && !signOrder()){
       // Admin configured structured fields — the fields ARE the guided
@@ -1049,7 +1132,7 @@ async function init(){
       if(draft.manualDetails && manualEl){
         manualEl.value = draft.manualDetails;
         legacySignDraft = signOrder() && !draft.sign_mode;
-      } else if ((svc.manual_birth_gender || cardOrder()) && draft.manualDetails) {
+      } else if ((svc.manual_birth_gender || cardOrder() || signAddressOnly()) && draft.manualDetails) {
         legacyManualDraft = draft.manualDetails;
         const legacy = document.getElementById('legacyBirthDraft');
         legacy.querySelector('pre').textContent = legacyManualDraft;
@@ -1080,13 +1163,14 @@ async function init(){
     bindBirthInbox();
   }
   if (signOrder()) {
-    document.getElementById('signOrderInputs').hidden = false;
+    document.getElementById('signOrderInputs').hidden = signAddressOnly();
     const type = document.getElementById('signNumberType');
     if (legacySignDraft || document.getElementById('signMode').value === 'address') type.value = 'address';
     else if (!type.value) type.value = 'auto';
     type.addEventListener('input', syncSignForm);
     document.getElementById('signNumber').addEventListener('input', syncSignHint);
     syncSignForm();
+    if (signAddressOnly()) bindSignAddressInbox();
   }
   if (cardOrder()) bindCardOrderFields();
 
@@ -1108,6 +1192,7 @@ async function init(){
     };
     document.querySelectorAll('[data-field]').forEach(el => {
       if (el.value) return; // draft (or anything typed) wins
+      if (signAddressOnly()) return;
       const keys = keyOf(el);
       if (u.name && NAME_KEYS.some(k => keys.includes(k.toLowerCase()))) el.value = u.name;
       else if (u.phone && PHONE_KEYS.some(k => keys.includes(k.toLowerCase()))) el.value = u.phone;
@@ -1141,8 +1226,8 @@ function flagField(name){
   document.querySelectorAll('.field-invalid').forEach(x=>x.classList.remove('field-invalid'));
   const el = Array.from(document.querySelectorAll('[data-field]')).find(x=>x.dataset.field===name);
   if(!el) return;
-  const birthPanel = el.closest?.('.birth-form-panel');
-  if (birthPanel) birthPanel.open = true;
+  const section = el.closest?.('.birth-form-panel, .sign-address-panel');
+  if (section) section.open = true;
   el.classList.add('field-invalid');
   el.addEventListener('input', ()=>el.classList.remove('field-invalid'), { once: true });
   el.focus({ preventScroll: true });
@@ -1191,7 +1276,7 @@ function collectOrder(){
       const [field, message] = signErrors[validated.error];
       err.textContent = message;
       err.style.display = 'block';
-      flagField(field);
+      flagField(validated.field || field);
       return null;
     }
     data = validated.data;
@@ -1283,7 +1368,8 @@ function showReview(){
   const after = userBal - sp.fromBalance;
   const short = userBal + lockedCredit < price;
   const fields = cardOrder() ? ManualNidCardOrder.fields
-    : signOrder() ? (c.data.sign_mode === 'number' ? ManualSignOrder.fields : []) : safeArray(svc.fields_required);
+    : signOrder() ? (c.data.sign_mode === 'number' ? ManualSignOrder.fields
+      : c.data._manual_form ? [] : ManualSignOrder.addressFields) : safeArray(svc.fields_required);
   const infoRows = fields.length > 0
     ? fields.map(f=>{
         const value = c.data[f.name] || '';

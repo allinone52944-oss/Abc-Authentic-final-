@@ -224,6 +224,37 @@ describe('POST /api/orders', () => {
     expect(db.__client.query.mock.calls.some(([sql])=>/wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
   });
 
+  const signAddress = {
+    sign_mode:'address',
+    sign_applicant_name:'নমুনা নাম', sign_father_name:'নমুনা পিতা',
+    sign_mother_name:'নমুনা মাতা', sign_birth_district:'নমুনা জন্ম জেলা',
+    sign_voter_district:'নমুনা ভোটার জেলা', sign_voter_upazila:'নমুনা উপজেলা',
+    sign_voter_union:'নমুনা ইউনিয়ন', sign_voter_ward:'৩', sign_voter_village:'নমুনা গ্রাম',
+  };
+
+  test('structured sign-copy address stores only submitted form fields and normalizes optional NIDs', async () => {
+    const service = { ...SERVICE, manual_order_kind:'nid_sign_copy', manual_doc_count:0 };
+    db.__routeQuery(serviceHandlers(service));
+    await withUser(request(app()).post('/api/orders')).send({ service_id:service.id, data:{
+      ...signAddress, sign_fellow_voter_nid:'০০০০ ০০০০০০', sign_spouse_name:' ', user_phone:'IGNORED',
+    } }).expect(201);
+    const insert = db.__client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO orders'));
+    expect(JSON.parse(insert[1][2])).toEqual({ ...signAddress, sign_fellow_voter_nid:'0000000000' });
+  });
+
+  test.each([
+    [{ sign_voter_village:'' }, 'SIGN_ADDRESS_REQUIRED'],
+    [{ sign_mother_nid:'123' }, 'SIGN_ADDRESS_NID_INVALID'],
+  ])('invalid sign-copy address is rejected before charging (%p)', async (patch, error) => {
+    const service = { ...SERVICE, manual_order_kind:'nid_sign_copy', manual_doc_count:0 };
+    db.__routeQuery(serviceHandlers(service));
+    const result = await withUser(request(app()).post('/api/orders')).send({
+      service_id:service.id, data:{ ...signAddress, ...patch, _manual_form:'old draft' },
+    }).expect(400);
+    expect(result.body.error).toBe(error);
+    expect(db.__client.query.mock.calls.some(([sql]) => /wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
+  });
+
   test('NID card orders accept the previous sample format and normalize the three fields', async () => {
     const service = { ...SERVICE, manual_order_kind:'nid_card' };
     db.__routeQuery(serviceHandlers(service));

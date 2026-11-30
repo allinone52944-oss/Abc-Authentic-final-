@@ -1042,7 +1042,9 @@ router.get('/orders/:id', async (req, res) => {
     if (!r.rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
     const order = r.rows[0];
     if (order.manual_birth_gender) order.service_fields = manualBirthOrder.fields;
-    if (order.manual_order_kind === 'nid_sign_copy') order.service_fields = manualSignOrder.fields;
+    if (order.manual_order_kind === 'nid_sign_copy') {
+      order.service_fields = [...manualSignOrder.fields, ...manualSignOrder.addressFields];
+    }
     if (order.manual_order_kind === 'nid_card') {
       order.service_fields = [...manualNidCardOrder.fields, ...manualNidCardOrder.legacyFields];
     }

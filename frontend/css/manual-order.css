@@ -231,6 +231,40 @@
 .page-order-create #signNumberFields .field { min-width: 0; margin: 0; }
 .page-order-create #signNumberHint:empty { display: none; }
 .page-order-create #signNumberHint { color: #07563e; }
+.page-order-create .sign-address-panel {
+  min-width: 0;
+  border: 1px solid var(--order-line);
+  border-radius: 12px;
+  background: #f8fbf9;
+}
+.page-order-create .sign-address-panel > summary {
+  min-height: 44px;
+  padding: 10px 14px;
+  align-content: center;
+  cursor: pointer;
+  color: #07563e;
+  font-weight: 700;
+}
+.page-order-create .sign-address-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 0;
+  min-inline-size: 0;
+  padding: 0 14px 14px;
+  border: 0;
+}
+.page-order-create .sign-address-fields .field { min-width: 0; margin: 0; }
+.page-order-create .sign-address-fields label span { color: #a92626; }
+.page-order-create .sign-address-fields input { box-sizing: border-box; width: 100%; min-width: 0; }
+.page-order-create .sign-address-inbox { border-color: #b8d5c6; background: #edf7f1; }
+.page-order-create .sign-address-inbox textarea { box-sizing: border-box; }
+.page-order-create .sign-inbox-actions { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.page-order-create #signInboxStatus { margin: 0; color: #285c46; font-size: 13px; }
+.page-order-create #signInboxStatus:empty { display: none; }
+@media (max-width: 600px) {
+  .page-order-create .sign-address-fields { grid-template-columns: minmax(0, 1fr); padding: 0 12px 12px; }
+}
 
 @media (max-width: 920px) {
   .page-order-create .main > .manual-workspace { grid-template-columns: minmax(0,1fr); }

@@ -22,6 +22,44 @@ test('applicant profile fills an empty own-name field', async () => {
   const { context, input } = setup(); await vm.runInContext('init()', context); expect(input.value).toBe('Test Applicant');
 });
 
+test('sign-copy template and original labels map to distinct birthplace and voter address fields', () => {
+  const sign = require('../../../frontend/js/manual-sign-order');
+  const populated = sign.addressFields.reduce((sample, field) =>
+    sample.replace(field.label + 'ঃ ', field.label + 'ঃ ' + (field.nid ? '০০০০০০০০০০' : 'নমুনা')),
+  sign.addressSample);
+  expect(Object.keys(sign.parseAddressSample(populated).values)).toHaveLength(sign.addressFields.length);
+  expect(sign.parseAddressSample('জন্মস্থান কোন জেলায়ঃ জন্ম জেলা\nজেলাঃ ভোটার জেলা\nমাতাঃ নমুনা\nগ্রামের নামঃ গ্রাম').values).toEqual({
+    sign_birth_district:'জন্ম জেলা', sign_voter_district:'ভোটার জেলা',
+    sign_mother_name:'নমুনা', sign_voter_village:'গ্রাম',
+  });
+  expect(sign.parseAddressSample('জেলাঃ প্রথম\nজেলাঃ দ্বিতীয়\nপিতার এনআইডি নম্বরঃ 123')).toEqual({
+    values:{}, invalid:['sign_voter_district', 'sign_father_nid'],
+  });
+});
+
+test('pasting into the sign-copy sample fills the form immediately and preserves existing values', async () => {
+  const { context, get } = setup();
+  context.ManualSignOrder = require('../../../frontend/js/manual-sign-order');
+  const writeText = jest.fn(async () => {});
+  context.navigator = { clipboard:{ writeText } };
+  const events = {};
+  for (const id of ['signInboxText','signInboxCopy','signInboxApply']) {
+    get(id).addEventListener = (event, handler) => { events[id + ':' + event] = handler; };
+  }
+  get('sign_applicant_name').value = 'আগের নাম';
+  vm.runInContext('bindSignAddressInbox()', context);
+  await events['signInboxCopy:click']();
+  expect(writeText).toHaveBeenCalledWith(context.ManualSignOrder.addressSample);
+  const preventDefault = jest.fn();
+  events['signInboxText:paste']({
+    clipboardData:{ getData:() => 'নামঃ নতুন নাম\nজেলাঃ নমুনা জেলা' }, preventDefault,
+  });
+  expect(preventDefault).toHaveBeenCalledTimes(1);
+  expect(get('sign_applicant_name').value).toBe('আগের নাম');
+  expect(get('sign_voter_district').value).toBe('নমুনা জেলা');
+  expect(get('signInboxStatus').textContent).toContain('ঘরে তথ্য বসেছে');
+});
+
 test.each([false, true])('submitted order opens tracking directly (upload failure: %s)', async (uploadFails) => {
   const {context} = setup();
   const api = context.ABC.api;
