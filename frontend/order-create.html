@@ -139,7 +139,7 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261129-1">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261130-1">
+<link rel="stylesheet" href="/css/manual-order.css?v=20261130-2">
 <script src="/js/promotions.js?v=20261129-2"></script>
 <script src="/js/manual-birth-order.js?v=20261129-2"></script>
 <script src="/js/birth-inbox-form.js?v=20261129-1"></script>
@@ -993,10 +993,16 @@ async function init(){
             '<input type="' + type + '"' + attrs + '>') + '</div>';
       };
       const groups = { applicant:'আবেদনকারীর তথ্য', address:'ঠিকানা', father:'পিতার তথ্য', mother:'মাতার তথ্য' };
-      fieldsContainer.innerHTML = svc.manual_birth_gender ? Object.entries(groups).map(([key,title]) =>
-        '<fieldset class="birth-form-group"><legend>' + title + '</legend>' +
-        fields.map((f,i)=>f.section === key ? renderField(f,i) : '').join('') + '</fieldset>').join('')
-        : fields.map(renderField).join('');
+      if (svc.manual_birth_gender) {
+        const compact = window.matchMedia?.('(max-width: 600px)').matches;
+        fieldsContainer.innerHTML = Object.entries(groups).map(([key, title]) =>
+          '<details class="birth-form-panel"' + (compact ? ' name="birth-order-section"' : '') +
+          (!compact || key === 'applicant' ? ' open' : '') + '>' +
+          '<summary id="birth-section-' + key + '">' + title + '</summary>' +
+          '<fieldset class="birth-form-group" aria-labelledby="birth-section-' + key + '">' +
+          fields.map((f, i) => f.section === key ? renderField(f, i) : '').join('') +
+          '</fieldset></details>').join('');
+      } else fieldsContainer.innerHTML = fields.map(renderField).join('');
     } else {
       // Manual / General fallback: ONE guided form. The sample appears
       // once, as a read-only reference above the box; the box itself
@@ -1135,6 +1141,8 @@ function flagField(name){
   document.querySelectorAll('.field-invalid').forEach(x=>x.classList.remove('field-invalid'));
   const el = Array.from(document.querySelectorAll('[data-field]')).find(x=>x.dataset.field===name);
   if(!el) return;
+  const birthPanel = el.closest?.('.birth-form-panel');
+  if (birthPanel) birthPanel.open = true;
   el.classList.add('field-invalid');
   el.addEventListener('input', ()=>el.classList.remove('field-invalid'), { once: true });
   el.focus({ preventScroll: true });

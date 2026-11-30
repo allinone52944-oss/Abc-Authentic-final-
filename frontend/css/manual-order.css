@@ -174,6 +174,24 @@
 }
 .page-order-create .birth-form-group legend { padding-inline: 6px; color: #07563e; font-weight: 700; }
 .page-order-create .birth-form-group .field { margin: 0; min-width: 0; }
+.page-order-create .birth-form-panel {
+  border: 1px solid var(--order-line);
+  border-radius: 12px;
+  background: #f8fbf9;
+}
+.page-order-create .birth-form-panel > summary {
+  min-height: 44px;
+  padding: 9px 12px;
+  align-content: center;
+  cursor: pointer;
+  color: #07563e;
+  font-weight: 700;
+}
+.page-order-create .birth-form-panel > summary::marker { color: #15765a; }
+.page-order-create .birth-form-panel > .birth-form-group {
+  padding: 2px 12px 12px;
+  border: 0;
+}
 .page-order-create #birthInboxTools:not([hidden]) { margin: 0 0 14px; }
 .page-order-create #birthInbox {
   border: 1px solid #b8d5c6;
@@ -276,8 +294,35 @@
 .page-order-create .birth-order-workspace #fieldsContainer .field label { font-size: 16px !important; }
 .page-order-create .birth-order-workspace #fieldsContainer [data-field] { font-size: 17px; }
 @media (max-width: 600px) {
+  .page-order-create .main > .birth-order-workspace { gap: 8px; }
+  .page-order-create .birth-order-workspace #svcName { font-size: 24px; }
   .page-order-create .birth-order-workspace .order-meta { gap: 2px 12px; }
   .page-order-create .birth-order-workspace .order-payment-note { flex-basis: 100%; }
+  .page-order-create .birth-order-workspace .order-application { padding: 10px; }
+  .page-order-create .birth-order-workspace .manual-section { padding-block: 8px 10px; }
+  .page-order-create .birth-order-workspace .manual-heading { font-size: 17px; }
+  .page-order-create .birth-order-workspace #fieldsContainer { gap: 6px; }
+  .page-order-create .birth-order-workspace #birthInboxTools:not([hidden]) { margin-bottom: 8px; }
+  .page-order-create .birth-order-workspace .birth-form-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .page-order-create .birth-order-workspace .birth-form-group .field { grid-column: 1 / -1; }
+  .page-order-create .birth-order-workspace .birth-form-group .field:has(
+    :is([data-field="birth_date"],[data-field="gender"],[data-field="division"],[data-field="district"])
+  ) { grid-column: auto; }
+  .page-order-create .birth-order-workspace .birth-form-group .field label {
+    font-size: 14px !important;
+    line-height: 1.3;
+  }
+  .page-order-create .birth-order-workspace .birth-form-group [data-field] {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    font-size: 16px;
+    padding-inline: 8px;
+  }
 }
 
 .page-order-create .main > .nid-card-order { grid-template-columns: minmax(0, 1fr); gap: 10px; }
