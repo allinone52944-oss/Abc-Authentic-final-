@@ -1724,6 +1724,16 @@
 .adm-order-tag { border: 0; cursor: pointer; min-height: 28px; }
 .adm-order-select-label { display: none; }
 .adm-order-extra { margin-top: 12px; padding: 10px 14px; border: 1px solid #dce7e0; border-radius: 9px; }
+.adm-order-form { margin-top: 16px; padding: clamp(12px, 2vw, 18px); border: 1px solid #d2e4d9; border-radius: 13px; background: #f7faf8; }
+.adm-order-form-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
+.adm-order-form-head h3 { margin: 0; color: #173c2e; font-size: 15px; }
+.adm-order-form-head button { min-height: 38px; }
+.adm-order-form .adm-field-card { background: #fff; border-color: #dce7e0; }
+.adm-order-form .adm-field-label { font-size: 12px; color: #415e50; }
+.adm-order-form .adm-field-val { white-space: pre-wrap; font-size: 14px; }
+.adm-order-form .adm-copy-chip { min-height: 32px; }
+.adm-order-form-empty { margin: 0; color: #475569; font-size: 13px; }
+.adm-order-form .adm-field-wide { grid-column: 1 / -1; }
 .adm-order-inline-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .adm-order-inline-form input { min-width: min(170px, 100%); }
 @media (max-width: 1140px) {
@@ -1833,7 +1843,7 @@
 <script src="/js/admin-sms.js?v=20261111-4"></script>
 <script src="/js/admin-birth-order.js?v=20261129-1"></script>
 <script src="/js/admin-categories.js?v=20261129-1"></script>
-<script src="/js/admin.js?v=20261129-9"></script>
+<script src="/js/admin.js?v=20261130-1"></script>
 <script src="/js/admin-reset.js?v=20261111-1"></script>
 <script>
 if ('serviceWorker' in navigator) {

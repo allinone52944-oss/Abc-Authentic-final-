@@ -952,6 +952,14 @@ const ORDER_LABELS_BN = {
   nid: 'জাতীয় পরিচয়পত্র (NID)',
   nid_number: 'NID নম্বর',
   nid_no: 'NID নম্বর',
+  card_number_type: 'নম্বরের ধরন',
+  card_number: 'নম্বর',
+  card_birth_date: 'জন্ম তারিখ',
+  sign_number_type: 'নম্বরের ধরন',
+  sign_number: 'নম্বর',
+  sign_birth_date: 'জন্ম তারিখ',
+  cardholder_name: 'কার্ডধারীর পূর্ণ নাম',
+  nid_birth_date: 'জন্ম তারিখ',
   dob: 'জন্ম তারিখ',
   birth_date: 'জন্ম তারিখ',
   birth_registration_number: 'জন্মনিবন্ধন নম্বর',
@@ -979,6 +987,37 @@ const ORDER_LABELS_BN = {
   note: 'নোট',
   gender: 'লিঙ্গ'
 };
+
+function submittedOrderFields({ data, service_fields, notes }) {
+  const parse = value => {
+    if (typeof value !== 'string') return value;
+    try { return JSON.parse(value); } catch (_) { return null; }
+  };
+  const form = parse(data);
+  const schema = parse(service_fields);
+  const labels = new Map(Array.isArray(schema) ? schema.filter(f => f?.name)
+    .map(f => [f.name, f.label || f.name]) : []);
+  const fields = [];
+  const add = (label, value, freeText = false) => {
+    if (value == null) return;
+    const text = typeof value === 'object' ? JSON.stringify(value) : String(value).trim();
+    if (text) fields.push({ label, text, freeText });
+  };
+  if (form && typeof form === 'object' && !Array.isArray(form)) {
+    add('আবেদনের বিবরণ', form._manual_form, true);
+    const numberTypes = { auto:'অটো শনাক্ত', nid:'এনআইডি নম্বর', voter:'ভোটার নম্বর', slip:'ফরম বা স্লিপ নম্বর' };
+    for (const key of new Set([...labels.keys(), ...Object.keys(form)])) {
+      if (!Object.hasOwn(form, key) || key.startsWith('_') || key === 'sign_mode') continue;
+      if (key === 'verified' && !labels.has(key)) continue;
+      const label = labels.get(key) || (Object.hasOwn(ORDER_LABELS_BN, key) ? ORDER_LABELS_BN[key] : key.replace(/_/g, ' '));
+      const value = form[key];
+      const isNumberType = key === 'card_number_type' || key === 'sign_number_type';
+      add(label, isNumberType && Object.hasOwn(numberTypes, value) ? numberTypes[value] : value);
+    }
+  }
+  if (typeof notes === 'string') add('অর্ডারের নোট', notes, true);
+  return fields;
+}
 
 TABS.orders = async () => {
   const generation = _showGen;
@@ -1564,10 +1603,13 @@ window.AdmOrders = {
     alert('✅ ' + bn(ok) + 'টি মুছেছে, ' + bn(fail) + 'টি ব্যর্থ');
     show('orders');
   },
-  copyData() {
-    const t = TABS._viewRaw || '';
-    if (!t) { alert('কপি করার মতো ডেটা নেই'); return; }
-    navigator.clipboard.writeText(t).then(() => alert('✅ সব তথ্য সফলভাবে কপি হয়েছে')).catch(() => alert('কপি ব্যর্থ'));
+  async copyData(button) {
+    const text = button?.dataset.copyText;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      admToast('কপি হয়েছে', 'অর্ডারে জমা দেওয়া তথ্য কপি হয়েছে।');
+    } catch (_) { alert('তথ্য কপি করা যায়নি। আবার চেষ্টা করুন।'); }
   },
 
   copyVal(val) {
@@ -2046,15 +2088,15 @@ window.AdmOrders = {
     }
     if (!o) { alert('অর্ডার পাওয়া যায়নি'); return; }
 
-    // Field labels: list rows don't carry the service's form schema,
-    // so the detail fetch fills it once — the admin then sees the
-    // same বাংলা labels the customer filled in, not raw English keys.
-    if (o.service_fields === undefined) {
+    // Lightweight list rows omit the form and service labels.
+    if (o.service_fields === undefined || o.data === undefined) {
       try {
         const fr = await ABC.api('/admin/orders/' + id);
         if (fr.ok) {
           const fd = await fr.json().catch(() => ({}));
-          if (fd.order && fd.order.service_fields !== undefined) o.service_fields = fd.order.service_fields;
+          if (fd.order && String(fd.order.id) === String(id)) {
+            o = { ...o, ...fd.order };
+          }
         }
       } catch (_) {}
     }
@@ -2069,63 +2111,22 @@ window.AdmOrders = {
     TABS._detailOrder = o;
     TABS._activeDetailBack = _detailBack;
 
-    // Parse Submitted Form Data
-    let dataCardsHtml = '';
-    // P1 (10খ): copy-all now carries order number, price, status, date.
-    let rawText = 'অর্ডার নম্বর: #' + String(o.id).slice(0, 8) + '\n' +
-      'অর্ডার: ' + (o.service_name_bn || o.service_name || '') + '\n' +
-      'মূল্য: ৳' + bn(o.price) + '\n' +
-      'স্ট্যাটাস: ' + (STBN[o.status] || o.status) + '\n' +
-      'তারিখ: ' + new Date(o.created_at).toLocaleString('bn-BD') + '\n' +
-      'গ্রাহক: ' + (o.user_name || '') + ' (' + (o.user_phone || '') + ')\n\n--- ফর্ম ডেটা ---\n';
-
-    // Service-defined field labels win over the generic dictionary:
-    // the customer saw these exact labels on the order form.
-    let svcFieldLabels = {};
-    try {
-      const sf = typeof o.service_fields === 'string' ? JSON.parse(o.service_fields || '[]') : (o.service_fields || []);
-      if (Array.isArray(sf)) sf.forEach(f => { if (f && f.name) svcFieldLabels[String(f.name)] = String(f.label || f.name); });
-    } catch (_) {}
-
-    try {
-      const data = typeof o.data === 'string' ? JSON.parse(o.data) : (o.data || {});
-      let manualFormHtml = '';
-      if (data._manual_form) {
-        manualFormHtml = '<div style="margin:12px 0;padding:14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;">' +
-          '<div style="font-weight:700;margin-bottom:8px;color:#166534;display:flex;justify-content:space-between;align-items:center;">' +
-            '<span>📝 ইউজার কর্তৃক পূরণকৃত আবেদন</span>' +
-            '<button onclick="AdmOrders.copyVal(' + jqAttr(String(data._manual_form)).replace(/</g, '\\u003c') + ')" class="mini-btn ok">📋 কপি করুন</button>' +
-          '</div>' +
-          '<pre style="white-space:pre-wrap;font-family:monospace;font-size:13px;margin:0;color:#1e293b;">' + esc(String(data._manual_form)) + '</pre>' +
-        '</div>';
-        rawText += String(data._manual_form) + '\n';
-        delete data._manual_form;
-      }
-
-      const entries = Object.entries(data);
-      if (entries.length) {
-        dataCardsHtml = '<div class="adm-fields-grid">' +
-          entries.map(([k, v]) => {
-            const label = svcFieldLabels[k] || ORDER_LABELS_BN[k] || String(k).replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim();
-            const val = String(v == null ? '' : v).trim();
-            rawText += label + ': ' + val + '\n';
-            return '<div class="adm-field-card">' +
-              '<div class="adm-field-head">' +
-                '<span class="adm-field-label">' + esc(label) + '</span>' +
-                '<button class="adm-copy-chip" onclick="AdmOrders.copyVal(' + jqAttr(val).replace(/</g, '\\u003c') + ')">📋 কপি</button>' +
-              '</div>' +
-              '<div class="adm-field-val">' + (val ? esc(val) : '<span style="color:#94a3b8;font-weight:normal;">(খালি)</span>') + '</div>' +
-            '</div>';
-          }).join('') +
-        '</div>';
-      } else if (!manualFormHtml) {
-        dataCardsHtml = '<div style="color:var(--text-muted);padding:10px 0;">কোনো ফর্ম ডেটা জমা দেওয়া হয়নি</div>';
-      }
-      dataCardsHtml = manualFormHtml + dataCardsHtml;
-      TABS._viewRaw = rawText;
-    } catch (e) {
-      dataCardsHtml = '<div style="color:var(--danger);padding:10px 0;">ডেটা প্রসেস করতে ব্যর্থ</div>';
-    }
+    const submittedFields = submittedOrderFields(o);
+    const copyText = submittedFields.map(field =>
+      field.freeText ? field.text : field.label + ': ' + field.text).join('\n');
+    const dataCardsHtml = submittedFields.length
+      ? '<div class="adm-fields-grid">' + submittedFields.map(field =>
+        '<div class="adm-field-card' + (field.freeText ? ' adm-field-wide' : '') + '">' +
+          '<div class="adm-field-head"><span class="adm-field-label">' + esc(field.label) + '</span>' +
+            '<button type="button" class="adm-copy-chip" data-copy-text="' + esc(field.text) +
+              '" aria-label="' + esc(field.label + ' কপি করুন') + '" onclick="AdmOrders.copyData(this)">কপি</button></div>' +
+          '<div class="adm-field-val">' + esc(field.text) + '</div>' +
+        '</div>').join('') + '</div>'
+      : o.data === undefined
+        ? '<p class="adm-order-form-empty" role="status">ফর্মের তথ্য লোড হয়নি।</p>' +
+          '<button type="button" class="mini-btn" data-order-id="' + esc(o.id) +
+          '" onclick="AdmOrders.viewUnifiedOrder(this.dataset.orderId)">আবার চেষ্টা করুন</button>'
+        : '<p class="adm-order-form-empty">কোনো ফর্মের তথ্য জমা দেওয়া হয়নি।</p>';
 
     // Customer Attached Documents
     let docsHtml = '';
@@ -2394,13 +2395,14 @@ window.AdmOrders = {
       refundSummaryHtml +
 
       '<!-- Submitted Data Grid -->' +
-      '<div style="margin-top:16px;">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
-          '<div style="font-size:14px;font-weight:800;color:var(--primary-800);">📝 গ্রাহকের পূরণকৃত তথ্য (১-ক্লিক কপি)</div>' +
-          '<button class="adm-copy-chip" onclick="AdmOrders.copyData()">📋 পুরো ফর্ম কপি</button>' +
+      '<section class="adm-order-form" aria-labelledby="admOrderFormTitle">' +
+        '<div class="adm-order-form-head">' +
+          '<h3 id="admOrderFormTitle">অর্ডারে জমা দেওয়া তথ্য</h3>' +
+          (copyText ? '<button type="button" class="mini-btn ok" data-copy-text="' + esc(copyText) +
+            '" onclick="AdmOrders.copyData(this)">ফর্মের তথ্য কপি করুন</button>' : '') +
         '</div>' +
         dataCardsHtml +
-      '</div>' +
+      '</section>' +
 
       '<!-- Uploaded Documents -->' +
       '<div style="margin-top:20px;">' +

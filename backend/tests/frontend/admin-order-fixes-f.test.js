@@ -19,6 +19,43 @@ const ADMIN_HTML = fs.readFileSync(
   'utf8',
 );
 
+describe('admin order form copy', () => {
+  const vm = require('node:vm');
+  const start = ADMIN_SRC.indexOf('const ORDER_LABELS_BN =');
+  const end = ADMIN_SRC.indexOf('TABS.orders =', start);
+  const copyStart = ADMIN_SRC.indexOf('  async copyData(button)');
+  const copyEnd = ADMIN_SRC.indexOf('\n  copyVal(', copyStart);
+
+  test('uses submitted values and labels without copying profile or order metadata', () => {
+    const ctx = {};
+    vm.runInNewContext(ADMIN_SRC.slice(start, end), ctx);
+    const data = { _manual_form:'প্রথম লাইন\nদ্বিতীয় লাইন', card_number_type:'slip', card_number:'TEST-001', optional:'', sign_mode:'number', _internal:'ignore' };
+    const fields = ctx.submittedOrderFields({
+      data, service_fields: JSON.stringify([{ name:'card_number', label:'স্লিপ নম্বর' }]),
+      notes:'অর্ডারের নির্দেশনা', user_phone:'PROFILE_PHONE', user_name:'PROFILE_NAME', price:999, id:'ORDER_ID'
+    });
+    expect(fields.map(({ label, text }) => [label, text])).toEqual([
+      ['আবেদনের বিবরণ', 'প্রথম লাইন\nদ্বিতীয় লাইন'],
+      ['স্লিপ নম্বর', 'TEST-001'],
+      ['নম্বরের ধরন', 'ফরম বা স্লিপ নম্বর'],
+      ['অর্ডারের নোট', 'অর্ডারের নির্দেশনা'],
+    ]);
+    expect(data._manual_form).toBe('প্রথম লাইন\nদ্বিতীয় লাইন');
+    expect(ctx.submittedOrderFields({ data:'{', user_phone:'PROFILE_PHONE' })).toEqual([]);
+  });
+
+  test('copies the clicked button payload without reusing another order', async () => {
+    const writeText = jest.fn(async () => {});
+    const ctx = { navigator:{ clipboard:{ writeText } }, admToast:jest.fn(), alert:jest.fn() };
+    const method = ADMIN_SRC.slice(copyStart, copyEnd).trim();
+    const orders = vm.runInNewContext('({' + method + '})', ctx);
+    await orders.copyData({ dataset:{ copyText:'নম্বর: TEST-001' } });
+    await orders.copyData({ dataset:{} });
+    await orders.copyData({ dataset:{ copyText:'নম্বর: TEST-002' } });
+    expect(writeText.mock.calls).toEqual([['নম্বর: TEST-001'], ['নম্বর: TEST-002']]);
+  });
+});
+
 function extractFn(src, sig) {
   const st = src.indexOf(sig);
   if (st < 0) throw new Error('not found in admin.js: ' + sig);
