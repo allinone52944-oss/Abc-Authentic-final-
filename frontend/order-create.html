@@ -139,12 +139,12 @@
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261129-1">
-<link rel="stylesheet" href="/css/manual-order.css?v=20261129-10">
+<link rel="stylesheet" href="/css/manual-order.css?v=20261130-1">
 <script src="/js/promotions.js?v=20261129-2"></script>
 <script src="/js/manual-birth-order.js?v=20261129-2"></script>
 <script src="/js/birth-inbox-form.js?v=20261129-1"></script>
 <script src="/js/manual-sign-order.js?v=20261129-1"></script>
-<script src="/js/manual-nid-card-order.js?v=20261129-1"></script>
+<script src="/js/manual-nid-card-order.js?v=20261130-1"></script>
 <script src="/js/service-navigation.js?v=20261128-3" defer></script>
 <script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
 </head>
@@ -433,10 +433,53 @@ function signOrder() { return svc?.manual_order_kind === 'nid_sign_copy'; }
 function cardOrder() { return svc?.manual_order_kind === 'nid_card'; }
 
 const cardErrors = {
+  CARD_TYPE_REQUIRED: 'নম্বরের ধরন বেছে নিন।',
+  CARD_NUMBER_INVALID: 'নির্বাচিত ধরনের সঠিক নম্বর লিখুন। এনআইডি হলে ১০, ১৩ বা ১৭ সংখ্যা দিন।',
   CARD_NAME_REQUIRED: 'কার্ডধারীর পূর্ণ নাম লিখুন।',
   CARD_NID_INVALID: 'এনআইডি নম্বর ১০, ১৩ বা ১৭ সংখ্যায় লিখুন।',
   CARD_DATE_INVALID: 'জন্ম তারিখ দিন/মাস/বছর হিসেবে সঠিকভাবে লিখুন।',
 };
+
+function renderCardOrderFields(container) {
+  const types = ManualNidCardOrder.types;
+  container.innerHTML =
+    '<div class="nid-order-fields">' +
+      '<div class="field"><label for="cardNumberType">নম্বরের ধরন</label>' +
+        '<select id="cardNumberType" data-field="card_number_type">' +
+          Object.entries(types).map(([key, label]) => '<option value="' + esc(key) + '">' + esc(label) + '</option>').join('') +
+        '</select></div>' +
+      '<div class="field"><label for="cardNumber">নম্বর *</label>' +
+        '<input id="cardNumber" data-field="card_number" maxlength="40" autocomplete="off" spellcheck="false" aria-required="true"></div>' +
+      '<div class="field"><label for="cardBirthDate">জন্ম তারিখ (প্রযোজ্য হলে)</label>' +
+        '<input id="cardBirthDate" data-field="card_birth_date" maxlength="10" autocomplete="off" placeholder="দিন/মাস/বছর"></div>' +
+      '<p class="nid-order-hint" id="cardNumberHint" role="status" hidden></p>' +
+    '</div>';
+}
+
+function bindCardOrderFields() {
+  const type = document.getElementById('cardNumberType');
+  const number = document.getElementById('cardNumber');
+  const hint = document.getElementById('cardNumberHint');
+  const placeholders = {
+    auto:'এনআইডি, ভোটার বা স্লিপ নম্বর',
+    nid:'১০, ১৩ বা ১৭ সংখ্যার এনআইডি',
+    voter:'ভোটার নম্বর লিখুন',
+    slip:'ফরম বা স্লিপ নম্বর লিখুন'
+  };
+  if (!Object.hasOwn(placeholders, type.value)) type.value = 'auto';
+  const sync = () => {
+    number.placeholder = placeholders[type.value];
+    number.inputMode = ['nid', 'voter'].includes(type.value) ? 'numeric' : 'text';
+    const result = ManualNidCardOrder.normalize({ card_number_type:type.value, card_number:number.value });
+    const detected = type.value === 'auto' && result.data?.card_number_type === 'nid';
+    hint.hidden = !detected;
+    hint.textContent = detected ? 'এনআইডি নম্বর হিসেবে শনাক্ত হয়েছে।' : '';
+  };
+  type.addEventListener('change', sync);
+  number.addEventListener('input', sync);
+  sync();
+}
+
 const signFieldNames = new Set(['sign_mode', 'sign_number_type', 'sign_number', 'sign_birth_date']);
 const signErrors = {
   SIGN_TYPE_REQUIRED: ['sign_number_type', 'নম্বরের ধরন বেছে নিন।'],
@@ -862,7 +905,9 @@ async function init(){
     const catalog = '/services.html?' + new URLSearchParams({ category: svc.category_id || 'uncategorized' });
     document.getElementById('backToOrderCatalog').href = catalog;
     document.getElementById('closedServiceCatalogLink').href = catalog;
-    window.ServiceOrderPanel?.mount(svc);
+    window.ServiceOrderPanel?.mount(cardOrder()
+      ? { ...svc, fields_required:[...ManualNidCardOrder.fields, ...ManualNidCardOrder.legacyFields] }
+      : svc);
     document.getElementById('jumpToServiceOrders').hidden = document.getElementById('serviceOrders').hidden !== false;
     if (svc.open === false) { showClosedOrderService(); return; }
     svc.fields_required = safeArray(svc.fields_required);
@@ -926,7 +971,9 @@ async function init(){
     const fields = safeArray(svc.fields_required);
     const fieldsContainer = document.getElementById("fieldsContainer");
 
-    if(fields && fields.length > 0 && !signOrder()){
+    if (cardOrder()) {
+      renderCardOrderFields(fieldsContainer);
+    } else if(fields && fields.length > 0 && !signOrder()){
       // Admin configured structured fields — the fields ARE the guided
       // form; the free-text template is not shown here.
       const renderField = (f, index)=>{
@@ -1001,12 +1048,13 @@ async function init(){
         const legacy = document.getElementById('legacyBirthDraft');
         legacy.querySelector('pre').textContent = legacyManualDraft;
         legacy.hidden = false;
-        if (cardOrder()) {
-          for (const [key, value] of Object.entries(ManualNidCardOrder.readDraft(legacyManualDraft))) {
-            const field = document.querySelector('[data-field="' + key + '"]');
-            if (field && !field.value) field.value = value;
-          }
-        }
+      }
+      if (cardOrder()) {
+        const previous = ManualNidCardOrder.readDraft(legacyManualDraft);
+        const number = document.getElementById('cardNumber');
+        const date = document.getElementById('cardBirthDate');
+        if (draft.card_number === undefined && !number.value) number.value = draft.nid_number || previous.nid_number || '';
+        if (draft.card_birth_date === undefined && !date.value) date.value = draft.nid_birth_date || previous.nid_birth_date || '';
       }
     }
   } catch(err) {
@@ -1034,6 +1082,7 @@ async function init(){
     document.getElementById('signNumber').addEventListener('input', syncSignHint);
     syncSignForm();
   }
+  if (cardOrder()) bindCardOrderFields();
 
   // Audit #50 — prefill the applicant's own name/phone from the
   // profile (editable). Runs AFTER the draft restore, and only fills
@@ -1225,12 +1274,14 @@ function showReview(){
   const sp = feeSplit(price); // audit #44 — credit first, then wallet
   const after = userBal - sp.fromBalance;
   const short = userBal + lockedCredit < price;
-  const fields = signOrder() ? (c.data.sign_mode === 'number' ? ManualSignOrder.fields : []) : safeArray(svc.fields_required);
+  const fields = cardOrder() ? ManualNidCardOrder.fields
+    : signOrder() ? (c.data.sign_mode === 'number' ? ManualSignOrder.fields : []) : safeArray(svc.fields_required);
   const infoRows = fields.length > 0
     ? fields.map(f=>{
         const value = c.data[f.name] || '';
         const v = f.name === 'gender' && svc.manual_birth_gender ? birthGenderLabels[value]
-          : f.name === 'sign_number_type' && signOrder() ? ManualSignOrder.types[value] : value;
+          : f.name === 'sign_number_type' && signOrder() ? ManualSignOrder.types[value]
+          : f.name === 'card_number_type' && cardOrder() ? ManualNidCardOrder.types[value] : value;
         return v ? '<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #f1f5f9;"><span style="color:#64748b;">' + esc(f.label || f.name) + '</span><span style="font-weight:600;text-align:right;">' + esc(v) + '</span></div>' : '';
       }).join('')
     : '<div style="padding:6px 0;white-space:pre-wrap;">' + esc(c.data._manual_form || '') + '</div>';

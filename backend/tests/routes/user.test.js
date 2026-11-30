@@ -236,6 +236,36 @@ describe('POST /api/orders', () => {
     });
   });
 
+  test.each([
+    ['auto', '০০০০০০০০০০', 'nid', '0000000000'],
+    ['voter', '০০০০১২৩৪', 'voter', '00001234'],
+    ['slip', 'TEST-০০১', 'slip', 'TEST-001'],
+  ])('NID card checkout accepts %s with its chosen number and an optional date', async (type, number, savedType, savedNumber) => {
+    const service = { ...SERVICE, manual_order_kind:'nid_card', manual_doc_count:0 };
+    db.__routeQuery(serviceHandlers(service));
+    await withUser(request(app()).post('/api/orders')).send({ service_id:service.id,
+      data:{ card_number_type:type, card_number:number },
+    }).expect(201);
+    const insert = db.__client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO orders'));
+    expect(JSON.parse(insert[1][2])).toEqual({
+      card_number_type:savedType, card_number:savedNumber, card_birth_date:'',
+    });
+  });
+
+  test.each([
+    ['address', '0000000000', '', 'CARD_TYPE_REQUIRED'],
+    ['nid', '12345', '', 'CARD_NUMBER_INVALID'],
+    ['slip', 'TEST-001', '31/02/2008', 'CARD_DATE_INVALID'],
+  ])('NID card checkout rejects invalid %s input without charging', async (type, number, date, error) => {
+    const service = { ...SERVICE, manual_order_kind:'nid_card', manual_doc_count:0 };
+    db.__routeQuery(serviceHandlers(service));
+    const result = await withUser(request(app()).post('/api/orders')).send({ service_id:service.id,
+      data:{ card_number_type:type, card_number:number, card_birth_date:date },
+    }).expect(400);
+    expect(result.body.error).toBe(error);
+    expect(db.__client.query.mock.calls.some(([sql])=>/wallet_apply|INSERT INTO orders/.test(sql))).toBe(false);
+  });
+
   test('NID card orders with invalid dates fail before any charge', async () => {
     const service = { ...SERVICE, manual_order_kind:'nid_card' };
     db.__routeQuery(serviceHandlers(service));

@@ -1043,7 +1043,9 @@ router.get('/orders/:id', async (req, res) => {
     const order = r.rows[0];
     if (order.manual_birth_gender) order.service_fields = manualBirthOrder.fields;
     if (order.manual_order_kind === 'nid_sign_copy') order.service_fields = manualSignOrder.fields;
-    if (order.manual_order_kind === 'nid_card') order.service_fields = manualNidCardOrder.fields;
+    if (order.manual_order_kind === 'nid_card') {
+      order.service_fields = [...manualNidCardOrder.fields, ...manualNidCardOrder.legacyFields];
+    }
     let refund = null;
     try { refund = await refundInfoForOrder(db, order); } catch (_) { refund = null; }
     res.json({ order, refund });

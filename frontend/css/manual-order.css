@@ -297,12 +297,38 @@
 .page-order-create .nid-card-order :is(#userBalSub,#feeBreakdown) { display: none; }
 .page-order-create .nid-card-order .order-payment-note { border: 0; padding: 0; }
 .page-order-create .nid-card-order:not(.reviewing-order) .manual-progress { display: none; }
-.page-order-create .nid-card-order #fieldsContainer {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-  gap: 12px 14px;
+.page-order-create .nid-card-order .order-application { padding: clamp(14px, 2.5vw, 24px); }
+.page-order-create .nid-card-order .nid-order-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 10px 14px;
+  align-items: start;
+  padding: clamp(12px, 2vw, 18px);
+  border: 1px solid #d7e6dc;
+  border-radius: 14px;
+  background: #f7faf8;
 }
-.page-order-create .nid-card-order #fieldsContainer .field label { font-size: 16px !important; }
-.page-order-create .nid-card-order #fieldsContainer input { font-size: 17px; }
+.page-order-create .nid-card-order .nid-order-fields .field { min-width: 0; margin: 0; }
+.page-order-create .nid-card-order .nid-order-fields :is(input,select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #c7d9cf;
+  color: #18372c;
+  background: #fff;
+  font: inherit;
+  font-size: 16px;
+}
+.page-order-create .nid-card-order .nid-order-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #07563e;
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .page-order-create .nid-card-order .nid-order-fields { grid-template-columns: minmax(0, 1fr); }
+}
 .page-order-create .main:has(.nid-card-order) > #balWarning,
 .page-order-create .reviewing-order #cardCheckoutSummary,
 .page-order-create .card-checkout-summary [hidden] { display: none !important; }
