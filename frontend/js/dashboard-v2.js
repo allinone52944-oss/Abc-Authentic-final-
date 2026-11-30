@@ -136,16 +136,8 @@
       const help = document.querySelector('.help-card-desk');
       [notices, engine, stats, help].forEach(n => { if (n && n.parentElement) ws.appendChild(n); });
     }
-    const mBal = document.querySelector('.m-bal');
-    if (mBal) mBal.insertAdjacentElement('afterend', el(QUICK.replace('dv2-quick', 'dv2-quick dv2-quick-m')));
-    const mOrders = document.getElementById('recentOrdersMob');
-    if (mOrders) { mOrders.insertAdjacentElement('beforebegin', el(HIST('M'))); mOrders.insertAdjacentElement('beforebegin', el('<h3 class="dv2-m-title">সাম্প্রতিক অর্ডার</h3>')); }
-    const mc = document.querySelector('.mobile-only .m-content');
-    const mHelp = mc && mc.querySelector('.help-card-desk');
-    const mEng = document.getElementById('engineGridMob');
-    const mEngSec = mEng && mEng.parentElement;
-    const mStats = mc && mc.querySelector('.m-stats-grid');
-    if (mc && mHelp) { [mEngSec, mStats].forEach(n => { if (n && n !== mc) mc.insertBefore(n, mHelp); }); }
+    const mobileHistory = document.getElementById('mobileRecentServices');
+    if (mobileHistory) mobileHistory.append(el(HIST('M')));
     if (window.ABC && ABC.api) loadHistory();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();

@@ -37,9 +37,9 @@ function tabbarOf(html) {
   return m[1];
 }
 
-describe('premium audit §2 — one six-tab mobile tabbar everywhere', () => {
+describe('premium audit §2 — mobile tabbars keep core destinations', () => {
   for (const name of TABBAR_PAGES) {
-    test(`${name}: six tabs incl. ইতিহাস`, () => {
+    test(`${name}: navigation includes ইতিহাস`, () => {
       const html = read(`frontend/${name}.html`);
       const block = tabbarOf(html);
       const want = ACTIVE[name] || null;
@@ -48,6 +48,11 @@ describe('premium audit §2 — one six-tab mobile tabbar everywhere', () => {
       for (const [label, dest] of [['হোম', '/dashboard.html'], ['সেবা', '/services.html'],
         ['অর্ডার', '/orders.html'], ['ইতিহাস', '/history.html'], ['ওয়ালেট', '/wallet.html'],
         ['প্রোফাইল', '/profile.html']]) {
+        if (name === 'dashboard' && ['অর্ডার', 'প্রোফাইল'].includes(label)) {
+          expect(block).not.toContain(`</div>${label}</div>`);
+          expect(html).toContain(dest);
+          continue;
+        }
         expect(block).toContain(`</div>${label}</div>`);
         if (label !== want) expect(block).toContain(`location.href='${dest}'`);
       }

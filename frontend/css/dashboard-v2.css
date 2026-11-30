@@ -26,10 +26,8 @@ body.dash-v2 .dv2-dot.bad { background: #fee2e2; color: #b91c1c; }
 body.dash-v2 .dv2-dl { background: #047857; color: #fff; border: 0; border-radius: 10px; padding: 9px 14px; font-weight: 700; font-size: 13px; cursor: pointer; min-height: 40px; white-space: nowrap; }
 body.dash-v2 .dv2-tag { font-size: 12px; color: #64748b; white-space: nowrap; }
 body.dash-v2 .dv2-empty { color: #64748b; font-size: 13px; padding: 8px 0; }
-body.dash-v2 .dv2-quick-m { display: none; }
 @media (max-width: 900px) {
   body.dash-v2 .dv2-quick { grid-template-columns: 1fr; gap: 10px; }
-  body.dash-v2 .dv2-quick-m { display: grid; margin: 12px 16px; }
   body.dash-v2 .mobile-only .dv2-hist { margin: 0 0 14px; }
   body.dash-v2 .dv2-q { padding: 14px; min-height: 64px; }
 }
@@ -78,11 +76,6 @@ body.dash-v2.flagship-dashboard .popular-panel .svc-search-wrap { max-width: 380
 /* Mobile */
 @media (max-width: 900px) {
   body.dash-v2 .m-quick-actions { display: none !important; }
-  body.dash-v2 .dv2-quick-m { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 16px; }
-  body.dash-v2 .dv2-quick-m .dv2-q { padding: 18px; min-height: 140px; }
-  body.dash-v2 .dv2-quick-m .dv2-q b { font-size: 18px; }
-  body.dash-v2 .dv2-quick-m .dv2-q small { display: block; font-size: 11.5px; }
-  body.dash-v2 .mobile-only .m-content > .engine-hub-section, body.dash-v2 .mobile-only .m-content > div:has(> #engineGridMob) { margin: 0 0 16px; }
 }
 /* Highlighted service: gold border + 🔥 */
 body.dash-v2 .svc2-featured { border: 2px solid #f0b443 !important; }
@@ -129,14 +122,10 @@ body.dash-v2.flagship-dashboard #popularServices .svc2 { background: #fff; borde
 body.dash-v2.flagship-dashboard .workspace-overview > .help-card-desk { display: none !important; }
 body.dash-v2.flagship-dashboard .dv2-row { padding: 14px 0; }
 @media (max-width: 900px) {
-  body.dash-v2 .m-bal-row { flex-direction: column !important; align-items: flex-start !important; gap: 14px; }
-  body.dash-v2 .m-bal { padding: 22px !important; border-radius: 20px !important; }
   body.dash-v2 .mobile-only .dv2-hist { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; }
   body.dash-v2 .mobile-only .dv2-hist-hdr { margin-bottom: 10px; }
   body.dash-v2 .mobile-only .dv2-hist-hdr a { display: inline-flex; flex-shrink: 0; }
   body.dash-v2 .mobile-only #dv2HistM { background: #fff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 6px 18px; box-shadow: 0 4px 14px rgba(6,78,59,.06); }
-  body.dash-v2 .dv2-m-title { font-size: 16px; font-weight: 800; color: #0f172a; margin: 18px 0 10px; }
-  body.dash-v2 .dv2-m-title small { font-size: 12px; color: #64748b; font-weight: 600; }
   body.dash-v2 .mobile-only .svc-search-wrap { display: none !important; }
 }
 /* Keep long service names, fees and highlight labels in separate tracks. */
@@ -264,3 +253,106 @@ body.dash-v2 .dv2-service-menu :is(summary,a):focus-visible,
 .dashboard-load-status p { margin: 0; }
 .dashboard-load-status button:disabled { opacity: .65; cursor: wait; }
 .mobile-only .dashboard-load-status { margin-inline: 16px; }
+
+@media (max-width: 768px) {
+  body.flagship-dashboard .mobile-only .m-top {
+    padding: 10px 14px;
+    border-bottom: 1px solid #dbe7df;
+    background: #f8fbf8;
+    color: #133b2d;
+  }
+  body.flagship-dashboard .mobile-only .m-top button {
+    background: #e8f2eb !important;
+    color: #07563e !important;
+    border-color: #d4e3da !important;
+  }
+  body.flagship-dashboard .mobile-only .m-bal {
+    margin: 12px 14px 0;
+    padding: 10px 13px;
+    border-radius: 16px;
+    background: linear-gradient(120deg, #073c2f, #11624b);
+    box-shadow: 0 7px 18px #12463521;
+  }
+  body.flagship-dashboard .mobile-only .m-bal-row {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 0;
+    border: 0;
+  }
+  body.flagship-dashboard .mobile-only .m-bal-row > div:first-child { min-width: 0; }
+  body.flagship-dashboard .mobile-only .mobile-wallet-label { font-size: 13px; font-weight: 600; }
+  body.flagship-dashboard .mobile-only #hubBalance {
+    font-size: clamp(23px, 6vw, 30px) !important;
+    line-height: 1.2;
+    color: #ffdc87 !important;
+    font-weight: 800;
+    overflow-wrap: anywhere;
+  }
+  body.flagship-dashboard .mobile-only #balToggleMob {
+    background: transparent;
+    border: 0;
+    color: #fff;
+    border-radius: 9px;
+  }
+  body.flagship-dashboard .mobile-only .dashboard-mobile-wallet-actions .btn {
+    background: #ffda84;
+    color: #33250b;
+    padding: 7px 12px;
+    border-radius: 10px;
+    width: auto;
+    white-space: nowrap;
+  }
+  body.flagship-dashboard .mobile-only .m-content {
+    display: grid;
+    gap: 12px;
+    padding: 12px 14px 108px;
+    background: #f5f8f5;
+  }
+  .mobile-dashboard-section { min-width: 0; }
+  .mobile-dashboard-section > h3,
+  .mobile-dashboard-heading h3 { margin: 0 0 6px; font-size: 17px; color: #153e30; }
+  .mobile-dashboard-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .mobile-dashboard-heading a { display: inline-flex; align-items: center; min-height: 44px; color: #07563e; font-size: 13px; font-weight: 700; }
+  .mobile-service-routes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .mobile-service-route {
+    display: grid; justify-items: start; gap: 4px; min-width: 0;
+    border: 1px solid #d8e6dd; border-radius: 12px; padding: 10px;
+    background: #fff; color: #164230; font: inherit; text-align: left;
+  }
+  .mobile-service-route[aria-expanded="true"] { background: #eaf5ed; border-color: #7fb69d; }
+  .mobile-service-route strong { font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
+  .mobile-service-route small { font-size: 12px; color: #466557; }
+  .mobile-route-icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: #e8f4ed; color: #126347; }
+  .mobile-route-icon-gold { background: #fff1cc; color: #765015; }
+  .mobile-category-panel[hidden] { display: none; }
+  .mobile-category-panel {
+    margin-top: 7px; padding: 7px 10px; border: 1px solid #d8e6dd; border-radius: 12px;
+    background: #fff; animation: dashboard-category-in 160ms ease-out;
+  }
+  @keyframes dashboard-category-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .mobile-category-panel { animation: none; } }
+  .mobile-category-panel p { margin: 4px 0; color: #466557; }
+  .mobile-category-panel :is(a,button) {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    min-height: 44px; color: #07563e; font: inherit; font-weight: 600; text-decoration: none;
+  }
+  .mobile-category-panel button { background: #eaf5ed; border: 1px solid #d8e6dd; border-radius: 8px; padding: 0 8px; }
+  .mobile-category-links { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px 8px; }
+  .mobile-category-links a { border-bottom: 1px solid #e4eee6; overflow-wrap: anywhere; }
+  .mobile-category-all { font-size: 13px !important; }
+  body.dash-v2 .mobile-only #recentOrdersMob { display: grid; gap: 7px; }
+  body.dash-v2 .mobile-only a.m-active-order-pill {
+    margin: 0; padding: 9px 10px; border: 1px solid #d8e6dd; border-radius: 12px;
+    background: #fff; box-shadow: none; flex-wrap: wrap; color: #143b2e;
+  }
+  body.dash-v2 .mobile-only a.m-active-order-pill .mobile-work-status {
+    display: inline-block; margin-top: 2px; padding: 1px 7px; border-radius: 12px; background: #edf4ef; color: #3e5d50;
+  }
+  body.dash-v2 .mobile-only a.m-active-order-pill .mobile-work-status.is-current { background: #fff1cc; color: #6b4610; }
+  .mobile-dashboard-more { min-width: 0; border: 1px solid #dbe7df; border-radius: 12px; background: #fff; }
+  .mobile-dashboard-more > summary { min-height: 44px; padding: 9px 11px; align-content: center; color: #07563e; font-weight: 700; }
+  .mobile-dashboard-more-body { display: grid; gap: 12px; padding: 0 10px 12px; }
+  .mobile-dashboard-more-body .m-stats-grid { margin-bottom: 0; }
+  .mobile-only .dashboard-mobile-notice, .mobile-only .bn-strip { margin-bottom: 0; }
+}
