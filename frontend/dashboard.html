@@ -1028,7 +1028,7 @@
 <link rel="stylesheet" href="/css/emerald-gold.css?v=20261110-1">
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/dashboard-polish.css?v=20261110-1">
-<link rel="stylesheet" href="/css/dashboard-v2.css?v=20261130-1">
+<link rel="stylesheet" href="/css/dashboard-v2.css?v=20261130-2">
 <script defer src="/js/service-navigation.js?v=20261128-3"></script>
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261129-1">
 <script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
@@ -1104,7 +1104,7 @@
           <div class="amt" id="balancePill">৳—</div>
         </div>
         <div class="hero-actions">
-          <button class="btn-hero-primary" onclick="location.href='/wallet.html'">+ ইনস্ট্যান্ট টাকা যোগ</button>
+          <button type="button" class="btn-hero-primary" onclick="location.href='/wallet.html'">+ রিচার্জ</button>
           <a class="dashboard-coupon-link" href="/wallet.html#couponCard">কুপন</a>
         </div>
       </div>
@@ -1113,6 +1113,30 @@
         <span>⚡ ২৪/৭ কাস্টমার সাপোর্ট সার্ভিস</span>
       </div>
     </div>
+
+    <section class="desktop-service-section dashboard-service-section" aria-labelledby="desktopServiceStart">
+      <h3 id="desktopServiceStart">সেবা নিন</h3>
+      <div class="dashboard-service-routes">
+        <button type="button" class="dashboard-service-route" id="desktopModeAuto" aria-controls="desktopCategoriesAuto" aria-expanded="false" onclick="toggleDashboardServiceMode(this)">
+          <span class="mobile-route-icon" aria-hidden="true">⚡</span>
+          <strong>স্বয়ংক্রিয় সেবা <span aria-hidden="true">›</span></strong>
+          <small>সাথে সাথে ফলাফল</small>
+        </button>
+        <button type="button" class="dashboard-service-route" id="desktopModeManual" aria-controls="desktopCategoriesManual" aria-expanded="false" onclick="toggleDashboardServiceMode(this)">
+          <span class="mobile-route-icon mobile-route-icon-gold" aria-hidden="true">▤</span>
+          <strong>অর্ডার সেবা <span aria-hidden="true">›</span></strong>
+          <small>টিম কাজটি করে দেবে</small>
+        </button>
+      </div>
+      <div class="dashboard-category-panel" id="desktopCategoriesAuto" aria-labelledby="desktopModeAuto" hidden>
+        <p role="status">সেবা লোড হচ্ছে…</p>
+        <a href="/services.html?type=auto">সব স্বয়ংক্রিয় সেবা →</a>
+      </div>
+      <div class="dashboard-category-panel" id="desktopCategoriesManual" aria-labelledby="desktopModeManual" hidden>
+        <p role="status">সেবা লোড হচ্ছে…</p>
+        <a href="/services.html?type=manual">সব অর্ডার সেবা →</a>
+      </div>
+    </section>
 
     <!-- 4 KPI Stats Grid -->
     <div class="stats">
@@ -1176,8 +1200,8 @@
     <!-- Active / Recent Orders Tracker (Desktop) -->
     <div class="recent-orders-card">
       <div class="recent-orders-hdr">
-        <h3><span>📝 আমার অর্ডার <small style="font-weight:600;color:#64748b;font-size:12px;">(হাতে করা কাজ)</small></span></h3>
-        <a href="/services.html">সেবার তালিকা →</a>
+        <h3>আমার কাজ</h3>
+        <a href="/orders.html">সব অর্ডার →</a>
       </div>
       <div id="recentOrdersDesk">
         <div class="skel" style="height:52px;border-radius:10px;"></div>
@@ -1264,25 +1288,25 @@
 
   <!-- Mobile Main Content -->
   <div class="m-content">
-    <section class="mobile-dashboard-section" aria-labelledby="mobileServiceStart">
+    <section class="mobile-dashboard-section dashboard-service-section" aria-labelledby="mobileServiceStart">
       <h3 id="mobileServiceStart">সেবা নিন</h3>
-      <div class="mobile-service-routes">
-        <button type="button" class="mobile-service-route" id="mobileModeAuto" aria-controls="mobileCategoriesAuto" aria-expanded="false" onclick="toggleMobileServiceMode('auto')">
+      <div class="dashboard-service-routes">
+        <button type="button" class="dashboard-service-route" id="mobileModeAuto" aria-controls="mobileCategoriesAuto" aria-expanded="false" onclick="toggleDashboardServiceMode(this)">
           <span class="mobile-route-icon" aria-hidden="true">⚡</span>
           <strong>স্বয়ংক্রিয় সেবা <span aria-hidden="true">›</span></strong>
           <small>সাথে সাথে ফলাফল</small>
         </button>
-        <button type="button" class="mobile-service-route" id="mobileModeManual" aria-controls="mobileCategoriesManual" aria-expanded="false" onclick="toggleMobileServiceMode('manual')">
+        <button type="button" class="dashboard-service-route" id="mobileModeManual" aria-controls="mobileCategoriesManual" aria-expanded="false" onclick="toggleDashboardServiceMode(this)">
           <span class="mobile-route-icon mobile-route-icon-gold" aria-hidden="true">▤</span>
           <strong>অর্ডার সেবা <span aria-hidden="true">›</span></strong>
           <small>টিম কাজটি করে দেবে</small>
         </button>
       </div>
-      <div class="mobile-category-panel" id="mobileCategoriesAuto" aria-labelledby="mobileModeAuto" hidden>
+      <div class="dashboard-category-panel" id="mobileCategoriesAuto" aria-labelledby="mobileModeAuto" hidden>
         <p role="status">সেবা লোড হচ্ছে…</p>
         <a href="/services.html?type=auto">সব স্বয়ংক্রিয় সেবা →</a>
       </div>
-      <div class="mobile-category-panel" id="mobileCategoriesManual" aria-labelledby="mobileModeManual" hidden>
+      <div class="dashboard-category-panel" id="mobileCategoriesManual" aria-labelledby="mobileModeManual" hidden>
         <p role="status">সেবা লোড হচ্ছে…</p>
         <a href="/services.html?type=manual">সব অর্ডার সেবা →</a>
       </div>
@@ -1762,6 +1786,20 @@ function serviceOrderHref(order) {
   }) + '#serviceOrders';
 }
 
+function dashboardOrderAction(order) {
+  const status = String(order.status || '').toLowerCase();
+  const delivered = ['completed', 'delivered'].includes(status) ||
+    (status === 'refunded' && order.delivered_before_refund === true);
+  let docs = order.documents;
+  if (typeof docs === 'string') {
+    try { docs = JSON.parse(docs); } catch (_) { docs = []; }
+  }
+  const hasFile = delivered && Array.isArray(docs) && docs.some(doc => doc?.uploaded_by === 'admin' && doc.filename);
+  return hasFile
+    ? { href:'/order-status.html?' + new URLSearchParams({ id:order.id, flow:'directory' }), label:'ফাইল দেখুন' }
+    : { href:serviceOrderHref(order), label:'অবস্থা দেখুন' };
+}
+
 async function loadRecentOrders() {
   const desk = document.getElementById('recentOrdersDesk');
   const mob = document.getElementById('recentOrdersMob');
@@ -1778,14 +1816,26 @@ async function loadRecentOrders() {
       return;
     }
 
+    const active = new Set(['new', 'pending', 'waiting', 'processing', 'received', 'registered']);
+    const current = orders.filter(order => active.has(String(order.status).toLowerCase()));
+    if (!current.length && Number(d.total) > orders.length) {
+      try {
+        const response = await ABC.api('/orders?phase=active&limit=1');
+        const result = response.ok ? await response.json() : null;
+        const older = result?.orders?.[0];
+        if (older && active.has(String(older.status).toLowerCase())) current.push(older);
+      } catch (_) { /* The recent orders are still available. */ }
+    }
+    const ordered = [...current, ...orders.filter(order => !active.has(String(order.status).toLowerCase()))];
     if (desk) {
-      desk.innerHTML = orders.map(o => {
+      desk.innerHTML = ordered.slice(0, 3).map(o => {
         const sName = escapeHtml(o.service_name_bn || o.service_name || 'ডিজিটাল সেবা');
         const sIcon = autoIcon(sName);
         const stKey = String(o.status || 'pending').toLowerCase();
         const stText = STBN[stKey] || o.status || 'অপেক্ষমান';
         const dateStr = o.created_at ? new Date(o.created_at).toLocaleDateString('bn-BD') : '';
         const oid = escapeHtml((o.id || '').slice(0, 8));
+        const action = dashboardOrderAction(o);
         return '<div class="recent-order-item">' +
           '<div class="ro-info">' +
             '<div class="ro-icon">' + sIcon + '</div>' +
@@ -1796,40 +1846,21 @@ async function loadRecentOrders() {
           '</div>' +
           '<div class="ro-right">' +
             '<span class="st st-' + escapeHtml(stKey) + '">' + escapeHtml(stText) + '</span>' +
-          '<a class="ro-btn" href="' + escapeHtml(serviceOrderHref(o)) + '">ট্র্যাক করুন →</a>' +
+          '<a class="ro-btn" href="' + escapeHtml(action.href) + '">' + action.label + ' →</a>' +
           '</div>' +
         '</div>';
       }).join('');
     }
 
     if (mob) {
-      const active = new Set(['new', 'pending', 'waiting', 'processing', 'received', 'registered']);
-      const current = orders.filter(order => active.has(String(order.status).toLowerCase()));
-      if (!current.length && Number(d.total) > orders.length &&
-          typeof matchMedia === 'function' && matchMedia('(max-width: 768px)').matches) {
-        try {
-          const response = await ABC.api('/orders?phase=active&limit=1');
-          const result = response.ok ? await response.json() : null;
-          const older = result?.orders?.[0];
-          if (older && active.has(String(older.status).toLowerCase())) current.push(older);
-        } catch (_) { /* The recent orders are still available. */ }
-      }
-      const ordered = [...current, ...orders.filter(order => !active.has(String(order.status).toLowerCase()))];
       mob.innerHTML = ordered.slice(0, 2).map(order => {
         const name = escapeHtml(order.service_name_bn || order.service_name || 'সেবা');
         const key = String(order.status || 'pending').toLowerCase();
         const status = escapeHtml(STBN[key] || 'অর্ডারের অবস্থা');
-        let docs = order.documents;
-        if (typeof docs === 'string') {
-          try { docs = JSON.parse(docs); } catch (_) { docs = []; }
-        }
-        const delivered = ['completed', 'delivered'].includes(key) ||
-          (key === 'refunded' && order.delivered_before_refund === true);
-        const hasFile = delivered && Array.isArray(docs) && docs.some(doc => doc?.uploaded_by === 'admin' && doc.filename);
-        const href = hasFile ? '/order-status.html?' + new URLSearchParams({ id:order.id, flow:'directory' }) : serviceOrderHref(order);
-        return '<a class="m-active-order-pill" href="' + escapeHtml(href) + '">' +
+        const action = dashboardOrderAction(order);
+        return '<a class="m-active-order-pill" href="' + escapeHtml(action.href) + '">' +
           '<div><strong>' + name + '</strong><small class="mobile-work-status' + (active.has(key) ? ' is-current' : '') + '">' + status + '</small></div>' +
-          '<span>' + (hasFile ? 'ফাইল দেখুন' : 'অবস্থা দেখুন') + ' →</span></a>';
+          '<span>' + action.label + ' →</span></a>';
       }).join('');
     }
   } catch (e) {
@@ -1927,10 +1958,9 @@ function onSvcFilter(val, containerId) {
   renderServiceGrid(containerId, filtered);
 }
 
-function toggleMobileServiceMode(mode) {
-  const buttons = document.querySelectorAll('.mobile-service-route');
-  const selected = document.getElementById(mode === 'auto' ? 'mobileModeAuto' : 'mobileModeManual');
-  const opening = selected?.getAttribute('aria-expanded') !== 'true';
+function toggleDashboardServiceMode(selected) {
+  const buttons = selected.closest('.dashboard-service-section').querySelectorAll('.dashboard-service-route');
+  const opening = selected.getAttribute('aria-expanded') !== 'true';
   for (const button of buttons) {
     const expanded = opening && button === selected;
     button.setAttribute('aria-expanded', String(expanded));
@@ -1938,14 +1968,12 @@ function toggleMobileServiceMode(mode) {
   }
 }
 
-function renderMobileCategories(services) {
+function renderDashboardCategories(services) {
   const modes = [
-    { type:'auto', panel:'mobileCategoriesAuto', all:'সব স্বয়ংক্রিয় সেবা' },
-    { type:'manual', panel:'mobileCategoriesManual', all:'সব অর্ডার সেবা' },
+    { type:'auto', suffix:'Auto', all:'সব স্বয়ংক্রিয় সেবা' },
+    { type:'manual', suffix:'Manual', all:'সব অর্ডার সেবা' },
   ];
   for (const mode of modes) {
-    const panel = document.getElementById(mode.panel);
-    if (!panel) continue;
     const groups = new Map();
     for (const service of services || []) {
       const manual = service.type === 'manual' && !String(service.engine_id || '').trim();
@@ -1961,10 +1989,13 @@ function renderMobileCategories(services) {
       const href = '/services.html?' + new URLSearchParams({ type:mode.type, category:id });
       return '<a href="' + escapeHtml(href) + '">' + escapeHtml(group.title) + '<span aria-hidden="true">›</span></a>';
     }).join('');
-    panel.innerHTML = services === null
+    const content = services === null
       ? '<p role="status">ক্যাটাগরি লোড হয়নি।</p><button type="button" onclick="loadServices()">আবার চেষ্টা করুন</button>'
-      : cards ? '<div class="mobile-category-links">' + cards + '</div>' : '<p>এই ধরনের কোনো সেবা এখন পাওয়া যাচ্ছে না।</p>';
-    panel.innerHTML += '<a class="mobile-category-all" href="/services.html?type=' + mode.type + '">' + mode.all + ' →</a>';
+      : cards ? '<div class="dashboard-category-links">' + cards + '</div>' : '<p>এই ধরনের কোনো সেবা এখন পাওয়া যাচ্ছে না।</p>';
+    for (const viewport of ['desktop', 'mobile']) {
+      const panel = document.getElementById(viewport + 'Categories' + mode.suffix);
+      if (panel) panel.innerHTML = content + '<a class="dashboard-category-all" href="/services.html?type=' + mode.type + '">' + mode.all + ' →</a>';
+    }
   }
 }
 
@@ -1977,7 +2008,7 @@ async function loadServices() {
     const d = await r.json();
     if (!Array.isArray(d?.services)) throw new Error('bad');
     _allServices = d.services;
-    renderMobileCategories(_allServices);
+    renderDashboardCategories(_allServices);
     setText('hubServices', bnNum(_allServices.length));
 
     renderEngineCards();
@@ -1985,7 +2016,7 @@ async function loadServices() {
     renderServiceGrid('popularServices', dashboardServices().slice(0, 4));
     renderServiceGrid('mobileServices', dashboardServices().slice(0, 6));
   } catch (e) {
-    renderMobileCategories(null);
+    renderDashboardCategories(null);
     setText('hubServices', '–');
     if (pop) pop.innerHTML = retryBox('loadServices');
     if (mob) mob.innerHTML = retryBox('loadServices');
@@ -2122,7 +2153,7 @@ async function showNotices() {
 
 init();
 </script>
-<script src="/js/dashboard-v2.js?v=20261130-1"></script>
+<script src="/js/dashboard-v2.js?v=20261130-2"></script>
 <script src="/js/telegram-connect.js?v=20261129-1"></script>
 </body>
 </html>

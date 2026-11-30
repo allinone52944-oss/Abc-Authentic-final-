@@ -1,4 +1,4 @@
-/* Dashboard v2 presentation: quick-action row + recent instant-service history.
+/* Dashboard v2 presentation: recent instant-service history.
    Read-only: uses the existing /history endpoint and owner-only download links.
    Never touches balance, orders, prices or engine logic. */
 (function () {
@@ -15,11 +15,6 @@
     const h = Math.floor(m / 60); if (h < 24) return bnNum(h) + ' ঘণ্টা আগে';
     return bnNum(Math.floor(h / 24)) + ' দিন আগে';
   }
-  const QUICK =
-    '<div class="dv2-quick">' +
-      '<a class="dv2-q dv2-q-gold" href="/services.html"><span class="dv2-q-ico">🚀</span><span><b>সেবা নিন</b><small>সব সেবা এক জায়গায় →</small></span></a>' +
-      '<a class="dv2-q" href="/history.html"><span class="dv2-q-ico">📄</span><span><b>আগের কাজ</b><small>ফল ও ফাইল দেখুন →</small></span></a>' +
-    '</div>';
   const HIST = suffix =>
     '<div class="dv2-hist card">' +
       '<div class="dv2-hist-hdr"><h3>⚡ সাম্প্রতিক সেবা <small>(ইতিহাস)</small></h3><a href="/history.html">সব দেখুন →</a></div>' +
@@ -119,17 +114,13 @@
   function mount() {
     document.body.classList.add('dash-v2');
     const sub = document.querySelector('.dash-top-title p'); if (sub) sub.textContent = 'আজ কী করতে চান?';
-    const hero = document.querySelector('.hero-blue');
-    if (hero && !document.querySelector('.dv2-quick')) hero.insertAdjacentElement('afterend', el(QUICK));
-    // Approved order: top cards -> history -> my orders -> special services -> rest -> notices
     const ws = document.querySelector('.workspace-overview');
     const ro = document.querySelector('.recent-orders-card');
     if (ws && ro) {
       const hist = el(HIST('D'));
-      ws.insertBefore(hist, ws.firstChild);
-      hist.insertAdjacentElement('afterend', ro);
+      ro.insertAdjacentElement('afterend', hist);
       const pop = document.querySelector('.popular-panel');
-      if (pop) ro.insertAdjacentElement('afterend', pop);
+      if (pop) hist.insertAdjacentElement('afterend', pop);
       const stats = document.querySelector('.account-overview > .stats');
       const engine = document.querySelector('.engine-hub-section');
       const notices = document.querySelector('.notices-panel');

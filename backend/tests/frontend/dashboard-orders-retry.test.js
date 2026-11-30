@@ -59,11 +59,11 @@ test('mobile finds older active work and only offers file viewing for available 
   expect(mobile.innerHTML).toContain('ফাইল দেখুন');
 });
 
-test('mobile service modes group and sort actual categories and preserve catalog scope', () => {
-  const targets = { mobileCategoriesAuto:{}, mobileCategoriesManual:{} };
+test('both dashboard layouts share the same grouped categories and catalog links', () => {
+  const targets = { mobileCategoriesAuto:{}, mobileCategoriesManual:{}, desktopCategoriesAuto:{}, desktopCategoriesManual:{} };
   const ctx = { document:{ getElementById:id => targets[id] }, escapeHtml:String, URLSearchParams };
-  vm.runInNewContext(html.slice(html.indexOf('function renderMobileCategories('), html.indexOf('async function loadServices()')), ctx);
-  ctx.renderMobileCategories([
+  vm.runInNewContext(html.slice(html.indexOf('function renderDashboardCategories('), html.indexOf('async function loadServices()')), ctx);
+  ctx.renderDashboardCategories([
     { type:'manual', category_id:'m', category_name_bn:'অর্ডারের বিভাগ' },
     { type:'manual', engine_id:'engine', category_id:'b', category_name_bn:'অটো দ্বিতীয়', category_serial:2 },
     { type:'automated', category_id:'a', category_name_bn:'অটো প্রথম', category_serial:1 },
@@ -74,6 +74,8 @@ test('mobile service modes group and sort actual categories and preserve catalog
   const auto = targets.mobileCategoriesAuto.innerHTML;
   expect(auto.indexOf('category=a')).toBeLessThan(auto.indexOf('category=b'));
   expect(auto.match(/category=a/g)).toHaveLength(1);
-  ctx.renderMobileCategories(null);
+  expect(targets.desktopCategoriesAuto.innerHTML).toBe(auto);
+  expect(targets.desktopCategoriesManual.innerHTML).toBe(targets.mobileCategoriesManual.innerHTML);
+  ctx.renderDashboardCategories(null);
   expect(targets.mobileCategoriesAuto.innerHTML).toContain('আবার চেষ্টা করুন');
 });
