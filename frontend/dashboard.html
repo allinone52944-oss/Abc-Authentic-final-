@@ -1651,18 +1651,30 @@ const GreetVoice = (() => {
 })();
 
 let telegramInviteShown = false;
-function showTelegramInvite(user) {
+function showTelegramInvite(user, movedFromGroup = false) {
   const userId = user?.id;
   const dialog = document.getElementById('telegramInviteDialog');
   if (!userId || !dialog || typeof dialog.showModal !== 'function') return false;
-  const key = 'abc_telegram_invite_hidden:' + userId;
+  const key = 'abc_telegram_channel_invite_hidden:' + userId;
+  const migrationKey = 'abc_telegram_channel_invite_shown:' + userId;
+  const loginKey = 'abc_telegram_invite_login';
+  if (user.telegram_verified_at && !movedFromGroup) return false;
+  let freshLogin;
   try {
-    if (sessionStorage.getItem('abc_telegram_invite_login') !== String(userId)) return false;
-    sessionStorage.removeItem('abc_telegram_invite_login');
+    freshLogin = sessionStorage.getItem(loginKey) === String(userId);
+    if (!freshLogin && (!movedFromGroup || sessionStorage.getItem(migrationKey) === '1')) return false;
   } catch (_) { return false; }
-  if (user.telegram_verified_at) return false;
   try { if (localStorage.getItem(key) === '1') return false; } catch (_) {}
   if (document.querySelector('dialog[open], .bn-popup-overlay')) return false;
+  try {
+    if (freshLogin) sessionStorage.removeItem(loginKey);
+    if (movedFromGroup) sessionStorage.setItem(migrationKey, '1');
+  } catch (_) {}
+
+  if (movedFromGroup) {
+    dialog.querySelector('#telegramInviteDescription').textContent =
+      'আপনি আগে আমাদের Telegram গ্রুপে ছিলেন। রিচার্জ ও কাজের আপডেট পেতে নতুন চ্যানেলে যোগ দিন।';
+  }
 
   function dismiss() {
     try { localStorage.setItem(key, '1'); } catch (_) {}
@@ -1744,15 +1756,16 @@ async function init() {
   loadRecentOrders();
   loadServices();
   loadNotices();
+  let movedFromGroup = false;
   if (user.telegram_verified_at) {
     try {
       const membership = await ABC.api('/telegram/status', { timeout: 4000, retryNetwork: false });
       if (membership.ok && (await membership.json()).joined === false) {
-        user.telegram_verified_at = null;
+        movedFromGroup = true;
       }
     } catch (_) { /* A status interruption does not block the dashboard. */ }
   }
-  telegramInviteShown = showTelegramInvite(user);
+  telegramInviteShown = showTelegramInvite(user, movedFromGroup);
   loadBanners();
   loadSettings();
   setupWhatsApp();

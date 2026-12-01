@@ -8,7 +8,7 @@ const frontend = path.join(__dirname, '../../../frontend');
 const dashboard = fs.readFileSync(path.join(frontend, 'dashboard.html'), 'utf8');
 const login = fs.readFileSync(path.join(frontend, 'login.html'), 'utf8');
 
-function fixture({ joined = false, loggedIn = 'preview', overlay = false } = {}) {
+function fixture({ joined = false, movedFromGroup = false, loggedIn = 'preview', overlay = false } = {}) {
   const preferences = new Map();
   const pending = new Map([['abc_telegram_invite_login', loggedIn]]);
   const controls = {};
@@ -21,13 +21,17 @@ function fixture({ joined = false, loggedIn = 'preview', overlay = false } = {})
   const context = {
     document: { getElementById: () => dialog, querySelector: () => overlay ? {} : null },
     localStorage: { getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value) },
-    sessionStorage: { getItem: key => pending.get(key), removeItem: key => pending.delete(key) },
+    sessionStorage: {
+      getItem: key => pending.get(key),
+      setItem: (key, value) => pending.set(key, value),
+      removeItem: key => pending.delete(key),
+    },
     setTimeout: callback => callback(),
   };
   const start = dashboard.indexOf('function showTelegramInvite(');
   const end = dashboard.indexOf('let dashboardLoading', start);
   vm.runInNewContext(dashboard.slice(start, end), context);
-  return { show: (id = 'preview') => context.showTelegramInvite({ id, telegram_verified_at: joined ? "2026-11-29T00:00:00Z" : null }), preferences, pending, dialog, controls };
+  return { show: (id = 'preview') => context.showTelegramInvite({ id, telegram_verified_at: joined ? "2026-11-29T00:00:00Z" : null }, movedFromGroup), preferences, pending, dialog, controls };
 }
 
 test('successful customer login prepares the accessible dashboard popup', () => {
@@ -65,6 +69,18 @@ test('opt-out applies to the same account and leaves other accounts eligible', (
   pending.set('abc_telegram_invite_login', 'other');
   expect(show('other')).toBe(true);
   expect(dialog.showModal).toHaveBeenCalledTimes(2);
+});
+
+test('an old group member can see the channel invitation on an existing dashboard session', () => {
+  const { show, preferences, pending, dialog, controls } = fixture({ joined: true, movedFromGroup: true });
+  pending.delete('abc_telegram_invite_login');
+  preferences.set('abc_telegram_invite_hidden:preview', '1');
+  expect(show()).toBe(true);
+  expect(show()).toBe(false);
+  controls['.dashboard-telegram-dismiss']();
+  pending.set('abc_telegram_invite_login', 'preview');
+  expect(show()).toBe(false);
+  expect(dialog.showModal).toHaveBeenCalledTimes(1);
 });
 
 test.each([{ joined: true }, { loggedIn: 'other' }, { overlay: true }])(
