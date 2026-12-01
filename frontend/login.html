@@ -227,6 +227,54 @@
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
   }
 
+  body.preview-auth .form-card > :is(#auth-tabs, .registration-status)[hidden] {
+    display: none;
+  }
+
+  .registration-status {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin-top: 16px;
+    padding: 13px 14px;
+    border: 1px solid #e6d6ac;
+    border-radius: 14px;
+    background: linear-gradient(125deg, #fcf6e9, #faf9f3);
+    color: #233f33;
+  }
+
+  .registration-status-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: #f5e6bf;
+    color: #71531f;
+  }
+
+  .registration-status-icon::before {
+    content: "";
+    box-sizing: border-box;
+    width: 11px;
+    height: 13px;
+    border-inline: 3px solid currentColor;
+    border-radius: 1px;
+  }
+
+  .registration-status strong {
+    display: block;
+    font-size: 16px;
+    line-height: 1.4;
+  }
+
+  .registration-status p {
+    margin: 2px 0 0;
+    color: #4b5d53;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
   .form-title {
     font-size: 20px;
     font-weight: 700;
@@ -480,9 +528,16 @@
         <div class="err" id="rg_err"></div>
       </div>
 
-      <div class="tabs" aria-label="লগইন বা রেজিস্ট্রেশন বেছে নিন">
+      <div class="tabs" id="auth-tabs" aria-label="লগইন বা রেজিস্ট্রেশন বেছে নিন" hidden>
         <div class="tab active" onclick="showTab('login',this)">লগইন করুন</div>
         <div class="tab" onclick="showTab('reg',this)">রেজিস্ট্রেশন করুন</div>
+      </div>
+      <div class="registration-status" id="registration-closed" role="status" hidden>
+        <span class="registration-status-icon" aria-hidden="true"></span>
+        <div>
+          <strong>নতুন নিবন্ধন সাময়িকভাবে বন্ধ</strong>
+          <p>আগের অ্যাকাউন্ট থাকলে লগইন করতে পারবেন।</p>
+        </div>
       </div>
     </div>
   </div>
@@ -511,6 +566,15 @@ function showTab(which, el) {
   el.classList.add('active');
   document.getElementById('tab-login').style.display = which === 'login' ? '' : 'none';
   document.getElementById('tab-reg').style.display = which === 'reg' ? '' : 'none';
+}
+
+function showRegistrationClosed() {
+  const tabs = document.getElementById('auth-tabs');
+  const wasRegistering = document.getElementById('tab-reg').style.display !== 'none';
+  showTab('login', tabs.querySelector('.tab'));
+  tabs.hidden = true;
+  document.getElementById('registration-closed').hidden = false;
+  if (wasRegistering) document.getElementById('lg_id').focus();
 }
 
 function showForgot(){
@@ -738,6 +802,10 @@ async function doRegister() {
     });
     const d = await r.json();
     if (!r.ok) {
+      if (d.error === 'REGISTRATION_DISABLED' || d.error === 'REGISTRATION_CLOSED') {
+        showRegistrationClosed();
+        return;
+      }
       err.textContent = REG_ERRORS[d.error] || (d.error || 'রেজিস্ট্রেশন সম্পন্ন করা সম্ভব হয়নি');
       return;
     }
@@ -764,18 +832,20 @@ async function doRegister() {
     if (inv) sessionStorage.setItem('abc_invite', inv);
   } catch (e) {}
   const hasInvite = !!sessionStorage.getItem('abc_invite');
+  const tabs = document.getElementById('auth-tabs');
   try{
-    const r = await fetch('/api/auth/registration-status');
+    const r = await fetch('/api/auth/registration-status', { cache: 'no-store' });
     if (!r.ok) throw new Error('REGISTRATION_STATUS_UNAVAILABLE');
     const d = await r.json();
     const regTab = document.querySelectorAll('.tab')[1];
-    if(d.enabled === false && !hasInvite){
-      if (regTab) regTab.style.display = 'none';
-      if (wantsRegistration) document.getElementById('lg_err').textContent = 'এখন নতুন অ্যাকাউন্ট খোলা যাচ্ছে না।';
-    } else if (wantsRegistration && regTab) {
-      showTab('reg', regTab);
+    if (d.enabled === false && !hasInvite) {
+      showRegistrationClosed();
+    } else {
+      tabs.hidden = false;
+      if (wantsRegistration && regTab) showTab('reg', regTab);
     }
   } catch (e) {
+    tabs.hidden = false;
     if (wantsRegistration) document.getElementById('lg_err').textContent = 'অ্যাকাউন্ট খোলার তথ্য লোড হয়নি। আবার চেষ্টা করুন।';
   }
 })();
