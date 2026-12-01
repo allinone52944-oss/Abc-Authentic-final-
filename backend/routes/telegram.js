@@ -8,7 +8,7 @@ const { requireAuth } = require('../auth');
 const { DEFAULT_CHAT_ID } = require('../lib/telegramNotify');
 
 const router = express.Router();
-const GROUP_INVITE = 'https://t.me/+vT8HVTCZ2zFmNjRl';
+const GROUP_INVITE = 'https://t.me/+3T5vGtPrFz0wY2Y1';
 const INVITE_FORMAT = /^https:\/\/t\.me\/\+[A-Za-z0-9_-]{12,128}$/;
 const botToken = () => process.env.TELEGRAM_BOT_TOKEN?.trim();
 const groupId = () => process.env.TELEGRAM_CHAT_ID?.trim() || DEFAULT_CHAT_ID;
