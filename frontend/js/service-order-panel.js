@@ -86,7 +86,6 @@
         loading = false;
       }
     }
-    row.addEventListener('toggle', loadTimeline);
 
     const submitted = order.data;
     if (submitted && typeof submitted === 'object') {
@@ -116,8 +115,9 @@
     const docs = safeArray(order.documents);
     const deliveryDocs = canViewFiles ? docs.filter(doc => doc?.uploaded_by === 'admin' && doc.filename &&
       !/-receipt\.pdf$/i.test(doc.originalname || doc.filename)) : [];
+    let files;
     if (deliveryDocs.length) {
-      const files = document.createElement('div');
+      files = document.createElement('div');
       files.className = 'service-order-files';
       const label = document.createElement('strong');
       label.textContent = 'ডেলিভারি ফাইল';
@@ -133,6 +133,11 @@
       row.appendChild(files);
     }
     row.append(details);
+    row.addEventListener('toggle', () => {
+      if (!row.open || !row.isConnected) return;
+      loadTimeline();
+      globalThis.ServiceSuccess?.showOrder(order, files || header, !!files);
+    });
     if (expanded) loadTimeline();
     return row;
   }

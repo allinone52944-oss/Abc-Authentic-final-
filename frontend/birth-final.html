@@ -203,6 +203,8 @@
 <script src="/js/engine-feedback.js?v=20261118-3" defer></script>
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261129-1">
 <script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
+  <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
+  <script src="/js/service-success.js?v=20261201-1" defer></script>
 </head>
 <body class="has-tabbar flagship-app service-workspace page-birth-final">
 <div class="desktop">
@@ -662,6 +664,7 @@ async function dlPdf(){
     document.body.appendChild(a);a.click();a.remove();
     reportEngineJob('birth-final', S.brn, (S.record&&(S.record.nameEn||S.record.nameBn))||'', blob, 'Certificate_'+S.brn+'.pdf');
     showOk('PDF ডাউনলোড শুরু হয়েছে ✓');
+    globalThis.ServiceSuccess?.show(document.getElementById('w4'), { message:'আপনার PDF তৈরি হয়েছে।' });
   }catch(e){showErr(e.message||'PDF ব্যর্থ।');reportEngineFailure('birth-final', S.brn, 'সনদ তৈরি ব্যর্থ');}
   busy('b4',false);
 }

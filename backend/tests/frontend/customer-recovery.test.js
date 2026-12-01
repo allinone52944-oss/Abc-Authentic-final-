@@ -56,10 +56,20 @@ test.each([
   [true, 'completed', true],
 ])('tracking hides the customer upload for setting %s and status %s', (enabled, status, hidden) => {
   const { context, nodes } = env();
-  const render = extract('order-status', 'function render(o) {', "  if ((st === 'completed'");
-  vm.runInNewContext(render + '}', context);
+  const render = extract('order-status', 'function render(o) {', "  if (st === 'cancelled' || st === 'refunded') {");
+  vm.runInNewContext('const ST_TEXT = {}, ST_EMOJI = {};' + render + '}', context);
   context.render({ customer_documents_enabled: enabled, status });
   expect(nodes.customerUploadSection.hidden).toBe(hidden);
+});
+
+test('tracking passes a saved delivery file to the shared order popup', () => {
+  const { context, nodes } = env();
+  context.window.ServiceSuccess = { showOrder: jest.fn() };
+  const render = extract('order-status', 'function render(o) {', "  if (st === 'cancelled' || st === 'refunded') {");
+  vm.runInNewContext('const ST_TEXT = {}, ST_EMOJI = {};' + render + '}', context);
+  const order = { id:'one', status:'completed', documents:[{ uploaded_by:'admin', filename:'file.pdf' }] };
+  context.render(order);
+  expect(context.window.ServiceSuccess.showOrder).toHaveBeenCalledWith(order, nodes.heroDeliveryBox, true);
 });
 
 test('order details hide new uploads for zero documents but retain submitted files', () => {

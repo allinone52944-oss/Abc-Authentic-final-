@@ -98,6 +98,8 @@
 <link rel="stylesheet" href="/css/engine-polish.css?v=20261111-4">
 <script src="/js/engine-feedback.js?v=20261118-3" defer></script>
 <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
+  <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
+  <script src="/js/service-success.js?v=20261201-1" defer></script>
 </head>
 <body class="has-tabbar flagship-app service-workspace page-land-khatian engine-form-page">
 <div class="desktop">
@@ -602,6 +604,7 @@
           (d.balance !== null && d.balance !== undefined ? ' · বর্তমান ব্যালেন্স: ৳' + bn(d.balance) : '');
         showOkResult('✅ রেকর্ড পাওয়া গেছে!', chargeText, d.receipt);
         renderResults(d);
+        globalThis.ServiceSuccess?.show($('resultsBox'));
         // A mutation search that returned records is a real hit;
         // an empty mutation search never reaches here (422).
         if (d.mutationAttempted) {

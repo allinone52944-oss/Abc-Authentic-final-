@@ -42,6 +42,8 @@ body.engine-form-page.flow-form .form-head h2{order:-1;margin:0}
 body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
 @media(prefers-reduced-motion:reduce){body.engine-form-page .passport-choice .primary{transition:none}}
 </style>
+  <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
+  <script src="/js/service-success.js?v=20261201-1" defer></script>
 </head>
 <body class="has-tabbar flagship-app service-workspace page-epassport flow-landing engine-form-page">
 <div class="desktop">
@@ -1231,6 +1233,7 @@ function finishCreateWithPdf(idem,no,name,charged,html,personName){
     saveHistoryCopy(lastPdf);
     if(resultMessage)resultMessage.textContent=doneText;
     say(doneText);
+    globalThis.ServiceSuccess?.show($('passport-result'), { action:'ফাইল দেখুন' });
     return true;
   });
 }

@@ -298,6 +298,8 @@
 <script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
 <script src="/js/engine-feedback.js?v=20261118-3" defer></script>
 <link rel="stylesheet" href="/css/nid-simple.css?v=20261118-2">
+  <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
+  <script src="/js/service-success.js?v=20261201-1" defer></script>
 </head>
 <body class="has-tabbar flagship-app service-workspace engine-form-page page-nid-replica page-nid-smart-card">
 <div class="desktop">
@@ -676,6 +678,7 @@ async function doBuild(){
     downloadLink.href = S.pdfUrl;
     downloadLink.download = S.downloadName;
     go(4);showOk('কার্ড প্রস্তুত হয়েছে ✓');
+    globalThis.ServiceSuccess?.show(document.getElementById('w4'), { action:'ফাইল দেখুন' });
     updateBalance();
   }catch(e){showErr(e.message||'কার্ড তৈরি ব্যর্থ।');}
   busy('b3',false);

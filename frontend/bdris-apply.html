@@ -458,6 +458,8 @@ input.bad, select.bad{border-color:var(--status-danger); box-shadow:0 0 0 3px rg
 <script src="/js/engine-feedback.js?v=20261118-3" defer></script>
 <link rel="stylesheet" href="/css/bdris-application-clean.css?v=20261125-2">
 <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
+  <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
+  <script src="/js/service-success.js?v=20261201-1" defer></script>
 </head>
 <body class="page-bdris-apply engine-form-page">
 <div class="wrap">
@@ -6435,6 +6437,11 @@ socket.on('BOT_STATUS', (d) => {
       return;
     }
     showDone(d);
+    if (canonicalAck(S.ackNo)) {
+      globalThis.ServiceSuccess?.show(document.querySelector('.done-result'), {
+        message:'আপনার আবেদন সফলভাবে জমা হয়েছে।',
+      });
+    }
     return;
   }
   if (st === 'COMPLETED_ATTACHMENTS') {

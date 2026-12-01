@@ -130,6 +130,7 @@
       attempt = null;
       result.hidden = false;
       result.focus();
+      globalThis.ServiceSuccess?.show(result, { action:'ফাইল দেখুন' });
     } catch {
       message('error', errors.NETWORK_ERROR);
     } finally {

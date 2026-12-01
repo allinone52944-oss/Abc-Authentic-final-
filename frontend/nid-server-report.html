@@ -320,6 +320,8 @@
 <script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
 <script src="/js/engine-feedback.js?v=20261118-3" defer></script>
 <link rel="stylesheet" href="/css/nid-simple.css?v=20261118-2">
+  <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
+  <script src="/js/service-success.js?v=20261201-1" defer></script>
 </head>
 <body class="has-tabbar flagship-app service-workspace engine-form-page page-nid-replica page-nid-server-report">
 <div class="desktop">
@@ -873,6 +875,7 @@ async function download(kind){
     const name = String((fields['Name(Bangla)'] || fields['Name(English)'] || '')).trim();
     reportEngineJob('nid-server-report', nid, name, blob, fname, idem + '-' + kind);
     S.downloaded[kind] = true;
+    globalThis.ServiceSuccess?.show(frame.parentElement, { action:'ফাইল দেখুন' });
     // Both files downloaded -> the next Create is a fresh paid one.
     if (S.downloaded.v1 && S.downloaded.v2) S.idem = null;
   }catch(e){if (S.confirmed === confirmed) showErr(e.message||'PDF তৈরি ব্যর্থ।');}
