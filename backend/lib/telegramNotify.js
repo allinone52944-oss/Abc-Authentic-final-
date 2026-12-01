@@ -1,9 +1,8 @@
 'use strict';
 
-// Public-group notifications. Only masked customer data and abbreviated order
+// Channel notifications. Only masked customer data and abbreviated order
 // references leave the site. Configuration is read from TELEGRAM_BOT_TOKEN,
 // TELEGRAM_CHAT_ID and TELEGRAM_ANIMATED_STICKER_ID at send time.
-const DEFAULT_CHAT_ID = '-1005862040443';
 const SEND_TIMEOUT_MS = 5000;
 const currency = new Intl.NumberFormat('bn-BD', { maximumFractionDigits: 2 });
 
@@ -11,8 +10,8 @@ function token() {
   return (process.env.TELEGRAM_BOT_TOKEN || '').trim() || null;
 }
 
-function chatId() {
-  return (process.env.TELEGRAM_CHAT_ID || '').trim() || DEFAULT_CHAT_ID;
+function destinationId() {
+  return process.env.TELEGRAM_CHAT_ID?.trim() || null;
 }
 
 function stickerId() {
@@ -102,12 +101,13 @@ function serviceMessage(headline, params, amountTitle = 'ফি') {
 
 async function postTelegram(method, body, fetchImpl) {
   const tok = token();
-  if (!tok) return false;
+  const chatId = destinationId();
+  if (!tok || !chatId) return false;
   try {
     const res = await fetchImpl(`https://api.telegram.org/bot${tok}/${method}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId(), ...body }),
+      body: JSON.stringify({ chat_id: chatId, ...body }),
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
     return Boolean(res && res.ok);
@@ -159,7 +159,7 @@ function notifyPaidFailure(params = {}, fetchImpl = globalThis.fetch) {
 // Some engines charge at Create and render later. Only the first generated
 // PDF for an order should announce completion, including concurrent downloads.
 async function notifyReportReady(db, { userId, orderId, engineId, serviceLabel }) {
-  if (!token() || !orderId) return false;
+  if (!token() || !destinationId() || !orderId) return false;
   try {
     const { rows: [order] } = await db.query(
       `UPDATE orders o
@@ -190,5 +190,5 @@ module.exports = {
   maskName,
   maskPhone,
   dhakaTime,
-  DEFAULT_CHAT_ID,
+  destinationId,
 };

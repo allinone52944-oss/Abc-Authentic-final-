@@ -4,7 +4,8 @@
 // call. The bot token here is a fake test value, never a real one.
 
 const telegramNotify = require('../../lib/telegramNotify');
-const { notifyOrder, notifyRecharge, notifyVerify, notifySuccess, notifyPaidFailure, notifyReportReady, maskName, maskPhone, dhakaTime, DEFAULT_CHAT_ID } = telegramNotify;
+const { notifyOrder, notifyRecharge, notifyVerify, notifySuccess, notifyPaidFailure, notifyReportReady, maskName, maskPhone, dhakaTime } = telegramNotify;
+const CHANNEL_ID = '-1009876543210';
 
 const FAKE_TOKEN = 'TESTTOKEN';
 const FAKE_STICKER = 'TEST-STICKER-FILE-ID';
@@ -46,7 +47,7 @@ describe('telegramNotify sending', () => {
 
   beforeEach(() => {
     delete process.env.TELEGRAM_BOT_TOKEN;
-    delete process.env.TELEGRAM_CHAT_ID;
+    process.env.TELEGRAM_CHAT_ID = CHANNEL_ID;
     delete process.env.TELEGRAM_ANIMATED_STICKER_ID;
   });
 
@@ -63,7 +64,7 @@ describe('telegramNotify sending', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  test('order posts masked HTML to the default group chat', async () => {
+  test('order posts masked HTML to the configured channel', async () => {
     process.env.TELEGRAM_BOT_TOKEN = FAKE_TOKEN;
     const fetchImpl = okFetch();
     await expect(notifyOrder({
@@ -75,8 +76,7 @@ describe('telegramNotify sending', () => {
     const [url, opts] = fetchImpl.mock.calls[0];
     expect(url).toBe(`https://api.telegram.org/bot${FAKE_TOKEN}/sendMessage`);
     const body = JSON.parse(opts.body);
-    expect(body.chat_id).toBe(DEFAULT_CHAT_ID);
-    expect(body.chat_id).toBe('-1005862040443');
+    expect(body.chat_id).toBe(CHANNEL_ID);
     expect(body.parse_mode).toBe('HTML');
     expect(body.text).toContain('<b>নতুন অর্ডার</b>');
     expect(body.text).toContain('<b>জা***</b>');
@@ -90,7 +90,7 @@ describe('telegramNotify sending', () => {
     expect(opts.signal).toBeInstanceOf(AbortSignal);
   });
 
-  test('TELEGRAM_CHAT_ID wins over the default', async () => {
+  test('the destination comes from TELEGRAM_CHAT_ID', async () => {
     process.env.TELEGRAM_BOT_TOKEN = FAKE_TOKEN;
     process.env.TELEGRAM_CHAT_ID = '-999';
     const fetchImpl = okFetch();
@@ -99,6 +99,14 @@ describe('telegramNotify sending', () => {
       serviceLabel: 'TIN', fee: 0, orderId: 'x1',
     }, fetchImpl);
     expect(JSON.parse(fetchImpl.mock.calls[0][1].body).chat_id).toBe('-999');
+  });
+
+  test('a missing destination does not send notifications to a previous group', async () => {
+    process.env.TELEGRAM_BOT_TOKEN = FAKE_TOKEN;
+    delete process.env.TELEGRAM_CHAT_ID;
+    const fetchImpl = okFetch();
+    await expect(notifyOrder({}, fetchImpl)).resolves.toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   test('recharge posts the recharge format with a mapped method', async () => {
@@ -188,7 +196,7 @@ describe('telegramNotify sending', () => {
     const [stickerUrl, stickerOpts] = fetchImpl.mock.calls[1];
     expect(stickerUrl).toBe(`https://api.telegram.org/bot${FAKE_TOKEN}/sendSticker`);
     expect(JSON.parse(stickerOpts.body)).toMatchObject({
-      chat_id: DEFAULT_CHAT_ID,
+      chat_id: CHANNEL_ID,
       sticker: FAKE_STICKER,
     });
   });

@@ -44,10 +44,10 @@ afterEach(() => {
   global.fetch = previousFetch;
 });
 
-test('a signed-in user gets a short-lived direct group link and only its hash is stored', async () => {
+test('a signed-in user gets a short-lived channel invite and only its hash is stored', async () => {
   await request(app()).post('/api/telegram/link').expect(401);
   db.__routeQuery([
-    ['SELECT telegram_verified_at', { rows: [{ telegram_verified_at: null }] }],
+    ['SELECT u.id, l.verified_chat_id', { rows: [{ id: 'site-user' }] }],
     ['INSERT INTO telegram_account_links', { rows: [row] }],
   ]);
   global.fetch.mockResolvedValueOnce(telegramResult({ invite_link: invite }));
@@ -55,8 +55,11 @@ test('a signed-in user gets a short-lived direct group link and only its hash is
     .set('Authorization', 'Bearer ' + signAccess({ id: 'site-user', role: 'user' })).expect(200);
   expect(response.headers['cache-control']).toBe('private, no-store');
   expect(response.body.url).toBe(invite);
-  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO telegram_account_links'), [
+  expect(db.__client.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO telegram_account_links'), [
     'site-user', inviteHash, expect.any(Number),
+  ]);
+  expect(db.__client.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO telegram_join_invites'), [
+    'site-user', inviteHash, group, expect.any(Number),
   ]);
   expect(global.fetch.mock.calls[0][0]).toMatch(/\/createChatInviteLink$/);
   expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toMatchObject({ chat_id: group, member_limit: 1 });
@@ -68,18 +71,18 @@ test('invalid webhook secrets cannot bind accounts or contact Telegram', async (
   expect(global.fetch).not.toHaveBeenCalled();
 });
 
-test('an actual group join verifies and mentions the member once, without a Start message', async () => {
-  db.__routeQuery([['WITH verified', { rows: [{ id: row.user_id }] }]]);
+test('an actual channel join verifies and posts the welcome once', async () => {
+  db.__routeQuery([['WITH matched', { rows: [{ id: row.user_id }] }]]);
   global.fetch.mockResolvedValueOnce(telegramResult({ message_id: 1 }));
   await webhook(joinUpdate()).expect(200);
-  const sql = db.__client.query.mock.calls.find(([query]) => query.includes('WITH verified'));
-  expect(sql[0]).toContain('verified_at IS NULL');
-  expect(sql[1]).toEqual([inviteHash, 1795910400, user.id]);
+  const sql = db.__client.query.mock.calls.find(([query]) => query.includes('WITH matched'));
+  expect(sql[0]).toContain('verified_chat_id IS DISTINCT FROM $4');
+  expect(sql[1]).toEqual([inviteHash, 1795910400, user.id, group]);
   expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toMatchObject({
     chat_id: group, text: expect.stringContaining('সদস্যপদ যাচাই সম্পন্ন'),
   });
   db.__reset();
-  db.__routeQuery([['WITH verified', { rows: [] }]]);
+  db.__routeQuery([['WITH matched', { rows: [] }]]);
   await webhook(joinUpdate()).expect(200);
   expect(global.fetch).toHaveBeenCalledTimes(1);
 });
@@ -87,7 +90,51 @@ test('an actual group join verifies and mentions the member once, without a Star
 test('the webhook ignores other groups and rolls back when Telegram rejects the welcome', async () => {
   await webhook(joinUpdate(-100000000001)).expect(200);
   expect(db.query).not.toHaveBeenCalled();
-  db.__routeQuery([['WITH verified', { rows: [{ id: row.user_id }] }]]);
+  db.__routeQuery([['WITH matched', { rows: [{ id: row.user_id }] }]]);
   global.fetch.mockResolvedValueOnce({ ok: false });
   await webhook(joinUpdate()).expect(503);
+});
+
+function linkRequest() {
+  return request(app()).post('/api/telegram/link')
+    .set('Authorization', 'Bearer ' + signAccess({ id: 'site-user', role: 'user' }));
+}
+
+test('a previously verified user gets the current channel link from Telegram', async () => {
+  db.__routeQuery([['SELECT u.id, l.verified_chat_id', { rows: [{ id:'site-user', verified_chat_id:group }] }]]);
+  global.fetch.mockResolvedValueOnce(telegramResult({ type:'channel', invite_link:invite }));
+  await linkRequest().expect(200,{ url:invite, joined:true });
+  expect(global.fetch.mock.calls[0][0]).toMatch(/\/getChat$/);
+  expect(db.__client.query).not.toHaveBeenCalled();
+});
+
+test('a previous Telegram identity is checked against the active channel', async () => {
+  db.__routeQuery([['SELECT u.id, l.verified_chat_id', { rows: [{ id:'site-user', telegram_member_id:'123456', verified_chat_id:'old-chat' }] }]]);
+  global.fetch.mockResolvedValueOnce(telegramResult({status:'member'}))
+    .mockResolvedValueOnce(telegramResult({type:'channel'}))
+    .mockResolvedValueOnce(telegramResult({invite_link:invite}));
+  await linkRequest().expect(200,{url:invite,joined:true});
+  expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toEqual({chat_id:group,user_id:123456});
+  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('SET verified_chat_id'), ['site-user',group]);
+});
+
+test('two issued invites are kept separately for the active channel', async () => {
+  db.__routeQuery([['SELECT u.id, l.verified_chat_id', { rows: [{id:'site-user'}] }]]);
+  const nextInvite='https://t.me/+differentInviteToken';
+  global.fetch.mockResolvedValueOnce(telegramResult({invite_link:invite}))
+    .mockResolvedValueOnce(telegramResult({invite_link:nextInvite}));
+  await linkRequest().expect(200,{url:invite,joined:false});
+  await linkRequest().expect(200,{url:nextInvite,joined:false});
+  const inserts=db.__client.query.mock.calls.filter(([sql])=>sql.includes('INSERT INTO telegram_join_invites'));
+  expect(inserts.map(([,args])=>args[1])).toEqual([inviteHash,crypto.createHash('sha256').update(nextInvite).digest('hex')]);
+});
+
+test('membership status is private and scoped to the active channel', async () => {
+  await request(app()).get('/api/telegram/status').expect(401);
+  db.__routeQuery([['SELECT 1 FROM telegram_account_links', {rows:[{}]}]]);
+  const response = await request(app()).get('/api/telegram/status')
+    .set('Authorization', 'Bearer ' + signAccess({id:'site-user',role:'user'}))
+    .expect(200,{joined:true});
+  expect(response.headers['cache-control']).toBe('private, no-store');
+  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('verified_chat_id = $2'), ['site-user',group]);
 });

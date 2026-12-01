@@ -5,13 +5,11 @@ const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const db = require('../db');
 const { requireAuth } = require('../auth');
-const { DEFAULT_CHAT_ID } = require('../lib/telegramNotify');
+const { destinationId } = require('../lib/telegramNotify');
 
 const router = express.Router();
-const GROUP_INVITE = 'https://t.me/+vT8HVTCZ2zFmNjRl';
 const INVITE_FORMAT = /^https:\/\/t\.me\/\+[A-Za-z0-9_-]{12,128}$/;
 const botToken = () => process.env.TELEGRAM_BOT_TOKEN?.trim();
-const groupId = () => process.env.TELEGRAM_CHAT_ID?.trim() || DEFAULT_CHAT_ID;
 
 function webhookSecret(token = botToken()) {
   return token && crypto.createHmac('sha256', token).update('abc-telegram-membership-webhook-v1').digest('hex');
@@ -51,7 +49,8 @@ function isMember(member) {
 }
 
 async function handleJoin(event) {
-  if (String(event?.chat?.id) !== groupId() || !isMember(event.new_chat_member) ||
+  const chatId = destinationId();
+  if (!chatId || String(event?.chat?.id) !== chatId || !isMember(event.new_chat_member) ||
       isMember(event.old_chat_member)) return;
   const user = event.new_chat_member.user;
   const invite = event.invite_link?.invite_link;
@@ -63,23 +62,30 @@ async function handleJoin(event) {
   try {
     await db.withTransaction(async client => {
       const { rows } = await client.query(
-        `WITH verified AS (
-           UPDATE telegram_account_links
-              SET verified_at = NOW(), telegram_member_id = $3
+        `WITH matched AS (
+           SELECT user_id FROM telegram_join_invites
+            WHERE invite_hash = $1 AND chat_id = $4 AND expires_at >= to_timestamp($2)
+           UNION
+           SELECT user_id FROM telegram_account_links
             WHERE invite_hash = $1 AND verified_at IS NULL AND expires_at >= to_timestamp($2)
+         ), verified AS (
+           UPDATE telegram_account_links
+              SET verified_at = NOW(), telegram_member_id = $3, verified_chat_id = $4
+            WHERE user_id IN (SELECT user_id FROM matched)
+              AND verified_chat_id IS DISTINCT FROM $4
             RETURNING user_id, verified_at
          )
          UPDATE users u SET telegram_joined = TRUE, telegram_verified_at = v.verified_at
            FROM verified v WHERE u.id = v.user_id
            RETURNING u.id`,
-        [hashInvite(invite), event.date, user.id],
+        [hashInvite(invite), event.date, user.id, chatId],
       );
       if (!rows.length) return;
 
       const sent = await telegramRequest('sendMessage', {
-        chat_id: groupId(),
+        chat_id: chatId,
         parse_mode: 'HTML',
-        text: '✅ <b>সদস্যপদ যাচাই সম্পন্ন</b>\nAll In One গ্রুপে স্বাগতম, <a href="tg://user?id=' +
+        text: '✅ <b>সদস্যপদ যাচাই সম্পন্ন</b>\nAll In One চ্যানেলে স্বাগতম, <a href="tg://user?id=' +
           user.id + '">নতুন সদস্য</a>।',
       });
       if (!sent) throw new Error('TELEGRAM_WELCOME_UNAVAILABLE');
@@ -89,33 +95,70 @@ async function handleJoin(event) {
   }
 }
 
+router.get('/status', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const { rows } = await db.query(
+      'SELECT 1 FROM telegram_account_links WHERE user_id = $1 AND verified_chat_id = $2',
+      [req.user.id, destinationId()],
+    );
+    return res.json({ joined: rows.length > 0 });
+  } catch (_) {
+    return res.status(503).json({ error: 'TELEGRAM_UNAVAILABLE' });
+  }
+});
+
 router.post('/link', requireAuth, rateLimit({ windowMs: 60_000, limit: 12, keyGenerator: req => req.user.id }), async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
-  if (!botToken()) return res.status(503).json({ error: 'TELEGRAM_UNAVAILABLE' });
+  if (!botToken() || !destinationId()) return res.status(503).json({ error: 'TELEGRAM_UNAVAILABLE' });
   try {
+    const chatId = destinationId();
     const { rows: [user] } = await db.query(
-      'SELECT telegram_verified_at FROM users WHERE id = $1', [req.user.id],
+      `SELECT u.id, l.verified_chat_id, l.telegram_member_id
+         FROM users u LEFT JOIN telegram_account_links l ON l.user_id = u.id WHERE u.id = $1`,
+      [req.user.id],
     );
     if (!user) return res.sendStatus(404);
-    if (user.telegram_verified_at) return res.json({ url: GROUP_INVITE });
+    let joined = user.verified_chat_id === chatId;
+    const memberId = Number(user.telegram_member_id);
+    if (!joined && Number.isSafeInteger(memberId) && memberId > 0) {
+      const member = await telegramRequest('getChatMember', { chat_id: chatId, user_id: memberId });
+      if (isMember(member)) {
+        await db.query(
+          'UPDATE telegram_account_links SET verified_chat_id = $2 WHERE user_id = $1',
+          [req.user.id, chatId],
+        );
+        joined = true;
+      }
+    }
+    if (joined) {
+      const chat = await telegramRequest('getChat', { chat_id: chatId });
+      if (INVITE_FORMAT.test(chat?.invite_link || '')) return res.json({ url: chat.invite_link, joined: true });
+    }
 
     const expireAt = Math.floor(Date.now() / 1000) + 900;
     const invite = await telegramRequest('createChatInviteLink', {
-      chat_id: groupId(), expire_date: expireAt, member_limit: 1,
+      chat_id: chatId, expire_date: expireAt, member_limit: 1,
     });
     if (!INVITE_FORMAT.test(invite?.invite_link || '')) {
       return res.status(503).json({ error: 'TELEGRAM_UNAVAILABLE' });
     }
-    const { rows } = await db.query(
-      `INSERT INTO telegram_account_links (user_id, invite_hash, expires_at)
-       VALUES ($1, $2, to_timestamp($3))
-       ON CONFLICT (user_id) DO UPDATE
-         SET invite_hash = EXCLUDED.invite_hash, expires_at = EXCLUDED.expires_at
-       WHERE telegram_account_links.verified_at IS NULL
-       RETURNING user_id`,
-      [req.user.id, hashInvite(invite.invite_link), expireAt],
-    );
-    return res.json({ url: rows.length ? invite.invite_link : GROUP_INVITE });
+    if (!joined) {
+      const hash = hashInvite(invite.invite_link);
+      await db.withTransaction(async client => {
+        await client.query(
+          `INSERT INTO telegram_account_links (user_id, invite_hash, expires_at)
+           VALUES ($1, $2, to_timestamp($3)) ON CONFLICT (user_id) DO NOTHING`,
+          [req.user.id, hash, expireAt],
+        );
+        await client.query(
+          'INSERT INTO telegram_join_invites (user_id, invite_hash, chat_id, expires_at) VALUES ($1, $2, $3, to_timestamp($4))',
+          [req.user.id, hash, chatId, expireAt],
+        );
+        await client.query("DELETE FROM telegram_join_invites WHERE expires_at < now() - interval '1 day'");
+      });
+    }
+    return res.json({ url: invite.invite_link, joined });
   } catch (_) {
     return res.status(503).json({ error: 'TELEGRAM_UNAVAILABLE' });
   }

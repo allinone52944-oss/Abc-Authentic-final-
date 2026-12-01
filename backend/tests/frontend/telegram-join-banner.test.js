@@ -75,7 +75,7 @@ test.each([{ joined: true }, { loggedIn: 'other' }, { overlay: true }])(
   }
 );
 
-test('the setup button requests a direct group invite and rejects another origin', async () => {
+test('the setup button requests a direct channel invite and rejects another origin', async () => {
   const connect = fs.readFileSync(path.join(frontend, 'js/telegram-connect.js'), 'utf8');
   let click;
   const status = { textContent: '' };
@@ -86,8 +86,8 @@ test('the setup button requests a direct group invite and rejects another origin
     .mockResolvedValueOnce({ ok: true, json: async () => ({ url: 'https://t.me/+exampleInviteToken' }) })
     .mockResolvedValueOnce({ ok: true, json: async () => ({ url: 'https://example.test/+exampleInviteToken' }) });
   vm.runInNewContext(connect, {
-    document: { querySelectorAll: () => [button] },
-    ABC: { api }, URL, window: { location: { assign } },
+    document: { querySelectorAll: () => [button], addEventListener() {} },
+    ABC: { api }, URL, window: { location: { assign }, addEventListener() {} },
   });
   await click();
   await click();
@@ -96,4 +96,24 @@ test('the setup button requests a direct group invite and rejects another origin
   expect(assign).toHaveBeenCalledTimes(1);
   expect(status.textContent).toContain('খোলা যায়নি');
   expect(button.disabled).toBe(false);
+});
+
+test('returning from Telegram reports membership only after the server confirms it', async () => {
+  const connect = fs.readFileSync(path.join(frontend, 'js/telegram-connect.js'), 'utf8');
+  const handlers = {};
+  const pending = new Map([['abc_telegram_channel_pending', String(Date.now() + 60_000)]]);
+  const status = { textContent:'', getClientRects: () => [{}] };
+  const button = { closest: () => ({ querySelector: () => status }), addEventListener() {} };
+  const api = jest.fn(async () => ({ ok:true, json:async () => ({joined:true}) }));
+  vm.runInNewContext(connect, {
+    document: { querySelectorAll: () => [button], addEventListener() {}, hidden:false },
+    window: { addEventListener: (event, callback) => { handlers[event] = callback; } },
+    sessionStorage: { getItem: key => pending.get(key), removeItem: key => pending.delete(key) },
+    ABC: { api }, URL, clearTimeout, setTimeout,
+  });
+  expect(status.textContent).toBe('');
+  await handlers.pageshow();
+  expect(api).toHaveBeenCalledWith('/telegram/status', expect.any(Object));
+  expect(status.textContent).toContain('সদস্যপদ যাচাই হয়েছে');
+  expect(pending.size).toBe(0);
 });

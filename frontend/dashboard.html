@@ -1396,9 +1396,9 @@
     <button class="dashboard-telegram-close" type="button" aria-label="বন্ধ করুন" autofocus>×</button>
     <span class="dashboard-telegram-icon" aria-hidden="true">➤</span>
     <h2 id="telegramInviteTitle">টেলিগ্রামে All In One আপডেট</h2>
-    <p id="telegramInviteDescription">গ্রুপে যোগ দিলেই বট আপনার সদস্যপদ যাচাই করে গ্রুপে জানাবে।</p>
+    <p id="telegramInviteDescription">চ্যানেলে যোগ দিন। সদস্যপদ নিশ্চিত হলে স্বাগত বার্তা চ্যানেলে দেখাবে।</p>
     <div class="dashboard-telegram-actions" data-telegram-connection>
-      <button class="dashboard-telegram-join" type="button" data-telegram-connect>Telegram গ্রুপে যোগ দিন ↗</button>
+      <button class="dashboard-telegram-join" type="button" data-telegram-connect>Telegram চ্যানেলে যোগ দিন ↗</button>
       <p data-telegram-status role="status"></p>
       <button class="dashboard-telegram-dismiss" type="button">আর দেখাবেন না</button>
     </div>
@@ -1744,6 +1744,14 @@ async function init() {
   loadRecentOrders();
   loadServices();
   loadNotices();
+  if (user.telegram_verified_at) {
+    try {
+      const membership = await ABC.api('/telegram/status', { timeout: 4000, retryNetwork: false });
+      if (membership.ok && (await membership.json()).joined === false) {
+        user.telegram_verified_at = null;
+      }
+    } catch (_) { /* A status interruption does not block the dashboard. */ }
+  }
   telegramInviteShown = showTelegramInvite(user);
   loadBanners();
   loadSettings();
@@ -2154,6 +2162,6 @@ async function showNotices() {
 init();
 </script>
 <script src="/js/dashboard-v2.js?v=20261130-2"></script>
-<script src="/js/telegram-connect.js?v=20261129-1"></script>
+<script src="/js/telegram-connect.js?v=20261202-1"></script>
 </body>
 </html>
