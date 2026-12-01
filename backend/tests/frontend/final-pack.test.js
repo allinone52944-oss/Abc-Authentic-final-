@@ -150,8 +150,9 @@ describe('fill survival: live-save and previous-button save', () => {
 describe('address-book pick no longer loses the picked address', () => {
   test('manual permanent/present picks clear the copy flag and save the draft', () => {
     expect(extractFn(html, 'pickFilingAddress')).toContain("addresses[kind + 'Copy'] = false;");
-    expect(html).toContain("pickFilingAddress('perm', collectStep4, renderStep4, () => autoSaveDraft(4))");
-    expect(html).toContain("pickFilingAddress('pres', collectStep4, renderStep4, () => autoSaveDraft(4))");
+    const render = extractFn(html, 'renderStep4');
+    expect(render).toContain("pickFilingAddress('perm', collectStep4, () => goStep(4), () => autoSaveDraft(4))");
+    expect(render).toContain("pickFilingAddress('pres', collectStep4, () => goStep(4), () => autoSaveDraft(4))");
   });
 
   test('birthplace and auto picks save the draft', () => {

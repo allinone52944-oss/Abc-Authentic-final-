@@ -87,6 +87,33 @@ test('starting a new filing clears the old draft and its charge reference', () =
   expect(c.goStep).toHaveBeenCalledWith(1);
 });
 
+test.each([
+  ['auto', 6, true, 1],
+  ['manual', 6, true, 6],
+  ['manual', 6, false, 5],
+  ['manual', 4, false, 4],
+])('draft from %s at step %s with complete files %s opens step %s', async (mode, uiStep, complete, nextStep) => {
+  const types = complete ? [40, 41] : [40];
+  const draft = { mode, uiStep, draftId: 'existing-draft', s1: { firstNameBn: 'নমুনা' },
+    phone: '01000000000', docs: types.map(docType => ({docType, base64: 'fixture'})) };
+  const c = { S: {}, readDraftState: async () => ({ ok: true, draft }),
+    resetDraftPayment() {}, directAckClear() {}, busy() {}, resetSent() {}, renderResume() {},
+    localStorage: { getItem: () => 'saved-charge-key' }, draftWriteScope: () => ({}),
+    setDraftId: id => { c.S.draftId = id; }, goStep: jest.fn(), note: jest.fn() };
+  vm.createContext(c);
+  vm.runInContext('async ' + extract('openDraft', 'function renderResume()') +
+    extract('resumeGo', '/* ═══════════ address book view') +
+    extract('docsReadyForResend', 'function documentsReturnAction()'), c);
+  await c.openDraft('existing-draft');
+  c.resumeGo();
+  expect(c.S.mode).toBe('manual');
+  expect(c.S._submitKey).toBe('saved-charge-key');
+  expect(c.S.d.docs.map(doc => doc.docType)).toEqual(types.map(String));
+  expect(c.S.d.s1.firstNameBn).toBe('নমুনা');
+  expect(c.S.d.phone).toBe('01000000000');
+  expect(c.goStep).toHaveBeenCalledWith(nextStep);
+});
+
 test('auto paste keeps three labelled addresses separate and reads Bengali phone digits', () => {
   const c = {};
   vm.createContext(c);

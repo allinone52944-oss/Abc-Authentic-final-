@@ -226,21 +226,6 @@ input.bad, select.bad{border-color:var(--status-danger); box-shadow:0 0 0 3px rg
 .hsub{color:var(--text-muted); font-size:15px; margin:11px auto 0; max-width:540px}
 .hero .hico{font-size:52px; line-height:1.2; margin-bottom:6px}
 
-/* ── mode cards ── */
-.modes{display:grid; grid-template-columns:1fr 1fr; gap:14px; margin:22px 0 8px}
-.mode-card{
-  text-align:left; border:1px solid var(--border-light); border-radius:var(--rlg); padding:20px 18px;
-  background:linear-gradient(180deg, var(--bg-surface), var(--bg-subtle)); cursor:pointer;
-  transition:transform .15s, border-color .15s, box-shadow .15s; font-family:inherit; color:var(--text-main);
-}
-.mode-card:hover{transform:translateY(-3px); border-color:var(--primary-700); box-shadow:0 10px 15px rgba(15,23,42,.12)}
-.mico{width:46px; height:46px; border-radius:13px; display:grid; place-items:center; font-size:23px;
-  background:rgba(37,99,235,.12); border:1px solid var(--border-light); margin-bottom:12px}
-.mt{font-size:17px; font-weight:700; color:var(--primary-600); margin-bottom:5px}
-.ms{font-size:13px; color:var(--text-muted); line-height:1.6}
-.mtag{display:inline-block; font-size:11px; color:var(--text-light); background:var(--grad); border-radius:99px;
-  padding:2px 10px; font-weight:700; margin-left:7px; vertical-align:middle}
-
 /* ── address wrap + fab ── */
 .addrwrap{border:1px solid var(--bg-subtle); border-radius:var(--r-lg); padding:14px 14px 4px; background:var(--bg-subtle); margin-bottom:13px}
 .addrwrap .ah{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px}
@@ -408,20 +393,9 @@ input.bad, select.bad{border-color:var(--status-danger); box-shadow:0 0 0 3px rg
 .guide-det summary::after{content:'▾'; margin-left:auto; color:var(--text-muted)}
 .guide-det[open] summary::after{content:'▴'}
 .guide-det .gbody{padding:0 8px 8px}
-.dash2{display:grid; grid-template-columns:repeat(2,1fr); gap:12px; margin:12px 0 8px}
-.mode-card.compact{padding:14px 14px}
-.mode-card.compact .mico{width:38px; height:38px; font-size:19px; margin-bottom:8px; border-radius:11px}
-.mode-card.compact .mt{font-size:15px}
-.mode-card.compact .ms{font-size:12px}
-@media (max-width:760px){
-  /* মোবাইলেও ২টি কার্ড পাশাপাশি — স্ক্রল আরও কমে */
-  .dash2{grid-template-columns:repeat(2,1fr); gap:8px}
-  .mode-card.compact{padding:10px 6px; text-align:center}
-  .mode-card.compact .mico{margin:0 auto 6px; width:34px; height:34px; font-size:17px; border-radius:10px}
-  .mode-card.compact .mt{font-size:12px; margin-bottom:0}
-  .mode-card.compact .mt .mtag{display:block; margin:4px auto 0; width:fit-content}
-  .mode-card.compact .ms{display:none}
-}
+.application-start{margin:12px 0; text-align:center}
+.application-start .btn{min-height:44px; max-width:100%}
+@media (max-width:760px){.application-start .btn{width:100%}}
 /* ── প্রিভিউ: সব-এক-পেজে (কাগজের ছবি + OTP + খসড়া) ── */
 .pvdocs{display:flex; gap:8px; flex-wrap:wrap; margin-top:8px}
 .pvdoc{width:72px; height:72px; object-fit:cover; border-radius:10px; border:1px solid var(--border-light); cursor:pointer}
@@ -947,7 +921,7 @@ function renderStepper(activeIdx) {
   st.className = 'stepper';
   st.innerHTML = STEP_LBL.map((t, i) => {
     const cls = i < activeIdx ? 'done' : i === activeIdx ? 'active' : '';
-    return '<div class="stp ' + cls + '"><span class="n">' + (i < activeIdx ? '✓' : (i + 1)) + '</span><span>' + esc(t) + '</span></div>';
+    return '<div class="stp ' + cls + '"' + (i === activeIdx ? ' aria-current="step"' : '') + '><span class="n">' + (i < activeIdx ? '✓' : (i + 1)) + '</span><span>' + esc(t) + '</span></div>';
   }).join('');
 }
 function showBody(html) { $('stepBody').innerHTML = html; }
@@ -1629,27 +1603,21 @@ function renderHome() {
   showBody(
     '<div class="hero compact" id="applicationHome">' +
       '<h1 class="htitle">জন্ম নিবন্ধন আবেদন</h1>' +
-      '<p class="hsub">আবেদন পদ্ধতি বেছে নিন।</p>' +
+      '<p class="hsub">ছয়টি ধাপে তথ্য পূরণ করুন এবং জমার আগে মিলিয়ে নিন।</p>' +
     '</div>' +
-    '<div class="dash2">' +
-      '<button type="button" class="mode-card compact" id="mAuto"><span class="mico" aria-hidden="true">⚡</span>' +
-        '<span class="mt">অটো আবেদন</span><span class="ms">এক ফর্মে সব তথ্য দিন।</span></button>' +
-      '<button type="button" class="mode-card compact" id="mManual"><span class="mico" aria-hidden="true">🧭</span>' +
-        '<span class="mt">ধাপে ধাপে আবেদন</span><span class="ms">৬টি ধাপে তথ্য মিলিয়ে এগোন।</span></button>' +
+    '<div class="application-start">' +
+      '<button type="button" class="btn" id="mManual">ধাপে ধাপে আবেদন শুরু করুন →</button>' +
     '</div>' +
     '<details class="guide-det"><summary>আবেদনের নির্দেশিকা</summary><div class="gbody">' +
     '<div class="gsteps">' +
-      '<div class="gstep"><div class="n">১</div><div class="t"><b>পদ্ধতি বেছে নিন</b> — ⚡ অটো (এক ফর্মে সব তথ্য) অথবা 🧭 ধাপে ধাপে (৬টি ধাপে দেখে দেখে)।</div></div>' +
-      '<div class="gstep"><div class="n">২</div><div class="t"><b>তথ্য দিন</b> — অটোতে “📋 নমুনা ফরম্যাট” দেখে নিজের তথ্য বসিয়ে “📥 সব ঘর বসান” চাপুন।</div></div>' +
-      '<div class="gstep"><div class="n">৩</div><div class="t"><b>কাগজের ছবি যোগ করুন</b> — ধরন ৪০ ও ৪১-এর কাগজপত্রের ছবি তুলে/বেছে দিন।</div></div>' +
-      '<div class="gstep"><div class="n">৪</div><div class="t"><b>প্রিভিউতে মিলিয়ে নিন</b> — “👁️ প্রিভিউ দেখুন” চাপলে পুরো আবেদন এক পর্দায়; ভুল থাকলে “✏️ ঠিক করুন”।</div></div>' +
-      '<div class="gstep"><div class="n">৫</div><div class="t"><b>OTP বসান — জমা!</b> — মোবাইলে আসা কোডটি বসালেই আবেদন জমা হবে; নম্বর ও আসল PDF পেয়ে যাবেন।</div></div>' +
+      '<div class="gstep"><div class="n">১</div><div class="t"><b>তথ্য পূরণ করুন</b> — আবেদনের ভিত্তি বেছে নিয়ে পরিচিতি, পিতামাতা ও ঠিকানা পূরণ করুন।</div></div>' +
+      '<div class="gstep"><div class="n">২</div><div class="t"><b>কাগজ যোগ করুন</b> — ধরন ৪০ ও ৪১-এর ছবি সংযুক্ত করুন।</div></div>' +
+      '<div class="gstep"><div class="n">৩</div><div class="t"><b>মিলিয়ে জমা দিন</b> — প্রিভিউতে তথ্য ও মোবাইল নম্বর দেখুন। কোড এলে সেটি বসিয়ে জমা দিন।</div></div>' +
     '</div></div></details>' +
     ackHtml
   );
   const home = $('applicationHome');
   const isCurrentHome = () => home.isConnected && S.view === 'home' && historyKey('bdris_acks') === accountKey;
-  $('mAuto').onclick = () => startAuto();
   $('mManual').onclick = () => startManual();
   els('[data-copy]').forEach(b => b.onclick = () => copyText(b.dataset.copy));
   els('[data-pdf]').forEach(b => b.onclick = () => {
@@ -1971,15 +1939,16 @@ async function openDraft(draftId) {
   S._pasteRaw = '';
   setDraftId(dr.draftId || draftId);
   try { var savedKey = localStorage.getItem('bdris_submit_key_for_' + S.draftId); if (savedKey) S._submitKey = savedKey; } catch (e) {}
-  S.mode = dr.mode === 'auto' ? 'auto' : 'manual';
+  S.mode = 'manual';
   const savedDocs = Array.isArray(dr.docs) ? dr.docs : [];
   S.d = {
-    mode: S.mode, uiStep: parseInt(dr.uiStep, 10) || 0,
+    // A single-form draft has not crossed the individual step checks.
+    mode: S.mode, uiStep: dr.mode === 'auto' ? 0 : (parseInt(dr.uiStep, 10) || 0),
     s0: dr.s0 || {}, s1: dr.s1 || {}, s2: dr.s2 || {}, s2b: dr.s2b || {},
     relation: dr.relation || '',
     other: dr.other || {},
-    docs: savedDocs.filter(x => x && x.base64),
-    docsSaved: savedDocs.length,
+    docs: savedDocs.filter(x => x && x.base64).map(x => ({ ...x, docType: String(x.docType ?? '') })),
+    docsSaved: savedDocs.filter(Boolean).length,
     email: dr.email || '', phone: dr.phone || ''
   };
   draftWriteScope().version = Number.isSafeInteger(dr.writeVersion) ? dr.writeVersion : 0;
@@ -1991,22 +1960,20 @@ function renderResume() {
   setView('drafts'); renderStepper(-1); hideFail();
   const d = S.d, s1 = d.s1 || {};
   const nm = [s1.firstNameBn, s1.lastNameBn].filter(Boolean).join(' ') || 'নাম দেওয়া হয়নি';
-  const modeTxt = S.mode === 'auto' ? '⚡ অটো আবেদন' : '🧭 ধাপে ধাপে';
   const docsKept = (d.docs && d.docs.length) || 0;
   const docsSaved = d.docsSaved || 0;
-  const docsTxt = docsKept ? docsKept + 'টি কাগজ আগে দেওয়া ছিল'
+  const docsTxt = docsKept && docsKept < docsSaved
+    ? docsKept + 'টি কাগজ পাওয়া গেছে। যে ছবিগুলো নেই, কাগজপত্রের ধাপে আবার যোগ করুন।'
+    : docsKept ? docsKept + 'টি কাগজ আগে দেওয়া ছিল'
     : (docsSaved ? '⚠️ আগে ' + docsSaved + 'টি কাগজ দেওয়া ছিল — ছবিগুলো আবার যোগ করে দিতে হবে' : 'কোনো কাগজ যোগ করা হয়নি');
-  const hintGo = S.mode === 'auto'
-    ? '“চালিয়ে যান” চাপলে বাকি ধাপগুলো আগের মতোই এগোবে — শেষে ওটপি দিলেই জমা হবে।'
-    : '“চালিয়ে যান” চাপলে ঠিক যেখানে ছিলেন সেখানে ফিরবেন — আপনার পরের “পরবর্তী” চাপেই বাকিটা এগোবে।';
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">▶</span> খসড়া চালু করুন</div></div>' +
     '<div class="draft-card"><div class="di">📝</div><div>' +
       '<div class="dt">' + esc(nm) + '</div>' +
-      '<div class="ds">' + modeTxt + ' • জন্ম তারিখ: ' + esc(s1.dob || '—') + '</div>' +
+      '<div class="ds">ধাপে ধাপে • জন্ম তারিখ: ' + esc(s1.dob || '—') + '</div>' +
       '<div class="ds">' + esc(docsTxt) + '</div>' +
     '</div></div>' +
-    '<p class="hint mt14">' + hintGo + '</p>'
+    '<p class="hint mt14">সংরক্ষিত তথ্য দিয়ে ধাপে ধাপে আবেদন চালিয়ে যান।</p>'
   );
   setBtns([
     { html: '▶ চালিয়ে যান', fn: () => resumeGo() },
@@ -2024,17 +1991,10 @@ function renderResume() {
   ]);
 }
 function resumeGo() {
-  const n = Math.max(0, parseInt(S.d.uiStep, 10) || 0);
-  ensureReady(() => {
-    if (S.mode === 'auto') { startAuto(true); return; }
-    // লকস্টেপ: খসড়া চালু = শুধু আগের স্ক্রিনে ফেরা — বট নিজে কোনো ধাপ পাঠায় না।
-    // দরকারি ধাপগুলো ইউজারের পরের “পরবর্তী” ক্লিকেই ব্যাকএন্ডের ensureAligned সাজিয়ে নেবে।
-    if (n <= 1) { S.cur = 1; goStep(1); return; }
-    if (n >= 6) { S.cur = 6; S.otpStage = 'review'; goStep(6); return; } // যোগাযোগ/OTP ধাপ — কাগজপত্র তো সাইটে বসেই আছে; আবার আপলোড চাই না
-    const k = Math.min(n - 1, 4); // op4 (ডকুমেন্ট) বাদ — ইউজার আবার দেবেন (base64 খসড়ায় ছিল না)
-    S.cur = k === 4 ? 5 : n;
-    goStep(S.cur);
-  });
+  const step = Math.max(1, Math.min(6, parseInt(S.d.uiStep, 10) || 0));
+  const needsDocuments = step === 6 && !docsReadyForResend();
+  goStep(needsDocuments ? 5 : step);
+  if (needsDocuments) note('জমার আগে ধরন ৪০ ও ৪১-এর যে ছবিগুলো নেই, আবার যোগ করুন।', 'warn');
 }
 
 /* ═══════════ address book view ═══════════ */
@@ -2237,7 +2197,7 @@ function startNewFiling(mode) {
 }
 function goStep(n) {
   S.cur = n;
-  renderStepper(n - 1); hideFail(); hideBanner(); noteOff(); busy(false);
+  hideFail(); hideBanner(); noteOff(); busy(false);
   // FINAL-SOLUTION (#4): any step navigation voids a held
   // submit — the user is editing, so a stashed code must never
   // auto-fire against changed data. A fresh deliberate submit
@@ -2250,6 +2210,7 @@ function goStep(n) {
   else if (n === 4) renderStep4();
   else if (n === 5) renderStep5();
   else renderStep6();
+  renderStepper(n - 1);
 }
 function draftPayload(uiStep) {
   return {
@@ -3325,10 +3286,10 @@ function renderStep2() {
       ['division','district','cityCorpUpazila','paurasavaUnion','ward','postBn','postEn','vilBn','vilEn','houseBn','houseEn'].forEach(k => {
         if (rec[k] !== undefined) S.d.s1[k] = rec[k];
       });
-      renderStep2();
+      goStep(2);
       if (S.draftId) saveDraft(2, () => {});
       note('✔ ঠিকানা বসানো হয়েছে', 'ok');
-    }, () => renderStep2());
+    }, () => goStep(2));
   };
   setBtns([
     { html: 'পরবর্তী →', fn: () => submitStep2() },
@@ -3609,9 +3570,9 @@ function renderStep4() {
   if (!permCopy) addrWire('sp', z.perm || {});
   if (!presCopy) addrWire('rp', z.pres || {});
   if ($('spFromBirth')) $('spFromBirth').onclick = () => fillPrefixFromBirth('sp');
-  $('spBook').onclick = () => pickFilingAddress('perm', collectStep4, renderStep4, () => autoSaveDraft(4));
+  $('spBook').onclick = () => pickFilingAddress('perm', collectStep4, () => goStep(4), () => autoSaveDraft(4));
   $('rpFromPerm').onclick = fillPresentFromPermanent;
-  $('rpBook').onclick = () => pickFilingAddress('pres', collectStep4, renderStep4, () => autoSaveDraft(4));
+  $('rpBook').onclick = () => pickFilingAddress('pres', collectStep4, () => goStep(4), () => autoSaveDraft(4));
   setBtns([
     { html: 'পরবর্তী →', fn: () => submitStep4() },
     { html: '💾 খসড়ায় রাখুন', cls: 'ghost', fn: () => { collectStep4(); saveDraft(4, (r) => { if (r && r.ok) note('✔ খসড়ায় রাখা হয়েছে', 'ok'); else note('⚠️ খসড়া সেভ হয়নি — সংযোগ ফিরলে আবার চাপুন', 'err'); }); } },
@@ -4424,6 +4385,11 @@ function finishDirectSubmission(result) {
 }
 function sendOtp() {
   collectStep6();
+  if (!docsReadyForResend()) {
+    goStep(5);
+    note('কোড পাঠানোর আগে ধরন ৪০ ও ৪১-এর ছবি যোগ করুন।', 'warn');
+    return;
+  }
   const bad = [];
   ['c_phone', 'c_email'].forEach(id => { const e = $(id); if (e) e.classList.remove('bad'); });
   if (!/^01\d{9}$/.test(S.d.phone)) { bad.push('মোবাইল নম্বর (১১ ডিজিট, 01 দিয়ে শুরু)'); const e = $('c_phone'); if (e) e.classList.add('bad'); }
@@ -4478,19 +4444,19 @@ function renderOtpCode(sent) {
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">🔐</span> কোড বসান</div>' +
     '<p class="hint" id="otpSentHint">' + esc(tail) + '-এ শেষ হওয়া নম্বরে ' + (sent ? 'কোড পাঠানো হয়েছে। না এলে “আবার কোড পাঠান” চাপুন।' : 'কোড এখনো পাঠানো হয়নি — “আবার কোড পাঠান” চাপলে কোড আসবে, তারপর নিচের ঘরে বসান।') + ' <b>কোড কারও সাথে শেয়ার করবেন না।</b></p></div>' +
-    '<div class="otpboxes">' + [0,1,2,3,4,5].map(i => '<input class="otpbox" id="ob' + i + '" inputmode="numeric" maxlength="1" autocomplete="one-time-code">').join('') + '</div>'
+    '<div class="otpboxes" role="group" aria-label="আবেদন জমার কোড">' + [0,1,2,3,4,5].map(i => '<input class="otpbox" id="ob' + i + '" inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="কোডের অঙ্ক ' + (i + 1) + '">').join('') + '</div>'
   );
   const boxes = els('.otpbox');
-  const val = () => boxes.map(b => b.value.replace(/\D/g, '')).join('');
+  const val = () => boxes.map(b => bnDigits(b.value).replace(/\D/g, '')).join('');
   boxes.forEach((b, i) => {
     b.oninput = () => {
-      b.value = b.value.replace(/\D/g, '').slice(-1);
+      b.value = bnDigits(b.value).replace(/\D/g, '').slice(-1);
       if (b.value && boxes[i + 1]) boxes[i + 1].focus();
     };
     b.onkeydown = (e) => { if (e.key === 'Backspace' && !b.value && boxes[i - 1]) { boxes[i - 1].focus(); boxes[i - 1].value = ''; } };
     b.onpaste = (e) => {
       e.preventDefault();
-      const txt = (e.clipboardData || window.clipboardData).getData('text').replace(/\D/g, '');
+      const txt = bnDigits((e.clipboardData || window.clipboardData).getData('text')).replace(/\D/g, '');
       for (let k = 0; k < boxes.length; k++) boxes[k].value = txt[k] || '';
       (boxes[Math.min(txt.length, boxes.length - 1)] || boxes[0]).focus();
     };
@@ -4979,10 +4945,6 @@ async function downloadOriginal(url, no) {
   }
 }
 /* ═══════════ অটো আবেদন — এক ফর্মে সব ═══════════ */
-function startAuto(resume) {
-  if (!resume) startNewFiling('auto');
-  renderAuto();
-}
 function autoSel(id, list, want) {
   return '<select id="' + id + '">' + list.map(t => '<option' + ((want || list[0]) === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select>';
 }

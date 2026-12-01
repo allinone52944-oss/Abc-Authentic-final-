@@ -984,9 +984,6 @@ describe('OTP view send-proof (audit #16)', () => {
     expect(html).toMatch(/if \(!sec\) \{ renderOtpCode\(true\); return; \}/);
   });
 
-  test('resume with uiStep>=6 lands on the step-6 review screen, not the code view', () => {
-    expect(html).toMatch(/if \(n >= 6\) \{ S\.cur = 6; S\.otpStage = 'review'; goStep\(6\); return; \}/);
-  });
 
   test('no bare renderOtpCode() fallback remains', () => {
     expect(html).not.toMatch(/renderOtpCode\(\); return;/);
