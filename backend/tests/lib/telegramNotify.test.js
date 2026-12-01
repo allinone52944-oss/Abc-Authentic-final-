@@ -78,12 +78,24 @@ describe('telegramNotify sending', () => {
     const body = JSON.parse(opts.body);
     expect(body.chat_id).toBe(CHANNEL_ID);
     expect(body.parse_mode).toBe('HTML');
+    expect(body.reply_markup.inline_keyboard).toEqual([[{
+      text: '✦ সকল সেবা দেখুন ↗',
+      url: 'https://abc-authentic.store/services.html',
+      style: 'success',
+    }]]);
+    expect(body.text).not.toContain('https://abc-authentic.store');
     expect(body.text).toContain('<b>নতুন অর্ডার</b>');
     expect(body.text).toContain('<b>জা***</b>');
     expect(body.text).toContain('01XXXXXXX78');
     expect(body.text).toContain('NID Server Copy (Premium)');
     expect(body.text).toContain('৳১৫০');
     expect(body.text).toContain('#abc-123');
+    const [heading, details, signature] = body.text.split('\n\n');
+    expect(heading).toBe('🛍️ <b>নতুন অর্ডার</b>');
+    expect(details).toContain('👤 <b>গ্রাহক</b> · <b>জা***</b> · 01XXXXXXX78');
+    expect(details).toContain('📥 <b>স্ট্যাটাস</b> · অর্ডার গ্রহণ করা হয়েছে');
+    expect(details).toMatch(/🕒 <b>সময়<\/b> · <i>\d{2} [A-Za-z]+ \d{4}, .+ · ঢাকা<\/i>$/);
+    expect(signature).toBe('✦ <i>All In One ডিজিটাল সেবা</i>');
     // No full identifier ever leaves the server.
     expect(body.text).not.toContain('জাগাতপ্রিয়া');
     expect(body.text).not.toContain('01712345678');
@@ -121,6 +133,7 @@ describe('telegramNotify sending', () => {
     expect(body.text).toContain('<b>Ra***</b>');
     expect(body.text).toContain('৳৫০০');
     expect(body.text).toContain('bKash');
+    expect(body.text).toContain('💰 <b>ওয়ালেটে যোগ হয়েছে</b> · <b>৳৫০০</b>\n📲 <b>পেমেন্ট</b> · bKash');
     expect(body.text).not.toContain('Rahim Uddin');
     expect(body.text).not.toContain('01911112222');
   });
@@ -132,7 +145,7 @@ describe('telegramNotify sending', () => {
       userName: 'Fatema', userPhone: '01633334444', type: 'TIN Certificate',
     }, fetchImpl);
     const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
-    expect(body.text).toContain('<b>যাচাই সফল</b>');
+    expect(body.text).toContain('🛡️ <b>যাচাই সফল</b>');
     expect(body.text).toContain('<b>Fa***</b>');
     expect(body.text).toContain('TIN Certificate');
     expect(body.text).not.toContain('Fatema');
@@ -150,10 +163,12 @@ describe('telegramNotify sending', () => {
     const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
     // Headline wording is owner-approved — exact, never reworded.
     expect(body.text).toContain('<b>অভিনন্দন! আপনার কাজটি সফলভাবে সম্পন্ন হয়েছে।</b>');
+    expect(body.text).toMatch(/^✦ <b>ALL IN ONE<\/b> · ডেলিভারি আপডেট\n\n/);
     expect(body.text).toContain('🎉');
-    expect(body.text).toContain('<b>জা***</b>');
-    expect(body.text).toContain('01XXXXXXX78');
-    expect(body.text).toContain('NID Server Copy (Premium)');
+    expect(body.text).toContain('👤 জা***');
+    expect(body.text).not.toContain('01XXXXXXX78');
+    expect(body.text).toContain('<blockquote>📄 <b>NID Server Copy (Premium)</b></blockquote>');
+    expect(body.text).not.toContain('ফাইল ডাউনলোডের জন্য প্রস্তুত');
     expect(body.text).toContain('৳১৫০');
     expect(body.text).toContain('#ord-9');
     expect(body.text).not.toContain('জাগাতপ্রিয়া');
@@ -238,7 +253,7 @@ describe('telegramNotify sending', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
     expect(body.text).toContain('চার্জ হয়েছে, রিপোর্ট পাওয়া যায়নি');
-    expect(body.text).toContain('কাটা হয়েছে <b>৳১,২৩৪.৫</b>');
+    expect(body.text).toContain('💳 <b>কাটা হয়েছে</b> · <b>৳১,২৩৪.৫</b>');
     expect(body.text).toContain('Test &lt;Service&gt;');
     expect(body.text).toContain('#deadbeef…');
     expect(body.text).not.toContain('deadbeef-1234');
@@ -258,6 +273,8 @@ describe('telegramNotify sending', () => {
       await expect(Promise.all([notifyReportReady(db, order), notifyReportReady(db, order)])).resolves.toEqual([true, false]);
       expect(db.query).toHaveBeenCalledWith(expect.stringContaining("IS DISTINCT FROM 'true'"), ['report-id', 'u1', 'nid-server-report']);
       expect(fetchImpl).toHaveBeenCalledTimes(1);
+      const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
+      expect(body.text).toContain('<blockquote>📄 <b>Report</b>\n✅ আপনার ফাইল ডাউনলোডের জন্য প্রস্তুত</blockquote>');
     } finally {
       global.fetch = originalFetch;
     }

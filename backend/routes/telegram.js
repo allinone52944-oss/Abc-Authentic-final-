@@ -5,7 +5,7 @@ const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const db = require('../db');
 const { requireAuth } = require('../auth');
-const { destinationId } = require('../lib/telegramNotify');
+const { destinationId, formatMembershipWelcome, noticePayload } = require('../lib/telegramNotify');
 
 const router = express.Router();
 const INVITE_FORMAT = /^https:\/\/t\.me\/\+[A-Za-z0-9_-]{12,128}$/;
@@ -84,9 +84,7 @@ async function handleJoin(event) {
 
       const sent = await telegramRequest('sendMessage', {
         chat_id: chatId,
-        parse_mode: 'HTML',
-        text: '✅ <b>সদস্যপদ যাচাই সম্পন্ন</b>\nAll In One চ্যানেলে স্বাগতম, <a href="tg://user?id=' +
-          user.id + '">নতুন সদস্য</a>।',
+        ...noticePayload(formatMembershipWelcome(user.id)),
       });
       if (!sent) throw new Error('TELEGRAM_WELCOME_UNAVAILABLE');
     });

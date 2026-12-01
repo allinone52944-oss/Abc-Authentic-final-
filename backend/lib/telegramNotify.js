@@ -4,6 +4,7 @@
 // references leave the site. Configuration is read from TELEGRAM_BOT_TOKEN,
 // TELEGRAM_CHAT_ID and TELEGRAM_ANIMATED_STICKER_ID at send time.
 const SEND_TIMEOUT_MS = 5000;
+const SERVICES_URL = 'https://abc-authentic.store/services.html';
 const currency = new Intl.NumberFormat('bn-BD', { maximumFractionDigits: 2 });
 
 function token() {
@@ -58,10 +59,10 @@ function label(value, fallback) {
   return escapeHtml(text.slice(0, 140) || fallback);
 }
 
-function amountLine(title, amount) {
+function formatAmount(amount) {
   const value = Number(amount);
   return amount != null && Number.isFinite(value) && value >= 0
-    ? `${title} <b>৳${currency.format(value)}</b>` : '';
+    ? `<b>৳${currency.format(value)}</b>` : '';
 }
 
 function methodLabel(method) {
@@ -72,30 +73,57 @@ function methodLabel(method) {
   return label(method, '—');
 }
 
-function orderLine(orderId) {
+function orderReference(orderId) {
   const raw = String(orderId ?? '').trim();
   if (!raw) return '';
   const reference = raw.length > 8 ? raw.slice(0, 8) + '…' : raw;
-  return `অর্ডার <code>#${escapeHtml(reference)}</code>`;
+  return `<code>#${escapeHtml(reference)}</code>`;
+}
+
+function noticeRow(icon, title, value) {
+  return `${icon} <b>${title}</b> · ${value}`;
+}
+
+function formatNotice(headline, fields) {
+  const time = noticeRow('🕒', 'সময়', `<i>${dhakaTime()} · ঢাকা</i>`);
+  const details = [...fields.filter(Boolean), time].join('\n');
+  return [headline, details, '✦ <i>All In One ডিজিটাল সেবা</i>'].join('\n\n');
 }
 
 function buildMessage(headline, params, fields) {
-  const customer = `গ্রাহক <b>${maskName(params.userName)}</b> · ${maskPhone(params.userPhone)}`;
-  return [
-    headline,
-    '',
-    fields.filter(Boolean).join('\n'),
-    '',
-    customer,
-    `<i>${dhakaTime()} · ঢাকা</i>`,
-  ].join('\n');
+  const customer = noticeRow('👤', 'গ্রাহক', `<b>${maskName(params.userName)}</b> · ${maskPhone(params.userPhone)}`);
+  const reference = orderReference(params.orderId);
+  return formatNotice(headline, [customer, ...fields, reference && noticeRow('🧾', 'অর্ডার', reference)]);
 }
 
-function serviceMessage(headline, params, amountTitle = 'ফি') {
+function formatMembershipWelcome(memberId) {
+  return formatNotice('✅ <b>সদস্যপদ যাচাই সম্পন্ন</b>', [
+    noticeRow('👤', 'স্বাগতম', `<a href="tg://user?id=${memberId}">নতুন সদস্য</a>`),
+    'রিচার্জ ও কাজের আপডেট এই চ্যানেলেই পাবেন।',
+  ]);
+}
+
+function noticePayload(text) {
+  return {
+    text,
+    parse_mode: 'HTML',
+    link_preview_options: { is_disabled: true },
+    reply_markup: {
+      inline_keyboard: [[{
+        text: '✦ সকল সেবা দেখুন ↗',
+        url: SERVICES_URL,
+        style: 'success',
+      }]],
+    },
+  };
+}
+
+function serviceMessage(headline, params, status, amountTitle = 'ফি') {
+  const amount = formatAmount(params.fee);
   return buildMessage(headline, params, [
-    `সেবা <b>${label(params.serviceLabel, 'ডিজিটাল সেবা')}</b>`,
-    amountLine(amountTitle, params.fee),
-    orderLine(params.orderId),
+    noticeRow('📌', 'সেবা', label(params.serviceLabel, 'ডিজিটাল সেবা')),
+    status,
+    amount && noticeRow('💳', amountTitle, amount),
   ]);
 }
 
@@ -119,41 +147,53 @@ async function postTelegram(method, body, fetchImpl) {
 }
 
 async function sendNotice(text, fetchImpl, withSticker = true) {
-  const sent = await postTelegram('sendMessage', {
-    text,
-    parse_mode: 'HTML',
-    link_preview_options: { is_disabled: true },
-  }, fetchImpl);
+  const sent = await postTelegram('sendMessage', noticePayload(text), fetchImpl);
   const fileId = sent && withSticker && stickerId();
   if (fileId) await postTelegram('sendSticker', { sticker: fileId, disable_notification: true }, fetchImpl);
   return sent;
 }
 
 function notifyOrder(params = {}, fetchImpl = globalThis.fetch) {
-  return sendNotice(serviceMessage('📥 <b>নতুন অর্ডার</b>', params), fetchImpl);
+  const status = noticeRow('📥', 'স্ট্যাটাস', 'অর্ডার গ্রহণ করা হয়েছে');
+  return sendNotice(serviceMessage('🛍️ <b>নতুন অর্ডার</b>', params, status), fetchImpl);
 }
 
 function notifyRecharge(params = {}, fetchImpl = globalThis.fetch) {
+  const amount = formatAmount(params.amount);
   const text = buildMessage('💳 <b>রিচার্জ সফল</b>', params, [
-    amountLine('ওয়ালেটে যোগ হয়েছে', params.amount),
-    `মাধ্যম <b>${methodLabel(params.method)}</b>`,
+    amount && noticeRow('💰', 'ওয়ালেটে যোগ হয়েছে', amount),
+    noticeRow('📲', 'পেমেন্ট', methodLabel(params.method)),
   ]);
   return sendNotice(text, fetchImpl);
 }
 
 function notifyVerify(params = {}, fetchImpl = globalThis.fetch) {
-  const text = buildMessage('🔍 <b>যাচাই সফল</b>', params, [
-    `সেবা <b>${label(params.type, 'যাচাই')}</b>`,
+  const text = buildMessage('🛡️ <b>যাচাই সফল</b>', params, [
+    noticeRow('📌', 'সেবা', label(params.type, 'যাচাই')),
   ]);
   return sendNotice(text, fetchImpl);
 }
 
 function notifySuccess(params = {}, fetchImpl = globalThis.fetch) {
-  return sendNotice(serviceMessage('🎉 <b>অভিনন্দন! আপনার কাজটি সফলভাবে সম্পন্ন হয়েছে।</b>', params), fetchImpl);
+  const service = label(params.serviceLabel, 'ডিজিটাল সেবা');
+  const fileStatus = params.fileReady === true ? '\n✅ আপনার ফাইল ডাউনলোডের জন্য প্রস্তুত' : '';
+  const reference = orderReference(params.orderId);
+  const details = [
+    reference && `🧾 ${reference}`,
+    `👤 ${maskName(params.userName)}`,
+    formatAmount(params.fee),
+  ].filter(Boolean).join(' · ');
+
+  return sendNotice([
+    '✦ <b>ALL IN ONE</b> · ডেলিভারি আপডেট',
+    '🎉 <b>অভিনন্দন! আপনার কাজটি সফলভাবে সম্পন্ন হয়েছে।</b>',
+    `<blockquote>📄 <b>${service}</b>${fileStatus}</blockquote>`,
+    details,
+  ].join('\n\n'), fetchImpl);
 }
 
 function notifyPaidFailure(params = {}, fetchImpl = globalThis.fetch) {
-  return sendNotice(serviceMessage('⚠️ <b>চার্জ হয়েছে, রিপোর্ট পাওয়া যায়নি</b>', params, 'কাটা হয়েছে'), fetchImpl, false);
+  return sendNotice(serviceMessage('⚠️ <b>চার্জ হয়েছে, রিপোর্ট পাওয়া যায়নি</b>', params, '', 'কাটা হয়েছে'), fetchImpl, false);
 }
 
 // Some engines charge at Create and render later. Only the first generated
@@ -172,7 +212,7 @@ async function notifyReportReady(db, { userId, orderId, engineId, serviceLabel }
       [orderId, userId, engineId],
     );
     if (order) return notifySuccess({
-      userName: order.name, userPhone: order.phone, serviceLabel, fee: order.price, orderId,
+      userName: order.name, userPhone: order.phone, serviceLabel, fee: order.price, orderId, fileReady: true,
     });
   } catch (_) {
     // Group notifications cannot fail a document download.
@@ -191,4 +231,6 @@ module.exports = {
   maskPhone,
   dhakaTime,
   destinationId,
+  formatMembershipWelcome,
+  noticePayload,
 };

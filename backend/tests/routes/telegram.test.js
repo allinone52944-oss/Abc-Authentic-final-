@@ -81,6 +81,14 @@ test('an actual channel join verifies and posts the welcome once', async () => {
   expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toMatchObject({
     chat_id: group, text: expect.stringContaining('সদস্যপদ যাচাই সম্পন্ন'),
   });
+  const welcome = JSON.parse(global.fetch.mock.calls[0][1].body);
+  expect(welcome.text).toContain('রিচার্জ ও কাজের আপডেট এই চ্যানেলেই পাবেন।');
+  expect(welcome.reply_markup.inline_keyboard).toEqual([[{
+    text: '✦ সকল সেবা দেখুন ↗',
+    url: 'https://abc-authentic.store/services.html',
+    style: 'success',
+  }]]);
+  expect(welcome.text).toContain('<a href="tg://user?id=123456">নতুন সদস্য</a>');
   db.__reset();
   db.__routeQuery([['WITH matched', { rows: [] }]]);
   await webhook(joinUpdate()).expect(200);
