@@ -1166,6 +1166,21 @@ describe('Point 4: form flow like MRP', () => {
 });
 
 describe('e-passport output and retry', () => {
+  function a4PdfFixture() {
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>',
+    ];
+    let pdf = '%PDF-1.7\n';
+    const positions = objects.map((object, index) => {
+      const position = String(pdf.length).padStart(10, '0');
+      pdf += (index + 1) + ' 0 obj\n' + object + '\nendobj\n';
+      return position + ' 00000 n \n';
+    });
+    return pdf + 'xref\n0 4\n0000000000 65535 f \n' + positions.join('') +
+      'trailer\n<< /Root 1 0 R /Size 4 >>\nstartxref\n' + pdf.length + '\n%%EOF\n';
+  }
   function pageWithResponses({ invalidPdf = false, loseChargeResponse = false, beforeCharge, snapshotBytes, failHistory = false, failDownload = false } = {}) {
     const chargeKeys = [], pdfUrls = [], pdfBodies = [], downloads = [], history = [];
     let downloadAttempts = 0;
@@ -1186,12 +1201,17 @@ describe('e-passport output and retry', () => {
         if (url.startsWith('/epassport/pdf?')) {
           pdfUrls.push(url);
           pdfBodies.push(options.body);
-          const bytes = invalidPdf && pdfUrls.length === 1 ? '%PDF-1.7\npartial' : '%PDF-1.7\n%%EOF\n';
+          const complete = a4PdfFixture();
+          let bytes = complete;
+          if (pdfUrls.length === 1) {
+            if (invalidPdf === 'bad offset') bytes = complete.replace(/startxref\n\d+/, 'startxref\n999999');
+            else if (invalidPdf) bytes = '%PDF-1.7\npartial';
+          }
           return {ok: true, headers: {get: () => 'application/pdf'}, blob: async () => new Blob([bytes])};
         }
         if (url === '/engine-jobs') {
           history.push(options.body);
-          if(failHistory && history.length === 1) return {ok: false};
+          if(failHistory && history.length === 1) return {ok: true, json: async () => ({ok: false})};
         }
         return {ok: true, json: async () => ({ok: true, charged: 20, balance: 480})};
       },
@@ -1205,8 +1225,8 @@ describe('e-passport output and retry', () => {
     await new Promise(resolve => setImmediate(resolve));
   }
 
-  test('an incomplete PDF is rejected and retry keeps the paid reference', async () => {
-    const page = pageWithResponses({invalidPdf: true});
+  test.each([true, 'bad offset'])('an unreadable PDF is rejected and retry keeps the paid reference (%s)', async invalidPdf => {
+    const page = pageWithResponses({invalidPdf});
     await clickCreate(page);
     expect(page.downloads).toHaveLength(0);
     expect(page.documentStub.body.classList.contains('flow-result')).toBe(false);
@@ -1214,6 +1234,28 @@ describe('e-passport output and retry', () => {
     expect(page.chargeKeys).toHaveLength(1);
     expect(page.pdfUrls[1]).toBe(page.pdfUrls[0]);
     expect(page.downloads).toHaveLength(1);
+  });
+
+  test('editing the form after a failed PDF does not change the paid retry', async () => {
+    const page = pageWithResponses({invalidPdf: true});
+    await clickCreate(page);
+    fillForm(page.els, {...FULL_FORM, givenName: 'LATER EDIT'});
+    await clickCreate(page);
+    expect(page.chargeKeys).toHaveLength(1);
+    expect(page.pdfBodies[1]).toBe(page.pdfBodies[0]);
+    expect(page.history[0].get('name')).toBe(FULL_FORM.givenName + ' ' + FULL_FORM.surname);
+  });
+
+  test('a missing field opens its collapsed section and receives focus before charging', async () => {
+    const page = pageWithResponses();
+    const field = page.els['eng-countryCode'];
+    const section = { open:false };
+    field.value = '';
+    field.closest = () => section;
+    await clickCreate(page);
+    expect(section.open).toBe(true);
+    expect(field.focused).toBe(true);
+    expect(page.chargeKeys).toHaveLength(0);
   });
 
   test('the charge request uses the same key after a lost response', async () => {

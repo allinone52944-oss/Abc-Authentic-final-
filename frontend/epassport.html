@@ -185,17 +185,17 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
 
     <div class="engine-group form-grid">
      <p class="engine-legend">জরুরি যোগাযোগ</p>
+     <div class="form-field"><label for="eng-emergencyName">জরুরি যোগাযোগের নাম</label>
+     <input type="text" id="eng-emergencyName" data-engine="emergencyName" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
+     <div class="form-field"><label for="eng-relationship">সম্পর্ক</label>
+     <input type="text" id="eng-relationship" data-engine="relationship" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
      <label class="checkbox"><input type="checkbox" id="eng-sameEmergency" data-engine="sameEmergency"> জরুরি ঠিকানা একই রাখুন</label>
      <div id="eng-emergency-box">
       <div class="form-field"><label for="eng-emergencyAddress">জরুরি ঠিকানা</label>
       <input type="text" id="eng-emergencyAddress" data-engine="emergencyAddress" spellcheck="false" autocomplete="off"></div>
      </div>
-     <div class="engine-row">
-      <div><label for="eng-phone">ফোন</label><input type="text" id="eng-phone" data-engine="phone" spellcheck="false" autocomplete="off"></div>
-      <div><label for="eng-relationship">সম্পর্ক</label><input type="text" id="eng-relationship" data-engine="relationship" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
-     </div>
-     <div class="form-field"><label for="eng-emergencyName">জরুরি কন্টাক্টের নাম</label>
-     <input type="text" id="eng-emergencyName" data-engine="emergencyName" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
+     <div class="form-field"><label for="eng-phone">ফোন নম্বর</label>
+     <input type="text" id="eng-phone" data-engine="phone" inputmode="tel" spellcheck="false" autocomplete="off"></div>
     </div>
 
     <details class="engine-group passport-extra">
@@ -1185,6 +1185,16 @@ function chargeCreate(idem,passportNo){
     return {ok:false,message:'ইন্টারনেট সংযোগ নেই — সংযোগ ফিরলে আবার চেষ্টা করুন।'};
   });
 }
+async function hasPdfTrailer(blob){
+  const [header,tail]=await Promise.all([blob.slice(0,5).text(),blob.slice(-1024).text()]);
+  const trailer=/(?:^|[\r\n])startxref\s+(\d+)\s+%%EOF[ \t\r\n\f\0]*$/.exec(tail);
+  if(header!=='%PDF-' || !trailer)return false;
+  const offset=Number(trailer[1]);
+  if(!Number.isSafeInteger(offset) || offset<8 || offset>=blob.size)return false;
+  const section=await blob.slice(offset,offset+1024).text();
+  return /^xref\s/.test(section) ||
+    (/^\d+\s+\d+\s+obj\b/.test(section) && /\/Type\s*\/XRef\b/.test(section));
+}
 function exportPdf(idem,passportNo,html){
   var ABCref=window.ABC;
   if(!ABCref||!ABCref.api)return Promise.resolve({ok:false,message:'সেবার সাথে সংযোগ করা যাচ্ছে না — পেজটি রিফ্রেশ করে আবার চেষ্টা করুন।'});
@@ -1201,9 +1211,7 @@ function exportPdf(idem,passportNo,html){
         return {ok:false,message:'PDF তৈরি করা যায়নি — আবার চেষ্টা করুন।'};
       }
       return r.blob().then(async function(blob){
-        const header = await blob.slice(0,5).text();
-        const tail = await blob.slice(-1024).text();
-        if(header !== '%PDF-' || !tail.trimEnd().endsWith('%%EOF')){
+        if(!await hasPdfTrailer(blob)){
           return {ok:false,message:'সম্পূর্ণ PDF পাওয়া যায়নি। এই পেজেই আবার চেষ্টা করুন।'};
         }
         return {ok:true,blob:blob};
@@ -1222,8 +1230,8 @@ function saveHistoryCopy(pdf){
     fd.append('name',pdf.personName);
     fd.append('idempotency_key',pdf.idem);
     return window.ABC.api('/engine-jobs',{method:'POST',body:fd,timeout:60000});
-  }).then(function(r){
-    if(!r.ok)throw new Error('history save');
+  }).then(async function(r){
+    if(!r.ok || (await r.json())?.ok !== true)throw new Error('history save');
     if(lastPdf===pdf&&resultMessage)resultMessage.textContent=pdf.doneText;
   }).catch(function(){
     pdf.historySave=null;
@@ -1237,8 +1245,9 @@ function finishCreateWithPdf(idem,no,name,charged,html,personName){
   return exportPdf(idem,no,html).then(function(pdf){
     setCreating(false);
     if(!pdf||!pdf.ok){
-      pdfRetry={idem:idem,no:no,charged:charged};
-      say((pdf&&pdf.message)?pdf.message:'PDF তৈরি করা যায়নি — আবার চেষ্টা করুন।');
+      pdfRetry={idem:idem,no:no,name:name,charged:charged,html:html,personName:personName};
+      say(((pdf&&pdf.message)?pdf.message:'PDF তৈরি করা যায়নি।')+
+        ' একই নম্বরে আবার চেষ্টা করলে আগের তথ্য দিয়েই PDF তৈরি হবে।');
       return false;
     }
     pdfRetry=null;
@@ -1255,6 +1264,12 @@ function finishCreateWithPdf(idem,no,name,charged,html,personName){
     return true;
   });
 }
+function focusFormField(field){
+  if(!field)return;
+  const section=field.closest?.('details.passport-extra');
+  if(section)section.open=true;
+  field.focus();
+}
 function createEpassport(){
   if(creating || pendingUploads.size) return;
   applyAll();
@@ -1263,17 +1278,23 @@ function createEpassport(){
   if(missing){
     var el=engInput(missing[0]);
     say(missing[1]+' পূরণ করুন।');
-    if(el)el.focus();
+    focusFormField(el);
     return;
   }
   var issues=validateEngine();
   if(issues.length){
     say('পাসপোর্ট তৈরির আগে ঠিক করুন: '+issues[0]);
     var invalid=document.querySelector('[data-engine]:invalid');
-    if(invalid)invalid.focus();
+    focusFormField(invalid);
     return;
   }
   var pp=up(raw('passportNo')).replace(/\s/g,'');
+  /* Retry the same paid export with its original data. */
+  if(pdfRetry&&pdfRetry.no===pp){
+    setCreating(true);
+    finishCreateWithPdf(pdfRetry.idem,pp,pdfRetry.name,pdfRetry.charged,pdfRetry.html,pdfRetry.personName);
+    return;
+  }
   var name='E-Passport-'+pp+'.pdf';
   var personName=fullName(state);
   // Capture the exact form and images behind this charge before any request.
@@ -1286,14 +1307,6 @@ function createEpassport(){
     }
   }catch(e){
     say('PDF-এর তথ্য প্রস্তুত করা যায়নি। আবার চেষ্টা করুন।');
-    return;
-  }
-  /* Retry of a failed PDF export: the Create for this passport number
-     already succeeded and was charged — reuse its idempotency key and
-     skip the charge entirely. The key is kept until a PDF succeeds. */
-  if(pdfRetry&&pdfRetry.no===pp){
-    setCreating(true);
-    finishCreateWithPdf(pdfRetry.idem,pp,name,pdfRetry.charged,html,personName);
     return;
   }
   let idem = createAttempts.get(pp);
