@@ -26,6 +26,51 @@ test('failed charge token stops progress and sends no official submission', asyn
   expect(active.size).toBe(0); expect(c.S.otpStage).toBe('code'); expect(sends).toBe(0);
 });
 
+test.each([false, true])('the final submission response renders once whether the socket arrived first (%s)', async socketFirst => {
+  const originalRec = { appId: '123456789' };
+  const result = { ok: true, completed: true, httpFallback: true, ackNum: '123456789',
+    ackId: 'Final receipt', submissionProof: 'fixture-proof', originalRec };
+  const c = {
+    S: { d: {}, view: 'flow' }, window: { abcDirectSubmitToken: async () => 'fixture-receipt' },
+    DIRECT_HTTP_SUBMIT_TIMEOUT_MS: 200000, busy() {}, hideFail() {}, hideBanner() {}, noteOff() {},
+    setInterval: () => 1, clearInterval() {}, opAbort() {}, directAckClear() {},
+    directCtx: () => ({}), curAccessToken: () => 'fixture-session', canonicalAck: value => value,
+    $: () => ({}), ServiceSuccess: { show: jest.fn() },
+    showUnconfirmedSocketSubmission: jest.fn(),
+    showDone: jest.fn(d => { c.S.view = 'done'; c.S._done = d; c.S.ackNo = d.ackNum; }),
+    directHttpPost: jest.fn(async () => {
+      if (socketFirst) c.renderApplicationCompletion({
+        ackNum: result.ackNum, ackId: 'Accepted', submissionProof: result.submissionProof,
+        attachmentsPending: true, pdf: { base64: 'fixture' },
+      });
+      return { acked: true, r: result };
+    }),
+  };
+  vm.createContext(c);
+  vm.runInContext('async ' + extract('directSubmit', 'function sendOtp()') +
+    extract('sameApplicationReceipt', "socket.on('BOT_STATUS'"), c);
+  await c.directSubmit('123456', false);
+  expect(c.directHttpPost).toHaveBeenCalledTimes(1);
+  expect(c.showDone.mock.calls.filter(([, restore]) => !restore)).toHaveLength(1);
+  expect(c.ServiceSuccess.show).toHaveBeenCalledTimes(1);
+  expect(c.showUnconfirmedSocketSubmission).not.toHaveBeenCalled();
+  expect(c.S._done).toMatchObject({ ackNum: result.ackNum, original: originalRec, attachmentsPending: false });
+  if (socketFirst) expect(c.S._done.pdf.base64).toBe('fixture');
+  c.renderApplicationCompletion({ ...result, attachmentsPending: true });
+  expect(c.S._done.attachmentsPending).toBe(false);
+});
+
+test('an unproven success response preserves the draft and shows an unconfirmed result', () => {
+  const c = { S: { draftId: 'fixture' }, clearInterval() {}, busy() {}, renderApplicationCompletion: jest.fn(),
+    showUnconfirmedSocketSubmission: jest.fn() };
+  vm.createContext(c);
+  vm.runInContext(extract('directSubmitAck', 'function sendOtp()'), c);
+  c.directSubmitAck({ ok: true, path: 'http', completed: true }, '123456');
+  expect(c.renderApplicationCompletion).not.toHaveBeenCalled();
+  expect(c.showUnconfirmedSocketSubmission).toHaveBeenCalledTimes(1);
+  expect(c.S.draftId).toBe('fixture');
+});
+
 test('starting a new filing clears the old draft and its charge reference', () => {
   const c = {
     S: { draftId: 'old-draft', _submitKey: 'old-charge', _submitTok: 'old-receipt', _pasteRaw: 'পুরোনো', d: { s1: { firstNameBn: 'পুরোনো' } } },

@@ -4326,6 +4326,10 @@ async function directSubmit(otp, alreadyVerified) {
   if (S.d !== filing || S.view !== 'flow' || S.otpStage !== 'submitting') {
     clearInterval(progressTimer);
     if (S._submitProgressTimer === progressTimer) S._submitProgressTimer = null;
+    if (S.d === filing && S.view === 'done' && posted.acked &&
+        posted.r?.ackNum && String(posted.r.ackNum) === String(S.ackNo)) {
+      finishDirectSubmission(posted.r);
+    }
     return;
   }
   if (!posted.acked) { directSubmitUnknown(); return; }
@@ -4334,7 +4338,7 @@ async function directSubmit(otp, alreadyVerified) {
 function directSubmitAck(r, otp) {
   try { clearInterval(S._submitProgressTimer); S._submitProgressTimer = null; } catch (e) {}
   busy(false);
-  if (!r) { S.otpStage = 'code'; showFail(['সার্ভারের জবাব আসেনি']); return; }
+  if (!r) { showUnconfirmedSocketSubmission(); return; }
   // OTP-TRAP (C3): chain-classified verify failure — the code
   // expired or is wrong. Surface the resend message, keep the
   // OTP view, and NEVER fall back to a bot submit: the bot page
@@ -4378,10 +4382,8 @@ function directSubmitAck(r, otp) {
   }
   if (r.httpFallback === true) {
     if (r.ok === true) {
-      // The runner already ran the Playwright fallback, and
-      // submitS4 itself emitted BOT_STATUS COMPLETED — that event
-      // owns the DONE display, so nothing more is rendered here.
-      S._directOtp = false;
+      // The socket's earlier acceptance event can arrive first or be lost.
+      if (!finishDirectSubmission(r)) showUnconfirmedSocketSubmission();
       return;
     }
     // Fallback failed definitively — retry goes via bot.
@@ -4399,22 +4401,26 @@ function directSubmitAck(r, otp) {
     return;
   }
   if (r.ok === true && r.path === 'http') {
-    // Pure-HTTP success → the SAME DONE screen as the bot path
-    // (showDone + its original-PDF pending button + ORIG_READY
-    // cache + charge-10 fetch are untouched and shared). KNOWN
-    // GAP, stated not hidden: the HTTP submit returns no ack
-    // number today (its success-page ack format is unverified),
-    // so DONE shows the existing 'number not read' text and the
-    // original-PDF button has no key until the live test
-    // confirms the ack format — then only the ackId mapping
-    // below needs the number, no new flow.
-    S._directOtp = false; S._lastDirectOtp = null;
-    showDone({ ackId: '', screenshot: null, pdf: null, original: null });
+    if (!finishDirectSubmission(r)) showUnconfirmedSocketSubmission();
     return;
   }
   // Any other failure: truthful, buttons freed, OTP view kept.
   S._directOtp = false; S.otpStage = 'code';
   showFail([san((r && (r.message || r.httpReason)) || 'জমা হয়নি — আবার চেষ্টা করুন')]);
+}
+function finishDirectSubmission(result) {
+  if (result?.ok !== true || result.completed !== true ||
+      !/^\d{4,20}$/.test(String(result.ackNum || '')) || !result.submissionProof) return false;
+  renderApplicationCompletion({
+    ackId: result.ackId,
+    ackNum: result.ackNum,
+    submissionProof: result.submissionProof,
+    screenshot: result.screenshot,
+    pdf: result.pdf,
+    original: result.originalRec || null,
+    attachmentsPending: false,
+  });
+  return true;
 }
 function sendOtp() {
   collectStep6();
@@ -6283,6 +6289,41 @@ function handleFreshReady(d) {
   note('🔄 সংযোগ নতুন — ধাপ ১ থেকে আবার সাজানো হবে (তথ্য আপনার হাতেই আছে)', 'info');
   return true;
 }
+function sameApplicationReceipt(a, b) {
+  return a?.ackNum && b?.ackNum
+    ? String(a.ackNum) === String(b.ackNum)
+    : !!(a?.ackId && a.ackId === b?.ackId);
+}
+function renderApplicationCompletion(d) {
+  const previous = S._done;
+  const sameApplication = sameApplicationReceipt(d, previous);
+  if (sameApplication && S.view !== 'done') return;
+  if (S.view === 'done' && !sameApplication) return;
+  busy(false);
+  opAbort();
+  S._heldPrep = null;
+  S._directOtp = false;
+  S._lastDirectOtp = null;
+  directAckClear();
+  S.otpStage = 'done';
+  if (sameApplication) {
+    showDone(Object.assign({}, previous, {
+      screenshot: d.screenshot || previous.screenshot || null,
+      pdf: d.pdf?.base64 ? d.pdf : previous.pdf || null,
+      ackNum: d.ackNum || previous.ackNum,
+      submissionProof: d.submissionProof || previous.submissionProof,
+      original: d.original || previous.original,
+      attachmentsPending: !!(previous.attachmentsPending && d.attachmentsPending),
+    }), true);
+    return;
+  }
+  showDone(d);
+  if (canonicalAck(S.ackNo)) {
+    globalThis.ServiceSuccess?.show($('stepBody'), {
+      message:'আপনার আবেদন সফলভাবে জমা হয়েছে।',
+    });
+  }
+}
 socket.on('BOT_STATUS', (d) => {
   d = (d && typeof d === 'object') ? d : {};
   const st = d.status;
@@ -6411,37 +6452,7 @@ socket.on('BOT_STATUS', (d) => {
     return;
   }
   if (st === 'COMPLETED') {
-    if (S.view !== 'done' && d.ackId && d.ackId === S._done?.ackId) return;
-    busy(false);
-    opAbort();
-    S._heldPrep = null; // submitted — a parked send must never resurrect after DONE
-    S._directOtp = false; // DIRECT-PATH WIRING: submitted — no direct phase survives DONE
-    directAckClear(); // DIRECT ACK TIMEOUT: no fallback after DONE
-    S.otpStage = 'done';
-    // ALL-BUGS (c): the banner shows the moment the site accepts.
-    // submitS4 emits COMPLETED before its screenshot/PDF capture,
-    // and the legacy handler re-emits it with attachments — a
-    // second COMPLETED for the same ack is an attachments update,
-    // never a second DONE (restore-render skips addAck + draft
-    // delete, so the recent list can never double).
-    if (S.view === 'done' && S._done && d.ackId && S._done.ackId && d.ackId === S._done.ackId) {
-      const merged = Object.assign({}, S._done, {
-        screenshot: d.screenshot || S._done.screenshot || null,
-        pdf: (d.pdf && d.pdf.base64) ? d.pdf : (S._done.pdf || null),
-        ackNum: d.ackNum || S._done.ackNum,
-        submissionProof: d.submissionProof || S._done.submissionProof,
-        original: d.original || S._done.original,
-        attachmentsPending: !!d.attachmentsPending,
-      });
-      showDone(merged, true);
-      return;
-    }
-    showDone(d);
-    if (canonicalAck(S.ackNo)) {
-      globalThis.ServiceSuccess?.show(document.querySelector('.done-result'), {
-        message:'আপনার আবেদন সফলভাবে জমা হয়েছে।',
-      });
-    }
+    renderApplicationCompletion(d);
     return;
   }
   if (st === 'COMPLETED_ATTACHMENTS') {
@@ -6451,11 +6462,11 @@ socket.on('BOT_STATUS', (d) => {
     // new DONE, never a second recent-list entry.
     // 2026-11-13: a late attachment for a different acknowledgement
     // is ignored, so application B can never show application A's copy.
-    if (d.ackId && S._done && S._done.ackId && d.ackId !== S._done.ackId) return;
+    if (!sameApplicationReceipt(d, S._done)) return;
     if (d.screenshot) S.photo = d.screenshot;
     if (d.pdf && d.pdf.base64) {
       S.pdf = d.pdf;
-      if (S._done?.ackId && S._done.ackId === d.ackId) storeAckCopy(S._doneLocalAckId, d.pdf);
+      storeAckCopy(S._doneLocalAckId, d.pdf);
     }
     if (S.view === 'done' && S._done) {
       const merged = Object.assign({}, S._done, {

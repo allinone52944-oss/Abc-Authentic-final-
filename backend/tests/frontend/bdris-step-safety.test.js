@@ -29,9 +29,19 @@ test('a failed draft save on pause does not claim it was saved', () => {
 test('a late file for another application does not replace the shown result', () => {
   const src = html.slice(html.indexOf("if (st === 'COMPLETED_ATTACHMENTS') {"), html.indexOf("if (st === 'ERROR') {"));
   const c = { S: { view: 'done', _done: { ackId: 'B-222' }, pdf: { base64: 'B' } }, showDone() { throw Error('must not render'); } };
-  vm.createContext(c); vm.runInContext('function h(st, d) {' + src + '}', c);
+  vm.createContext(c); vm.runInContext(fn('sameApplicationReceipt') + 'function h(st, d) {' + src + '}', c);
   c.h('COMPLETED_ATTACHMENTS', { ackId: 'A-111', pdf: { base64: 'A' } });
   expect(c.S.pdf.base64).toBe('B');
+});
+test('a late file for the same application matches by number even if the message changed', () => {
+  const src = html.slice(html.indexOf("if (st === 'COMPLETED_ATTACHMENTS') {"), html.indexOf("if (st === 'ERROR') {"));
+  const c = { S: { view: 'done', _done: { ackId: 'Accepted', ackNum: '123456789' }, _doneLocalAckId: 'demo' },
+    showDone: jest.fn(), storeAckCopy: jest.fn() };
+  vm.createContext(c); vm.runInContext(fn('sameApplicationReceipt') + 'function h(st, d) {' + src + '}', c);
+  const pdf = { base64: 'fixture' };
+  c.h('COMPLETED_ATTACHMENTS', { ackId: 'Final receipt', ackNum: '123456789', pdf });
+  expect(c.storeAckCopy).toHaveBeenCalledWith('demo', pdf);
+  expect(c.showDone).toHaveBeenCalledWith(expect.objectContaining({ pdf }), true);
 });
 test('only JPG and PNG photos are accepted', () => {
   const rule = /^image\/(?:jpe?g|pjpeg|png)$/i;
