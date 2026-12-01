@@ -249,10 +249,10 @@ describe('landing (form-first entry)', () => {
     expect(PAGE).toContain('<body class="has-tabbar flagship-app service-workspace page-passport flow-landing engine-form-page">');
   });
 
-  test('landing section with the Passport তৈরি করুন button, before the document area', () => {
+  test('landing section with the MRP পাসপোর্ট button, before the document area', () => {
     expect(PAGE).toContain('id="passport-landing"');
     expect(PAGE).toContain('id="start-passport-button"');
-    expect(PAGE).toContain('Passport তৈরি করুন');
+    expect(PAGE).toMatch(/id="start-passport-button"[^>]*>MRP পাসপোর্ট<\/button>/);
     const landingAt = PAGE.indexOf('id="passport-landing"');
     const docAt = PAGE.indexOf('class="document-area"');
     expect(landingAt).toBeGreaterThan(-1);
@@ -290,7 +290,7 @@ describe('form (separate form screen)', () => {
     const headAt = PAGE.indexOf('id="passport-form-head"');
     const panelAt = PAGE.indexOf('id="panel-engine"');
     expect(headAt).toBeGreaterThan(panelAt);
-    expect(PAGE.slice(headAt, headAt + 400)).toContain('Passport তৈরি করুন');
+    expect(PAGE.slice(headAt, headAt + 400)).toContain('MRP পাসপোর্ট ফর্ম');
   });
 
   test('form screen has a back button to the landing (finding 9)', () => {
@@ -298,7 +298,7 @@ describe('form (separate form screen)', () => {
     expect(PAGE).toContain('ফিরে যান');
     const headAt = PAGE.indexOf('id="passport-form-head"');
     const backAt = PAGE.indexOf('id="back-to-landing-button"');
-    const h2At = PAGE.indexOf('<h2>Passport তৈরি করুন</h2>', headAt);
+    const h2At = PAGE.indexOf('<h2>MRP পাসপোর্ট ফর্ম</h2>', headAt);
     expect(backAt).toBeGreaterThan(headAt);
     expect(backAt).toBeLessThan(h2At);
     expect(CSS).toContain('.back-button{background:none;border:0;color:var(--muted);cursor:pointer;font-size:13px;padding:0;margin:0 0 2px;text-align:left}');
@@ -419,8 +419,8 @@ describe('form photo/signature upload', () => {
     expect(FLOW).toContain('form-signature-upload');
   });
 
-  test('landing and form notes tell the user to add photo/signature in the form', () => {
-    expect(PAGE).toContain('ছবি ও স্বাক্ষর ফর্মেই যোগ করুন');
+  test('the upload note identifies the accepted file types', () => {
+    expect(PAGE).toContain('ছবি ও স্বাক্ষরের জন্য JPG, PNG বা WebP');
   });
 
   test('form explains that the photo area stays blank when no photo is attached', () => {
@@ -463,7 +463,6 @@ describe('form photo/signature upload', () => {
   });
 
   test('copy says post-Create changes need a re-download (finding 8: the download is frozen at Create)', () => {
-    expect(PAGE).toContain('পরে বদলালে আবার ডাউনলোড করতে হবে');
     expect(PAGE).toContain('পরে কিছু বদলালে আবার Create করে ডাউনলোড করতে হবে');
     expect(FLOW).toContain('কিছু বদলাতে চাইলে আবার Create করে ডাউনলোড করুন');
     expect(PAGE).not.toContain('Create-এর পর বদলানো যাবে');
@@ -1304,8 +1303,6 @@ describe('two-column premium form (2026-11-15)', () => {
       'body.flow-form .form-grid .span-2{grid-column:1/-1}',
       'body.flow-form #eng-emergency-box:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 16px}',
     ]) expect(CSS).toContain(rule);
-    // The five visible groups carry the grid class; the MRZ group stays
-    // hidden on the form screen and keeps its single-column rules.
     expect(PAGE.match(/class="engine-group form-grid"/g)).toHaveLength(5);
     expect(PAGE).toContain('<div class="engine-group" id="eng-mrz-group">');
   });
@@ -1331,14 +1328,17 @@ describe('two-column premium form (2026-11-15)', () => {
     expect(hintAt).toBeLessThan(closeAt);
   });
 
-  test('field order is unchanged (visual order = DOM order)', () => {
-    const ids = ['eng-givenName', 'eng-surname', 'eng-passportNo', 'eng-docType', 'eng-countryCode', 'eng-fatherName', 'eng-motherName', 'eng-spouseName', 'eng-dob', 'eng-sex', 'eng-issueDate', 'eng-expiryDate', 'eng-birthPlace', 'eng-nationality', 'eng-nationalityCode', 'eng-personalNo', 'eng-previousPassport', 'eng-authority', 'eng-address1', 'eng-address2', 'eng-sameEmergency', 'eng-emergency1', 'eng-emergency2', 'eng-phone', 'eng-relationship', 'eng-emergencyName'];
+  test('main fields precede the collapsed extra information', () => {
+    const ids = ['eng-givenName', 'eng-surname', 'eng-dob', 'eng-sex', 'eng-birthPlace', 'eng-nationality', 'eng-passportNo', 'eng-issueDate', 'eng-expiryDate', 'eng-personalNo', 'eng-previousPassport', 'eng-fatherName', 'eng-motherName', 'eng-spouseName', 'eng-address1', 'eng-sameEmergency', 'eng-emergency1', 'eng-emergency2', 'eng-phone', 'eng-relationship', 'eng-emergencyName', 'eng-docType', 'eng-countryCode', 'eng-nationalityCode', 'eng-authority', 'eng-address2'];
     let prev = -1;
     for (const id of ids) {
       const at = PAGE.indexOf('id="' + id + '"');
       expect(at).toBeGreaterThan(prev);
       prev = at;
     }
+    const extra = PAGE.match(/<details class="engine-group passport-extra">([\s\S]*?)<\/details>/)[1];
+    expect(extra).toContain('id="eng-docType"');
+    expect(extra).toContain('id="eng-nationalityCode"');
   });
 
   test('mobile stays two-column at the 740px breakpoint — no single-column collapse', () => {
@@ -1437,10 +1437,10 @@ describe('compact dense form (2026-11-15)', () => {
     expect(PAGE).not.toContain('<p class="kicker">Passport Engine</p>');
     expect(PAGE).toContain('<p class="engine-legend">ছবি ও স্বাক্ষর</p>');
     expect(PAGE).toContain('<p class="engine-legend">পাসপোর্ট</p>');
-    expect(PAGE).toContain('<p class="engine-legend">নাম ');
+    expect(PAGE).toContain('<p class="engine-legend">ব্যক্তিগত তথ্য ');
     expect(PAGE).toContain('<p class="engine-legend">পরিবার</p>');
-    expect(PAGE).toContain('<p class="engine-legend">তারিখ ও ব্যক্তিগত তথ্য</p>');
-    expect(PAGE).toContain('<p class="engine-legend">ঠিকানা ও যোগাযোগ</p>');
+    expect(PAGE).toContain('<p class="engine-legend">স্থায়ী ঠিকানা</p>');
+    expect(PAGE).toContain('<p class="engine-legend">জরুরি যোগাযোগ</p>');
     expect(PAGE).toContain('MRZ · মেশিন-পাঠযোগ্য');
     expect(PAGE).not.toContain('সংযুক্ত তথ্য · মূল স্ক্যান সংরক্ষিত');
     expect(PAGE).not.toContain('লিংকড তথ্য');
@@ -2052,7 +2052,7 @@ describe('document-only export (bug fix 2026-11-14)', () => {
     'id="print-button"', 'id="regions-button"', 'id="preview-button"',
     'window.passportEngine', 'window.documentEditor', 'function snapshotHTML',
     'id="eng-passportNo"', 'id="field-picker"', 'id="field-value"',
-    'class="tabs"', 'Passport তৈরি করুন', 'id="passport-login-gate"',
+    'class="tabs"', 'MRP পাসপোর্ট ফর্ম', 'id="passport-login-gate"',
     'id="create-passport-button"', 'id="eng-mrz-group"', 'id="eng-photo-group"',
     '<script', 'contenteditable', 'tabindex', 'data-field', 'data-slot',
   ];

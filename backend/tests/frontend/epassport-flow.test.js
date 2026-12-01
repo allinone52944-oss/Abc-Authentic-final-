@@ -1166,11 +1166,16 @@ describe('Point 4: form flow like MRP', () => {
 });
 
 describe('e-passport output and retry', () => {
-  function pageWithResponses({ invalidPdf = false, loseChargeResponse = false, beforeCharge, snapshotBytes, failHistory = false } = {}) {
+  function pageWithResponses({ invalidPdf = false, loseChargeResponse = false, beforeCharge, snapshotBytes, failHistory = false, failDownload = false } = {}) {
     const chargeKeys = [], pdfUrls = [], pdfBodies = [], downloads = [], history = [];
+    let downloadAttempts = 0;
     const page = runPage({
       setTimeout: () => 0,
-      onDownload: blob => downloads.push(blob),
+      onDownload: blob => {
+        downloadAttempts++;
+        if (failDownload && downloadAttempts === 1) throw new Error('Browser could not start download');
+        downloads.push(blob);
+      },
       Blob: snapshotBytes && function () { return { size: snapshotBytes }; },
       api: async (url, options) => {
         if (url === '/epassport/create') {
@@ -1250,6 +1255,18 @@ describe('e-passport output and retry', () => {
     expect(page.chargeKeys).toHaveLength(1);
     expect(page.pdfUrls).toHaveLength(1);
     expect(page.els['result-message'].textContent).not.toContain('ইতিহাসে সেভ হয়নি');
+  });
+
+  test('a failed browser download keeps the result and can retry without another charge', async () => {
+    const page = pageWithResponses({failDownload:true});
+    await clickCreate(page);
+    expect(page.documentStub.body.classList.contains('flow-result')).toBe(true);
+    expect(page.downloads).toHaveLength(0);
+    expect(page.history).toHaveLength(1);
+    page.els['download-again-button'].click();
+    expect(page.downloads).toHaveLength(1);
+    expect(page.chargeKeys).toHaveLength(1);
+    expect(page.pdfUrls).toHaveLength(1);
   });
 
   test('Create waits for both uploads and a removed upload cannot reappear', async () => {

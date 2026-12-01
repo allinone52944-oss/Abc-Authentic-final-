@@ -1,0 +1,198 @@
+body.flow-form:is(.page-passport, .page-epassport) #panel-engine {
+  --passport-section-line: #d6e5dd;
+  --passport-tint: #f3f8f5;
+  display: grid;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+body.flow-form:is(.page-passport, .page-epassport) #passport-topbar {
+  flex-direction: row;
+  justify-content: flex-end;
+  align-items: center;
+  padding-block: 6px;
+}
+
+body.flow-form:is(.page-passport, .page-epassport) #passport-topbar > div:first-child {
+  display: none;
+}
+
+body.flow-form #panel-engine > :is(.form-head, .engine-group, .create-actions) {
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: clamp(12px, 2vw, 18px);
+  border: 1px solid var(--passport-section-line);
+  border-radius: 15px;
+  background: var(--pg-surface, #fff);
+  box-shadow: 0 3px 12px rgb(17 64 44 / 5%);
+}
+
+body.flow-form #panel-engine > .form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 16px;
+  padding-block: 6px;
+  background: var(--passport-tint);
+}
+
+body.flow-form #panel-engine .form-head .back-button {
+  margin: 0;
+  text-underline-offset: 3px;
+}
+
+body.flow-form #panel-engine .passport-type-nav {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-block: 4px;
+  border: 1px solid var(--passport-section-line);
+  border-radius: 11px;
+  background: var(--pg-surface, #fff);
+}
+
+body.flow-form #panel-engine .passport-type-nav :is(a, span) {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding-inline: 10px;
+  border-radius: 7px;
+  color: var(--pg-green);
+  font-weight: 650;
+  text-align: center;
+  text-decoration: none;
+}
+
+body.flow-form #panel-engine .passport-type-nav [aria-current="page"] {
+  background: var(--pg-green, #126645);
+  color: #fff;
+}
+
+body.flow-form #panel-engine .passport-type-nav a:hover {
+  background: var(--passport-tint);
+}
+
+body.flow-form #panel-engine .passport-extra summary {
+  display: list-item;
+  padding-block: 7px;
+  cursor: pointer;
+  color: var(--pg-green);
+  font-weight: 650;
+}
+
+body.flow-form #panel-engine .passport-extra[open] .passport-extra-fields {
+  padding-top: 8px;
+}
+
+body.flow-form #panel-engine .engine-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 9px;
+  color: var(--pg-ink);
+  font-size: 16px;
+  font-weight: 750;
+  letter-spacing: 0;
+  line-height: 1.35;
+  text-transform: none;
+}
+
+body.flow-form #panel-engine .engine-legend::before {
+  content: "";
+  align-self: stretch;
+  flex: 0 0 3px;
+  border-radius: 3px;
+  background: var(--pg-focus, #168457);
+}
+
+body.flow-form #panel-engine .form-grid,
+body.flow-form #panel-engine .engine-row,
+body.flow-form #panel-engine #eng-emergency-box:not([hidden]) {
+  gap: 8px clamp(8px, 2vw, 18px);
+  align-items: start;
+}
+
+body.flow-form #panel-engine :is(.form-field, .engine-row > div) {
+  min-width: 0;
+}
+
+body.flow-form #panel-engine :is(input[type="text"], input[type="number"], input[type="date"], select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--passport-tint);
+}
+
+body.flow-form #panel-engine :is(input, select):focus {
+  background: var(--pg-surface, #fff);
+}
+
+body.flow-form #panel-engine .form-upload-row {
+  gap: clamp(8px, 1.6vw, 16px);
+}
+
+body.flow-form #panel-engine .form-upload-row > div {
+  padding: clamp(8px, 1.5vw, 14px);
+  border: 1px dashed var(--passport-section-line);
+  border-radius: 11px;
+  background: var(--passport-tint);
+}
+
+body.flow-form #panel-engine .form-upload-row :is(.primary, .form-upload-status button),
+body.flow-form #panel-engine .create-actions .primary {
+  min-height: 44px;
+}
+
+body.flow-form #panel-engine .form-upload-status:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+body.flow-form #panel-engine .form-upload-status button {
+  grid-column: 1 / -1;
+}
+
+body.flow-form #panel-engine .form-upload-note {
+  margin: 8px 0 0;
+}
+
+body.flow-form #panel-engine .passport-price-line {
+  margin: 0 0 8px;
+  font-weight: 650;
+}
+
+body.flow-form #panel-engine :is(button, a, summary):focus-visible {
+  outline: 2px solid var(--pg-focus, #168457);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  body.flow-form #panel-engine .form-head .back-button {
+    width: 100%;
+  }
+
+  body.flow-form #panel-engine .engine-legend {
+    font-size: 15px;
+  }
+
+  body.flow-form #panel-engine .passport-type-nav {
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  body.flow-form #panel-engine input.date-input {
+    padding-inline: 6px;
+  }
+}

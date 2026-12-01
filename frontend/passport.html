@@ -112,6 +112,7 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
 </style>
   <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
   <script src="/js/service-success.js?v=20261201-1" defer></script>
+<link rel="stylesheet" href="/css/passport-form.css?v=1">
 </head>
 <body class="has-tabbar flagship-app service-workspace page-passport flow-landing engine-form-page">
 <div class="desktop">
@@ -171,11 +172,13 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
  <section class="passport-form" id="panel-engine" aria-label="পাসপোর্ট ফর্ম">
     <header class="form-head" id="passport-form-head">
      <button type="button" id="back-to-landing-button" class="back-button">← ধরনের তালিকায় ফিরে যান</button>
-     <h2>Passport তৈরি করুন</h2>
+     <h2>MRP পাসপোর্ট ফর্ম</h2>
+     <nav class="passport-type-nav" aria-label="পাসপোর্টের ধরন">
+      <span aria-current="page">MRP পাসপোর্ট</span><a href="/epassport.html">ই-পাসপোর্ট</a>
+     </nav>
     </header>
     <div class="engine-group" id="eng-photo-group">
      <p class="engine-legend">ছবি ও স্বাক্ষর</p>
-     <p class="small-note">ছবি ও স্বাক্ষর ফর্মেই যোগ করুন। পরে বদলালে আবার ডাউনলোড করতে হবে।</p>
      <div class="form-upload-row">
       <div>
        <label for="form-photo-upload">ছবি</label>
@@ -190,19 +193,28 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
        <p class="form-upload-status" id="form-signature-status" hidden=""><img id="form-signature-thumb" alt=""><span id="form-signature-name"></span><button type="button" id="form-remove-signature">সরান</button></p>
       </div>
      </div>
-     <p class="form-upload-note">ছবি ও স্বাক্ষর দিলে ডাউনলোড করা পাসপোর্টে সেগুলো থাকবে। Create-এর পর বদলালে আবার ডাউনলোড করতে হবে।</p>
+     <p class="form-upload-note">ছবি ও স্বাক্ষরের জন্য JPG, PNG বা WebP ফাইল বেছে নিন।</p>
      <p class="form-sample-warning" id="form-sample-warning" role="status" hidden="">সতর্কতা: ছবি না দিলে ডাউনলোড করা পাসপোর্টে নমুনার ছবি দেখাবে।</p>
     </div>
     <p class="helper">প্রতিটি তথ্য <strong>একবার</strong> পূরণ করলেই সংযুক্ত লেখা ও MRZ আপডেট হবে। <span lang="bn">বামের ডটেড স্ট্রিপ এখন নিজে থেকে বদলায়: পাসপোর্ট নম্বর বদলালে ডট নতুন নম্বর দেখায়। ডানের ছাপা উল্লম্ব নম্বর আলাদা অংশ।</span></p>
 
     <p class="engine-hint" id="engine-validation" role="status" aria-live="polite" hidden></p>
     <div class="engine-group form-grid">
-     <p class="engine-legend">নাম <span class="auto-tag">একবার লিখলেই সব জায়গায়</span></p>
+     <p class="engine-legend">ব্যক্তিগত তথ্য <span class="auto-tag">একবার লিখলেই সব জায়গায়</span></p>
      <div class="engine-row">
       <div><label for="eng-givenName">প্রথম নাম</label><input type="text" id="eng-givenName" data-engine="givenName" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="প্রথম নাম লিখুন"></div>
       <div><label for="eng-surname">শেষ নাম (ঐচ্ছিক)</label><input type="text" id="eng-surname" data-engine="surname" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="শেষ নাম লিখুন"></div>
      </div>
      <p class="engine-hint">প্রথম নাম আবশ্যক। শেষ নাম না থাকলে খালি রাখুন — এক নামের আবেদনকারীর ক্ষেত্রে এভাবেই ঠিক থাকে (তথ্যের টেবিল + MRZ লাইন ১)।</p>
+     <div class="engine-row">
+      <div><label for="eng-dob">জন্মতারিখ</label><input type="text" id="eng-dob" data-engine="dob" class="date-input" placeholder="DD/MM/YYYY" spellcheck="false" autocomplete="off" autocapitalize="off"></div>
+      <div><label for="eng-sex">লিঙ্গ</label><select id="eng-sex" data-engine="sex"><option value="M">M — পুরুষ</option><option value="F">F — নারী</option><option value="&lt;">অনির্দিষ্ট</option></select></div>
+     </div>
+     <p class="engine-hint">তারিখ পাতায় “17 DEC 1979” আকারে ছাপা হয়, MRZ-এর ভেতরে YYMMDD আকারে নিজে থেকে বসে। তারিখ লিখুন বা কপি করে বসান — DD/MM/YYYY বা 17 DEC 1979।</p>
+     <div class="form-field"><label for="eng-birthPlace">জন্মস্থান</label>
+     <input type="text" id="eng-birthPlace" data-engine="birthPlace" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
+     <div class="form-field"><label for="eng-nationality">জাতীয়তা</label>
+     <input type="text" id="eng-nationality" data-engine="nationality" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
     </div>
 
     <div class="engine-group form-grid">
@@ -215,9 +227,13 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
      <label class="checkbox" id="eng-dotstrip-row"><input type="checkbox" id="eng-dotStripAuto" data-engine="dotStripAuto" checked> ডটেড স্ট্রিপ নিজে থেকে আপডেট হয়</label>
      <p class="engine-hint">চালু থাকলে ছিদ্র-ধরনের ডট পাসপোর্ট নম্বর অনুযায়ী আবার আঁকা হয়। বন্ধ থাকলে বা আসল নম্বর হলে অপরিবর্তিত স্ক্যান দেখায়। অংশ ফিরিয়ে আনলেও স্ক্যানের স্ট্রিপ ফিরে আসে।</p>
      <div class="engine-row">
-      <div><label for="eng-docType">ধরন</label><input type="text" id="eng-docType" data-engine="docType" maxlength="1" spellcheck="false" autocomplete="off"></div>
-      <div><label for="eng-countryCode">দেশের কোড</label><input type="text" id="eng-countryCode" data-engine="countryCode" maxlength="3" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
+      <div><label for="eng-issueDate">ইস্যুর তারিখ</label><input type="text" id="eng-issueDate" data-engine="issueDate" class="date-input" placeholder="DD/MM/YYYY" spellcheck="false" autocomplete="off" autocapitalize="off"></div>
+      <div><label for="eng-expiryDate">মেয়াদের তারিখ</label><input type="text" id="eng-expiryDate" data-engine="expiryDate" class="date-input" placeholder="DD/MM/YYYY" spellcheck="false" autocomplete="off" autocapitalize="off"></div>
      </div>
+     <div class="form-field"><label for="eng-personalNo">ব্যক্তিগত / এনআইডি নম্বর</label>
+     <input type="text" id="eng-personalNo" data-engine="personalNo" spellcheck="false" autocomplete="off"></div>
+     <div class="form-field"><label for="eng-previousPassport">পূর্ববর্তী পাসপোর্ট নম্বর</label>
+     <input type="text" id="eng-previousPassport" data-engine="previousPassport" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
     </div>
 
     <div class="engine-group form-grid">
@@ -231,37 +247,13 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
     </div>
 
     <div class="engine-group form-grid">
-     <p class="engine-legend">তারিখ ও ব্যক্তিগত তথ্য</p>
-     <div class="engine-row">
-      <div><label for="eng-dob">জন্মতারিখ</label><input type="text" id="eng-dob" data-engine="dob" class="date-input" placeholder="DD/MM/YYYY" spellcheck="false" autocomplete="off" autocapitalize="off"></div>
-      <div><label for="eng-sex">লিঙ্গ</label><select id="eng-sex" data-engine="sex"><option value="M">M — পুরুষ</option><option value="F">F — নারী</option><option value="&lt;">অনির্দিষ্ট</option></select></div>
-     </div>
-     <div class="engine-row">
-      <div><label for="eng-issueDate">ইস্যুর তারিখ</label><input type="text" id="eng-issueDate" data-engine="issueDate" class="date-input" placeholder="DD/MM/YYYY" spellcheck="false" autocomplete="off" autocapitalize="off"></div>
-      <div><label for="eng-expiryDate">মেয়াদের তারিখ</label><input type="text" id="eng-expiryDate" data-engine="expiryDate" class="date-input" placeholder="DD/MM/YYYY" spellcheck="false" autocomplete="off" autocapitalize="off"></div>
-     </div>
-     <p class="engine-hint">তারিখ পাতায় “17 DEC 1979” আকারে ছাপা হয়, MRZ-এর ভেতরে YYMMDD আকারে নিজে থেকে বসে। তারিখ লিখুন বা কপি করে বসান — DD/MM/YYYY বা 17 DEC 1979।</p>
-     <div class="form-field"><label for="eng-birthPlace">জন্মস্থান</label>
-     <input type="text" id="eng-birthPlace" data-engine="birthPlace" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
-     <div class="form-field"><label for="eng-nationality">জাতীয়তা</label>
-     <input type="text" id="eng-nationality" data-engine="nationality" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
-     <div class="form-field"><label for="eng-nationalityCode">জাতীয়তার কোড (MRZ)</label>
-     <input type="text" id="eng-nationalityCode" data-engine="nationalityCode" maxlength="3" spellcheck="false" autocapitalize="characters" autocomplete="off" aria-describedby="eng-nationality-hint">
-     <p class="engine-hint" id="eng-nationality-hint">ইস্যুকারী দেশ থেকে আলাদা। জাতীয়তার নাম চেনা না গেলে তিন অক্ষরের কোড লিখুন।</p></div>
-     <div class="form-field"><label for="eng-personalNo">ব্যক্তিগত / এনআইডি নম্বর</label>
-     <input type="text" id="eng-personalNo" data-engine="personalNo" spellcheck="false" autocomplete="off"></div>
-     <div class="form-field"><label for="eng-previousPassport">পূর্ববর্তী পাসপোর্ট নম্বর</label>
-     <input type="text" id="eng-previousPassport" data-engine="previousPassport" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
-     <div class="form-field"><label for="eng-authority">ইস্যুকারী কর্তৃপক্ষ</label>
-     <input type="text" id="eng-authority" data-engine="authority" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
+     <p class="engine-legend">স্থায়ী ঠিকানা</p>
+     <div class="form-field"><label for="eng-address1">ঠিকানা (প্রথম লাইন)</label>
+     <input type="text" id="eng-address1" data-engine="address1" spellcheck="false" autocomplete="off"></div>
     </div>
 
     <div class="engine-group form-grid">
-     <p class="engine-legend">ঠিকানা ও যোগাযোগ</p>
-     <div class="form-field"><label for="eng-address1">ঠিকানা (প্রথম লাইন)</label>
-     <input type="text" id="eng-address1" data-engine="address1" spellcheck="false" autocomplete="off"></div>
-     <div class="form-field"><label for="eng-address2">ঠিকানা (দ্বিতীয় লাইন) / জেলা</label>
-     <input type="text" id="eng-address2" data-engine="address2" spellcheck="false" autocomplete="off"></div>
+     <p class="engine-legend">জরুরি যোগাযোগ</p>
      <label class="checkbox"><input type="checkbox" id="eng-sameEmergency" data-engine="sameEmergency"> জরুরি ঠিকানা একই রাখুন</label>
      <div id="eng-emergency-box" hidden="">
       <div class="form-field"><label for="eng-emergency1">জরুরি ঠিকানা (প্রথম লাইন)</label>
@@ -276,6 +268,23 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
      <div class="form-field"><label for="eng-emergencyName">জরুরি কন্টাক্টের নাম</label>
      <input type="text" id="eng-emergencyName" data-engine="emergencyName" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
     </div>
+
+    <details class="engine-group passport-extra">
+     <summary>অতিরিক্ত তথ্য</summary>
+     <div class="form-grid passport-extra-fields">
+     <div class="engine-row">
+      <div><label for="eng-docType">ধরন</label><input type="text" id="eng-docType" data-engine="docType" maxlength="1" spellcheck="false" autocomplete="off"></div>
+      <div><label for="eng-countryCode">দেশের কোড</label><input type="text" id="eng-countryCode" data-engine="countryCode" maxlength="3" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
+     </div>
+     <div class="form-field"><label for="eng-nationalityCode">জাতীয়তার কোড (MRZ)</label>
+     <input type="text" id="eng-nationalityCode" data-engine="nationalityCode" maxlength="3" spellcheck="false" autocapitalize="characters" autocomplete="off" aria-describedby="eng-nationality-hint">
+     <p class="engine-hint" id="eng-nationality-hint">ইস্যুকারী দেশ থেকে আলাদা। জাতীয়তার নাম চেনা না গেলে তিন অক্ষরের কোড লিখুন।</p></div>
+     <div class="form-field"><label for="eng-authority">ইস্যুকারী কর্তৃপক্ষ</label>
+     <input type="text" id="eng-authority" data-engine="authority" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
+     <div class="form-field"><label for="eng-address2">ঠিকানা (দ্বিতীয় লাইন) / জেলা</label>
+     <input type="text" id="eng-address2" data-engine="address2" spellcheck="false" autocomplete="off"></div>
+     </div>
+    </details>
 
     <div class="engine-group" id="eng-mrz-group">
      <p class="engine-legend">MRZ · মেশিন-পাঠযোগ্য <span class="auto-tag">TD3 · ৪৪ কলাম</span></p>

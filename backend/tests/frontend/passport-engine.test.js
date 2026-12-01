@@ -265,7 +265,19 @@ test('first and last name feed surname/given name directly — no splitting (202
 test('two-word name feeds document and MRZ directly', () => { const h=createHarness(); h.input('givenName','KARIM UDDIN'); h.input('surname','AHMED'); assert.equal(h.field('personal-name'),'KARIM UDDIN AHMED'); assert.equal(h.field('surname'),'AHMED'); assert.equal(h.field('given-name'),'KARIM UDDIN'); assert.ok(h.field('mrz-1').startsWith('P<BGDAHMED<<KARIM<UDDIN')); assert.match(h.field('mrz-1'),/^[A-Z0-9<]{44}$/); });
 test('multi-word given name stays whole — its last word is NOT moved to surname', () => { const h=createHarness(); h.input('givenName','A B C'); h.input('surname','D'); assert.equal(h.api.state().givenName,'A B C'); assert.equal(h.api.state().surname,'D'); assert.equal(h.field('personal-name'),'A B C D'); assert.ok(h.field('mrz-1').includes('D<<A<B<C')); assert.match(h.field('mrz-1'),/^[A-Z0-9<]{44}$/); });
 test('single-name applicant: empty surname stays empty, no doubling, MRZ correct', () => { const h=createHarness(); h.input('givenName','RAHIM'); h.input('surname',''); assert.equal(h.api.state().givenName,'RAHIM'); assert.equal(h.api.state().surname,''); assert.equal(h.field('personal-name'),'RAHIM'); assert.equal(h.field('surname'),''); assert.equal(h.field('given-name'),'RAHIM'); assert.ok(h.field('mrz-1').startsWith('P<BGD<<<RAHIM')); assert.match(h.field('mrz-1'),/^[A-Z0-9<]{44}$/); assert.ok(!h.api.validate().some(x=>x.includes('পদবি'))); assert.ok(!h.api.validate().some(x=>x.includes('প্রদত্ত নাম'))); });
-test('name section sits after photo-signature and before passport, first name before last name (2026-11-15)', () => { const photoAt=html.indexOf('id="eng-photo-group"'); const nameAt=html.indexOf('নাম <span class="auto-tag">'); const givenAt=html.indexOf('id="eng-givenName"'); const surnameAt=html.indexOf('id="eng-surname"'); const passportAt=html.indexOf('<p class="engine-legend">পাসপোর্ট</p>'); const passportNoAt=html.indexOf('id="eng-passportNo"'); assert.ok(photoAt>-1&&nameAt>photoAt,'name section after photo-signature'); assert.ok(givenAt>nameAt&&surnameAt>givenAt,'first name before last name'); assert.ok(passportAt>surnameAt&&passportNoAt>passportAt,'passport section after name'); assert.ok(!html.includes('id="eng-fullName"'),'no single full-name field'); assert.ok(!html.includes('id="eng-name-auto-row"'),'no hidden auto-split row'); });
+test('personal information follows the uploads and shows the given name first', () => {
+  const photoAt = html.indexOf('id="eng-photo-group"');
+  const personalAt = html.indexOf('<p class="engine-legend">ব্যক্তিগত তথ্য ');
+  const givenAt = html.indexOf('id="eng-givenName"');
+  const surnameAt = html.indexOf('id="eng-surname"');
+  const passportAt = html.indexOf('<p class="engine-legend">পাসপোর্ট</p>');
+  const passportNoAt = html.indexOf('id="eng-passportNo"');
+  assert.ok(photoAt > -1 && personalAt > photoAt);
+  assert.ok(givenAt > personalAt && surnameAt > givenAt);
+  assert.ok(passportAt > surnameAt && passportNoAt > passportAt);
+  assert.ok(!html.includes('id="eng-fullName"'));
+  assert.ok(!html.includes('id="eng-name-auto-row"'));
+});
 test('direct full-name edit derives every name region', () => { const h=createHarness(); h.edit('personal-name','TEST SAMPLE PERSON'); assert.equal(h.field('surname'),'PERSON'); assert.equal(h.field('given-name'),'TEST SAMPLE'); assert.ok(h.field('mrz-1').includes('PERSON<<TEST<SAMPLE')); });
 test('public apply feeds a single name field directly', () => { const h=createHarness(); h.elements.get('eng-givenName').value='API TEST'; h.api.apply('givenName'); assert.equal(h.field('given-name'),'API TEST'); assert.equal(h.field('personal-name'),'API TEST MD'); assert.equal(h.field('surname'),'MD'); });
 test('reapply preserves manual name and MRZ overrides', () => { const h=createHarness(); h.input('surname','CUSTOM'); h.input('mrz1','P<BGDCUSTOM<<TEST'.padEnd(44,'<')); const line=h.field('mrz-1'); h.api.applyAll(); assert.equal(h.field('surname'),'CUSTOM'); assert.equal(h.field('mrz-1'),line); });
