@@ -7,7 +7,7 @@
 /* Login gate (same as the passport engine): the e-passport engine is a site
    service now — charge + order + history need a logged-in account.
    No access token → login, with ?next= back to this page. */
-(function(){try{var t=null;try{t=sessionStorage.getItem('abc_access_token')||localStorage.getItem('abc_access_token');}catch(e){}if(!t){location.href='/login.html?next='+encodeURIComponent(location.pathname);}}catch(e){}})();
+(function(){try{var t=null;try{t=sessionStorage.getItem('abc_access_token')||localStorage.getItem('abc_access_token');}catch(e){}if(!t){location.href='/login.html?next='+encodeURIComponent(location.pathname+location.search+location.hash);}}catch(e){}})();
 </script>
 <meta name="description" content="ই-পাসপোর্ট ইঞ্জিন — ফর্ম পূরণ করুন, Create চাপলে ই-পাসপোর্ট PDF তৈরি হয়ে ডাউনলোড হবে।">
 <title>ই-পাসপোর্ট ইঞ্জিন - All In One</title>
@@ -1126,7 +1126,7 @@ function validateEngine(){
     var key=['surname','givenName'][k];
     if(/[^A-Z\s<'’\-]/.test(up(raw(key)).normalize('NFD').replace(/[\u0300-\u036f]/g,'')))add(key,'MRZ-এর জন্য লাতিন অক্ষরের '+(key==='surname'?'পদবি':'প্রদত্ত নাম')+' ব্যবহার করুন; সমর্থন না করা অক্ষর অন্তর্ভুক্ত হয় না।');
   }
-  if((mrzName(raw('surname'))+'<<'+mrzName(raw('givenName'))).length>39)add('surname','নাম MRZ-এর নামের জায়গার ৩৯ অক্ষর ছাড়িয়েছে — সেখানে ছোট করে দেখানো হবে।');
+  if((mrzName(raw('surname'))+'<<'+mrzName(raw('givenName'))).length>39)add('surname','নামটি MRZ-এর জন্য বেশি লম্বা। নামের বানান ও অতিরিক্ত ফাঁক মিলিয়ে দেখে আবার চেষ্টা করুন।');
   [['dob','জন্মতারিখ'],['issueDate','ইস্যুর তারিখ'],['expiryDate','মেয়াদের তারিখ']].forEach(function(pair){
     var value=raw(pair[0]);
     if(value&&!validDate(value)&&!parsePastedDate(value))add(pair[0],pair[1]+' সঠিক ক্যালেন্ডার তারিখ নয়।');
@@ -1335,6 +1335,13 @@ function focusFormField(field){
 }
 function createEpassport(){
   if(creating || pendingUploads.size) return;
+  var pp=up(raw('passportNo')).replace(/\s/g,'');
+  /* The stored, already validated snapshot is independent of later form edits. */
+  if(pdfRetry&&pdfRetry.no===pp){
+    setCreating(true);
+    finishCreateWithPdf(pdfRetry.idem,pp,pdfRetry.name,pdfRetry.charged,pdfRetry.html,pdfRetry.personName);
+    return;
+  }
   applyAll();
   regenerateMRZ();
   var missing=requiredMissing();
@@ -1349,13 +1356,6 @@ function createEpassport(){
     say('পাসপোর্ট তৈরির আগে ঠিক করুন: '+issues[0]);
     var invalid=document.querySelector('[data-engine]:invalid');
     focusFormField(invalid);
-    return;
-  }
-  var pp=up(raw('passportNo')).replace(/\s/g,'');
-  /* Retry the same paid export with its original data. */
-  if(pdfRetry&&pdfRetry.no===pp){
-    setCreating(true);
-    finishCreateWithPdf(pdfRetry.idem,pp,pdfRetry.name,pdfRetry.charged,pdfRetry.html,pdfRetry.personName);
     return;
   }
   if(!state.assets.photo){

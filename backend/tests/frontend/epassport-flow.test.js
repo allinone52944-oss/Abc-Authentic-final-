@@ -394,6 +394,14 @@ describe('service-detail route', () => {
 });
 
 describe('e-passport page structure', () => {
+  test('login preserves service context and the in-page location', () => {
+    const loginGate = EPASS_HTML.match(/<script id="epassport-login-gate">([\s\S]*?)<\/script>/)[1];
+    const location = { pathname: '/epassport.html', search: '?service=test&flow=directory', hash: '#serviceWorkHistory' };
+    const storage = { getItem: () => null };
+    vm.runInNewContext(loginGate, { location, localStorage: storage, sessionStorage: storage });
+    expect(new URL(location.href, 'https://example.test').searchParams.get('next'))
+      .toBe('/epassport.html?service=test&flow=directory#serviceWorkHistory');
+  });
   test('model + stage + login gate + shared flow stylesheet', () => {
     expect(EPASS_HTML).toContain('id="epassport-model"');
     expect(EPASS_HTML).toContain('id="ep-stage"');
@@ -1282,14 +1290,23 @@ describe('e-passport output and retry', () => {
     expect(page.downloads).toHaveLength(1);
   });
 
-  test('editing the form after a failed PDF does not change the paid retry', async () => {
+  test('editing the form after a failed PDF does not block or change the paid retry', async () => {
     const page = pageWithResponses({invalidPdf: true});
     await clickCreate(page);
-    fillForm(page.els, {...FULL_FORM, givenName: 'LATER EDIT'});
+    fillForm(page.els, {...FULL_FORM, givenName: 'LATER EDIT', dob: ''});
     await clickCreate(page);
     expect(page.chargeKeys).toHaveLength(1);
     expect(page.pdfBodies[1]).toBe(page.pdfBodies[0]);
     expect(page.history[0].get('name')).toBe(FULL_FORM.givenName + ' ' + FULL_FORM.surname);
+  });
+
+  test('a name above the limit explains the validation before charging', async () => {
+    const page = pageWithResponses();
+    fillForm(page.els, {...FULL_FORM, givenName: 'A'.repeat(45)});
+    await clickCreate(page);
+    expect(page.chargeKeys).toHaveLength(0);
+    expect(page.els['create-message'].textContent).toContain('বেশি লম্বা');
+    expect(page.els['create-message'].textContent).not.toContain('ছোট করে দেখানো হবে');
   });
 
   test('a missing field opens its collapsed section and receives focus before charging', async () => {
