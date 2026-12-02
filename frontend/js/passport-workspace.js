@@ -20,31 +20,58 @@
     const selectedUrl = workspace + '?' + query + (mode === initialMode ? initialUrl.hash : '');
     history.replaceState(history.state, '', selectedUrl);
     for (const button of modes) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
-    for (const [key, tab] of tabs) tab.frame.hidden = key !== mode;
+    for (const [key, tab] of tabs) tab.panel.hidden = key !== mode;
     if (tabs.has(mode)) {
       tabs.get(mode).resize?.();
       return;
     }
 
+    const panel = document.createElement('section');
+    const message = document.createElement('p');
+    message.className = 'passport-form-status';
+    message.setAttribute('role', 'status');
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'passport-form-retry';
+    retry.textContent = 'আবার চেষ্টা করুন';
     const frame = document.createElement('iframe');
     frame.title = mode === 'mrp' ? 'MRP পাসপোর্ট ফর্ম' : 'ই-পাসপোর্ট ফর্ম';
-    const tab = { frame };
+    const tab = { panel };
     tabs.set(mode, tab);
+    const source = workspace + '/form?' + query;
     let observer;
+
+    function load() {
+      message.hidden = false;
+      message.textContent = 'ফর্ম লোড হচ্ছে…';
+      retry.hidden = true;
+      frame.hidden = true;
+      frame.src = source;
+    }
+
     frame.addEventListener('load', () => {
       observer?.disconnect();
       tab.resize = null;
       const content = frame.contentDocument?.querySelector('.desktop > .main');
-      if (!content) return;
+      if (!content) {
+        message.textContent = 'ফর্ম লোড হয়নি। আবার চেষ্টা করুন।';
+        retry.hidden = false;
+        return;
+      }
+      message.hidden = true;
+      frame.hidden = false;
       tab.resize = () => {
-        if (!frame.hidden) frame.style.height = Math.ceil(content.getBoundingClientRect().bottom) + 'px';
+        if (!panel.hidden) frame.style.height = Math.ceil(content.getBoundingClientRect().bottom) + 'px';
       };
       observer = new ResizeObserver(tab.resize);
       observer.observe(content);
       tab.resize();
     });
-    frame.src = workspace + '/form?' + query;
-    forms.append(frame);
+
+    retry.addEventListener('click', load);
+    load();
+    panel.append(message, retry, frame);
+    forms.append(panel);
   }
 
   for (const button of modes) {

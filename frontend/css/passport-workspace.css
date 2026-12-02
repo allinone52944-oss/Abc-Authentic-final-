@@ -34,6 +34,18 @@
 }
 .passport-mode-picker button:hover { background: #e0ede5; }
 .passport-mode-picker button[aria-pressed="true"] { color: #fff; background: #07583e; }
+.passport-form-status { margin: 12px 0 8px; }
+.passport-form-retry {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid #bdd3c5;
+  border-radius: 10px;
+  background: #eef4ee;
+  color: #07583e;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
 .passport-workspace iframe { display: block; width: 100%; min-height: 130px; border: 0; }
 .passport-workspace iframe[hidden] { display: none; }
 html.passport-embedded,
@@ -50,6 +62,12 @@ html.passport-embedded .desktop > .main {
   margin: 0 !important;
   padding: 0 0 12px !important;
   overflow: visible;
+}
+html.passport-embedded #passport-topbar {
+  width: auto;
+  margin-inline: 0;
+  inset-inline: auto;
+  padding-inline: clamp(12px, 3vw, 28px);
 }
 html.passport-embedded .sidebar,
 html.passport-embedded .m-tabbar,
