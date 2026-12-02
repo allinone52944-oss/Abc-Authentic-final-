@@ -353,7 +353,7 @@ async function loadPrice(){
     if (el) el.textContent = 'সেবা চার্জ লোড করা যায়নি';
   }
 }
-const S={sessionId:null,brn:'',dob:'',record:null,pdfBlob:null,attemptKey:null,captchaPending:false,verifyUnconfirmed:false,editingIdentity:false};
+const S={sessionId:null,brn:'',dob:'',record:null,pdfBlob:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false};
 const recordFields=[
   ['office1','অফিসের নাম'],['office2','অফিসের ঠিকানা'],
   ['brn','জন্ম নিবন্ধন নম্বর'],['nameBn','নাম (বাংলা)'],['nameEn','নাম (ইংরেজি)'],
@@ -442,7 +442,7 @@ function syncVerificationControls(){
   refresh.disabled=pending||verified;
   const auto=document.getElementById('bAuto');
   auto.hidden=!captchaReady;
-  auto.disabled=pending||!captchaReady;
+  auto.disabled=pending||S.autoSolving||!captchaReady;
   document.getElementById('capImg').hidden=!captchaReady;
   document.getElementById('capAns').disabled=pending||!captchaReady;
   const note=document.getElementById('captchaNote');
@@ -550,20 +550,35 @@ async function step1(){
   }
 }
 async function autoSolve(){
-  if(!captchaDialog.open||S.captchaPending||!S.sessionId||S.record)return;
-  captchaBusy('bAuto',true,'চেষ্টা চলছে…');
+  if(!captchaDialog.open||S.captchaPending||S.autoSolving||!S.sessionId||S.record)return;
+  const sessionId=S.sessionId;
+  const answer=document.getElementById('capAns');
+  answer.focus();
+  if(answer.value.trim())return;
+  const stillCurrent=()=>captchaDialog.open&&S.sessionId===sessionId&&!S.captchaPending&&!S.record;
+  S.autoSolving=true;
+  busy('bAuto',true,'চেষ্টা চলছে…');
+  syncVerificationControls();
   try{
-    const r=await ABC.api(API+'/api/solve-captcha',{method:'POST',body:{sessionId:S.sessionId}});
-    const j=await r.json();
-    if(j.code==='CAPTCHA_EXPIRED'){
+    const r=await ABC.api(API+'/api/solve-captcha',{method:'POST',body:{sessionId},retryNetwork:false});
+    const j=await r.json().catch(()=>null);
+    if(!stillCurrent())return;
+    if(j?.code==='CAPTCHA_EXPIRED'){
       clearConsumedCaptcha();
-      showErr(j.error+' আবার যাচাই করতে “নতুন ছবি” চাপুন।');
+      showErr('ক্যাপচার মেয়াদ শেষ হয়েছে। “নতুন ছবি” চাপুন।');
       return;
     }
-    if(j.success&&j.answer){document.getElementById('capAns').value=j.answer;showOk('স্বয়ংক্রিয় সমাধান বসানো হয়েছে ✓');}
-    else throw new Error(j.error||'স্বয়ংক্রিয় সমাধান ব্যর্থ');
-  }catch(e){showErr('নিজে লিখুন: '+(e.message||''));}
-  finally{captchaBusy('bAuto',false);}
+    if(answer.value.trim())return;
+    if(!r.ok||!j?.success||!j.answer)throw new Error('Auto answer unavailable');
+    answer.value=j.answer;
+    showOk('স্বয়ংক্রিয় সমাধান বসানো হয়েছে ✓');
+  }catch(_){
+    if(stillCurrent()&&!answer.value.trim())showErr('স্বয়ংক্রিয় উত্তর পাওয়া যায়নি। ছবির উত্তর নিজে লিখে যাচাই করুন।');
+  }finally{
+    S.autoSolving=false;
+    busy('bAuto',false);
+    syncVerificationControls();
+  }
 }
 async function step2(){
   if(!captchaDialog.open||S.captchaPending||!S.sessionId||S.record)return;
