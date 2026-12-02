@@ -57,6 +57,7 @@ const { safeLog } = require('../security');
 const db = require('../db');
 const serviceCredits = require('../lib/serviceCredits');
 const { renderEpassportPdf } = require('../lib/epassportPdf');
+const { isCompletePdf } = require('../lib/pdfResponse');
 const push = require('../utils/push');
 const { alertMissingPrice } = require('../lib/missingPriceAlert');
 const telegramNotify = require('../lib/telegramNotify'); // group notifications (2026-11-28)
@@ -249,6 +250,7 @@ router.post('/pdf',
       let pdf;
       try {
         pdf = await renderEpassportPdf(html);
+        if (!isCompletePdf(pdf)) throw new Error('Incomplete PDF data');
       } catch (e) {
         safeLog('[epassport] pdf render error:', e.message);
         return res.status(500).json({ error: 'PDF_FAILED', message: 'PDF তৈরি করা যায়নি — আবার চেষ্টা করুন।' });

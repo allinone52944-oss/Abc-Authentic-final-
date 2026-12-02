@@ -31,7 +31,11 @@ jest.mock('../../utils/push', () => ({
   notifyUser: jest.fn().mockResolvedValue({ ok: true }),
 }));
 jest.mock('../../lib/epassportPdf', () => ({
-  renderEpassportPdf: jest.fn(async () => Buffer.from('%PDF-1.4\n%fake e-passport pdf\n')),
+  renderEpassportPdf: jest.fn(async () => {
+    const pdf = await require('pdf-lib').PDFDocument.create();
+    pdf.addPage();
+    return Buffer.from(await pdf.save());
+  }),
   ensurePageRule: (html) => html,
 }));
 
@@ -178,6 +182,16 @@ describe('POST /api/epassport/pdf', () => {
     expect(r.body.error).toBe('PDF_FAILED');
     expect(r.body.message).toContain('PDF তৈরি করা যায়নি');
     expect(orderInserts()).toHaveLength(0);
+    expect(walletCalls()).toHaveLength(0);
+  });
+
+  test('a PDF with an invalid cross-reference returns an error instead of an attachment', async () => {
+    db.__routeQuery(baseRoutes([['FROM orders WHERE', { rows: PAID_ORDER }]]));
+    renderEpassportPdf.mockResolvedValueOnce(Buffer.from('%PDF-1.4\nstartxref\n19\n%%EOF'));
+    const response = await withUser(request(app()).post('/api/epassport/pdf?passport_no=EP0000001&idempotency_key=paid-fail'))
+      .set('Content-Type', 'text/html').send(PDF_HTML).expect(500);
+    expect(response.body.error).toBe('PDF_FAILED');
+    expect(response.headers['content-disposition']).toBeUndefined();
     expect(walletCalls()).toHaveLength(0);
   });
 });

@@ -57,6 +57,7 @@ const { safeLog } = require('../security');
 const db = require('../db');
 const serviceCredits = require('../lib/serviceCredits');
 const { renderPassportPdf } = require('../lib/passportPdf');
+const { isCompletePdf } = require('../lib/pdfResponse');
 const wa = require('../utils/whatsapp');
 const push = require('../utils/push');
 const { alertMissingPrice } = require('../lib/missingPriceAlert');
@@ -266,16 +267,15 @@ router.post('/pdf',
       let pdf;
       try {
         pdf = await renderPassportPdf(html);
+        if (!isCompletePdf(pdf)) throw new Error('Incomplete PDF data');
       } catch (e) {
         safeLog('[passport] pdf render error:', e.message);
         return res.status(500).json({ error: 'PDF_FAILED', message: 'PDF তৈরি করা যায়নি — আবার চেষ্টা করুন।' });
       }
       const filename = 'Passport-' + passportNo.replace(/[^A-Z0-9]/gi, '').toUpperCase() + '.pdf';
-      if (pdf.subarray(0, 5).toString('ascii') === '%PDF-') {
-        telegramNotify.notifyReportReady(db, {
-          userId: req.user.id, orderId: ord.rows[0].id, engineId: ENGINE_ID, serviceLabel: LABEL,
-        }).catch(() => {});
-      }
+      telegramNotify.notifyReportReady(db, {
+        userId: req.user.id, orderId: ord.rows[0].id, engineId: ENGINE_ID, serviceLabel: LABEL,
+      }).catch(() => {});
       res.set('Content-Type', 'application/pdf');
       res.set('Content-Disposition', 'attachment; filename="' + filename + '"');
       res.set('Content-Length', String(pdf.length));

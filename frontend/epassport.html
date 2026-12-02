@@ -354,7 +354,9 @@ var MODEL=JSON.parse($('epassport-model').textContent);
 var FIELDS=MODEL.fields, SLOTS=MODEL.slots;
 var state=JSON.parse(JSON.stringify(MODEL.initialState));
 var editRevision=0;
-var A4_SCALE=792/2890; /* 0.2740484429 — fits the 2890px-wide stage on A4 width */
+var PRINT_WIDTH=516; /* A4: keep the document centered with room on all sides. */
+var A4_SCALE=PRINT_WIDTH/2890;
+var PRINT_HEIGHT=Math.ceil(4038*A4_SCALE);
 var canvasMeasure=document.createElement('canvas').getContext('2d');
 var nodes=new Map(), slotNodes=new Map();
 var engBusy={v:false};
@@ -1148,7 +1150,7 @@ function snapshotHTML(){
     cleanDocumentShell(shell);
     var css=epDocumentCSS();
     var title=documentTitle();
-    var html='<!doctype html>\n<html lang="bn"><head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>'+escapeHtml(title)+'</title>\n<style>\n'+css+'\nbody{margin:0;background:#fff}\n/* The stage renders scaled (1106.6px) but its layout height is the\n   unscaled 4038px — without a fixed shell height the document\n   paginates to 3 pages (mostly blank). Pin the shell to the scaled\n   height so the document is exactly one A4 page. */\n.ep-page-shell{width:792px;height:1107px;margin:0 auto;overflow:hidden}\n#ep-stage{transform:scale('+A4_SCALE+');transform-origin:top left}\n#ep-text-regions .region,#ep-asset-slots .asset-slot{pointer-events:none!important}\n</style>\n</head>\n<body>\n'+shell.outerHTML+'\n</body></html>';
+    var html='<!doctype html>\n<html lang="bn"><head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>'+escapeHtml(title)+'</title>\n<style>\n'+css+'\nbody{margin:0;height:1122px;display:grid;place-items:center;background:#fff}\n/* Constrain the unscaled stage to its printed dimensions so it cannot create extra pages. */\n.ep-page-shell{width:'+PRINT_WIDTH+'px;height:'+PRINT_HEIGHT+'px;overflow:hidden}\n#ep-stage{transform:scale('+A4_SCALE+');transform-origin:top left}\n#ep-text-regions .region,#ep-asset-slots .asset-slot{pointer-events:none!important}\n</style>\n</head>\n<body>\n'+shell.outerHTML+'\n</body></html>';
     return {html:html,revision:editRevision};
 }
 

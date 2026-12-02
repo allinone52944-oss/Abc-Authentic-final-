@@ -875,9 +875,9 @@ describe('validation blocks Create with the reason named', () => {
 });
 
 describe('snapshot (document-only HTML for the PDF render)', () => {
-  test('A4 scale fits the 2890px stage on A4 width', () => {
+  test('A4 export keeps the stage at the centered print width', () => {
     const { api } = runPage();
-    expect(api.a4Scale()).toBeCloseTo(792 / 2890, 10);
+    expect(api.a4Scale()).toBeCloseTo(516 / 2890, 10);
     expect(api.a4Scale() * 4038).toBeLessThanOrEqual(1123); // fits one A4 page height
   });
   test('snapshot carries the stage, the fixed scale, and the derived MRZ — no editor chrome', async () => {
@@ -887,7 +887,10 @@ describe('snapshot (document-only HTML for the PDF render)', () => {
     api.render();
     const snap = await api.snapshotHTML();
     expect(snap.html).toContain('id="ep-stage"');
-    expect(snap.html).toContain('scale(0.2740484429');
+    const css = snap.html.split('</style>', 1)[0];
+    expect(css).toContain('place-items:center');
+    expect(css).toContain('.ep-page-shell{width:516px;height:721px;');
+    expect(css).toContain('scale(' + api.a4Scale() + ')');
     expect(snap.html).toContain(expectedMrz2());
     expect(snap.html).toContain('RAHIM');
     expect(snap.html).not.toContain('contenteditable');

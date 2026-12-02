@@ -25,7 +25,11 @@ jest.mock('../../utils/push', () => ({
   notifyUser: jest.fn().mockResolvedValue({ ok: true }),
 }));
 jest.mock('../../lib/passportPdf', () => ({
-  renderPassportPdf: jest.fn(async () => Buffer.from('%PDF-1.4\n%fake passport pdf\n')),
+  renderPassportPdf: jest.fn(async () => {
+    const pdf = await require('pdf-lib').PDFDocument.create();
+    pdf.addPage();
+    return Buffer.from(await pdf.save({ useObjectStreams: false }));
+  }),
   ensurePageRule: (html) => html,
 }));
 
@@ -162,6 +166,16 @@ describe('POST /api/passport/pdf', () => {
     expect(r.body.error).toBe('PDF_FAILED');
     expect(r.body.message).toContain('PDF তৈরি করা যায়নি');
     expect(orderInserts()).toHaveLength(0);
+    expect(walletCalls()).toHaveLength(0);
+  });
+
+  test('an incomplete renderer response returns an error instead of a PDF attachment', async () => {
+    db.__routeQuery(baseRoutes([['FROM orders WHERE', { rows: PAID_ORDER }]]));
+    renderPassportPdf.mockResolvedValueOnce(Buffer.from('%PDF-1.4\ntruncated'));
+    const response = await withUser(request(app()).post('/api/passport/pdf?passport_no=EJ0762655&idempotency_key=paid-fail'))
+      .set('Content-Type', 'text/html').send(PDF_HTML).expect(500);
+    expect(response.body.error).toBe('PDF_FAILED');
+    expect(response.headers['content-disposition']).toBeUndefined();
     expect(walletCalls()).toHaveLength(0);
   });
 });
