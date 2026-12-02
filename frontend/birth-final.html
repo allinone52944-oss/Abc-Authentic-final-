@@ -585,6 +585,11 @@ async function step2(){
         if(!S.verifyUnconfirmed)reportEngineFailure('birth-final',S.brn,message);
         clearConsumedCaptcha();
       }
+      if(j.code==='BDRIS_NO_RECORD'){
+        closeCaptcha();
+        showErr(message);
+        return;
+      }
       showErr(message+(confirmedFailure?' আবার যাচাই করতে “নতুন ছবি” চাপুন।':''));
       return;
     }

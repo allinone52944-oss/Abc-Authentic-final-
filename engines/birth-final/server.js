@@ -357,11 +357,15 @@ app.post('/api/solve-captcha', async (req, res) => {
 });
 
 // --- Step 2: submit + scrape ---------------------------------------------------
-function extractTdTexts(html) {
-    const raw = String(html || '')
+function stripNonContent(html) {
+    return String(html || '')
         .replace(/<script[\s\S]*?<\/script>/gi, ' ')
         .replace(/<style[\s\S]*?<\/style>/gi, ' ')
         .replace(/<!--[\s\S]*?-->/g, ' ');
+}
+
+function extractTdTexts(html) {
+    const raw = stripNonContent(html);
     const unesc = (s) => decodeHtmlEntities(String(s).replace(/<[^>]+>/g, ' '))
         .replace(/\s+/g, ' ')
         .trim();
@@ -869,8 +873,16 @@ app.post('/api/verify', async (req, res) => {
             return res.json({ success: false, error: 'BDRIS error: Error in Data retrieving. Please retry another time.' });
         }
 
-        if (html.includes('No record found') || html.includes('Captcha is not valid') || html.includes('Does not match')) {
-            return res.json({ success: false, error: 'Data not found or captcha wrong. Fetch a new captcha and try again.' });
+        const responseText = decodeHtmlEntities(stripNonContent(html).replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+        if (/\bcaptcha (?:is (?:not valid|invalid)|does not match)\b/i.test(responseText)) {
+            return res.json({ success: false, code: 'CAPTCHA_INVALID', error: 'ক্যাপচার উত্তর মেলেনি।' });
+        }
+        if (/\bno record found\b/i.test(responseText)) {
+            return res.json({
+                success: false,
+                code: 'BDRIS_NO_RECORD',
+                error: 'এই জন্ম নিবন্ধন নম্বর ও জন্মতারিখে রেকর্ড পাওয়া যায়নি। নম্বর ও তারিখ মিলিয়ে দেখুন।'
+            });
         }
 
         const tds = extractTdTexts(html);
@@ -912,6 +924,13 @@ app.post('/api/verify', async (req, res) => {
             data.qrImageSrc = qrImgMatch[1];
         }
         if (!data.brn && !data.nameEn) {
+            if (/\bdoes not match\b/i.test(responseText)) {
+                return res.json({
+                    success: false,
+                    code: 'BDRIS_VERIFICATION_REJECTED',
+                    error: 'BDRIS যাচাই গ্রহণ করেনি। নিবন্ধন নম্বর ও জন্মতারিখ মিলিয়ে আবার চেষ্টা করুন।'
+                });
+            }
             return res.json({ success: false, error: 'Could not read the result. Fetch a new captcha and try again. (no file saved; see debug excerpt)', debug: tds.slice(0, 40) });
         }
         // Missing-field diagnostic — builder app-e ki ki parse hocche dekhte parben.

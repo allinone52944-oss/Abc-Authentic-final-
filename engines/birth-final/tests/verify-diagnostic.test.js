@@ -146,6 +146,30 @@ describe('birth verify diagnostic (audit item 2)', () => {
     assert.strictEqual(fs.existsSync(LAST_RESULT), false);
   });
 
+  for (const [text, code] of [
+    ['Captcha is <strong>not valid</strong>', 'CAPTCHA_INVALID'],
+    ['No record&nbsp;found', 'BDRIS_NO_RECORD'],
+    ['Does not match', 'BDRIS_VERIFICATION_REJECTED'],
+  ]) {
+    it(`reports ${code} for a visible BDRIS rejection`, async () => {
+      mockResultHtml = `<html><body><p>${text}</p></body></html>`;
+      const sessionId = await newSession();
+      const body = await (await doVerify(sessionId)).json();
+      assert.strictEqual(body.success, false);
+      assert.strictEqual(body.code, code);
+      assert.match(body.error, /[\u0980-\u09ff]/u);
+      assert.strictEqual((await (await doVerify(sessionId)).json()).code, 'CAPTCHA_EXPIRED');
+    });
+  }
+
+  it('ignores inactive validation strings on a valid result page', async () => {
+    mockResultHtml = RESULT_SUCCESS.replace('</body>', '<input data-val="Does not match">' +
+      '<script>const message = "Captcha is not valid";</script><!-- No record found --></body>');
+    const body = await (await doVerify(await newSession())).json();
+    assert.strictEqual(body.success, true);
+    assert.strictEqual(body.data.brn, '11111111111111111');
+  });
+
   it('reports an upstream HTTP 500 instead of blaming captcha or result parsing', async () => {
     mockResultHtml = RESULT_UPSTREAM_ERROR;
     mockResultStatus = 500;
