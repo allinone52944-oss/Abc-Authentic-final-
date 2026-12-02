@@ -661,6 +661,12 @@ function renderField(f,write=true){
  async function snapshotHTML(){
   if(jobs.size)await drainImages();
   const revision=editRevision;
+  if(document.fonts?.status==='loading')await document.fonts.ready;
+  if(revision!==editRevision||jobs.size){
+   const error=new Error('Form changed while waiting for fonts');
+   error.code='FORM_CHANGED';
+   throw error;
+  }
   const shell=$('page-shell').cloneNode(true);
   cleanDocumentShell(shell);
   const css=documentCSS();
@@ -1444,8 +1450,10 @@ function renderField(f,write=true){
         attempt.charged=result.charged;
       }
       await finishCreateWithPdf(no,attempt);
-    }catch(_){
-      say('PDF-এর তথ্য প্রস্তুত করা যায়নি। আবার চেষ্টা করুন।');
+    }catch(error){
+      say(error?.code==='FORM_CHANGED'
+        ? 'PDF প্রস্তুতের সময় তথ্য বদলেছে। তথ্য মিলিয়ে আবার Create চাপুন।'
+        : 'PDF-এর তথ্য প্রস্তুত করা যায়নি। আবার চেষ্টা করুন।');
     }finally{
       creating=false;
       createBtn.disabled=Boolean(editor.hasPendingImages?.());

@@ -116,6 +116,7 @@ async function renderOnce(html) {
     // the page width exactly; the scaled layer is ~1121px tall
     // against a 1123px page, so it stays on one page.
     await page.setViewport({ width: 794, height: 1123, deviceScaleFactor: 1 });
+    await page.emulateMediaType('print');
     // domcontentloaded, NOT networkidle0: the document is fully
     // self-contained (data: fonts/images), so there is no network to
     // go idle — networkidle0 can hang on a multi-MB page. Fonts and
@@ -123,18 +124,29 @@ async function renderOnce(html) {
     await page.setContent(ensurePageRule(html), { waitUntil: 'domcontentloaded', timeout: 60000 });
     // Bengali fonts + images must be fully loaded before the PDF,
     // or the layout breaks (blank text, missing artwork/photo).
-    // Bounded so a stuck font/image can delay the render at most
-    // 30s, never hang it forever.
+    // Reject incomplete output when a visible asset cannot be loaded.
     await page.evaluate(async () => {
-      const timeout = new Promise((resolve) => setTimeout(resolve, 30000));
+      let timer;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('PDF assets did not finish loading')), 30000);
+      });
       const ready = (async () => {
-        if (document.fonts) await document.fonts.ready;
-        const imgs = Array.from(document.querySelectorAll('img'));
-        await Promise.all(imgs.map((img) => (
-          (typeof img.decode === 'function' ? img.decode() : Promise.resolve()).catch(() => {})
-        )));
+        const imgs = Array.from(document.querySelectorAll('img[src]')).filter(img =>
+          img.getClientRects().length && getComputedStyle(img).visibility === 'visible'
+        );
+        if (document.fonts) {
+          await document.fonts.ready;
+          if (Array.from(document.fonts).some(font => font.status === 'error')) {
+            throw new Error('A PDF font did not load');
+          }
+        }
+        await Promise.all(imgs.map(img => img.decode()));
       })();
-      await Promise.race([ready, timeout]);
+      try {
+        await Promise.race([ready, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
     });
     const pdf = await page.pdf({
       format: 'A4',

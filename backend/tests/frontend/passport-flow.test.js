@@ -2082,6 +2082,16 @@ describe('document-only export (bug fix 2026-11-14)', () => {
     '<script', 'contenteditable', 'tabindex', 'data-field', 'data-slot',
   ];
 
+  test('export waits for fonts and discards a snapshot if the form changes while waiting', async () => {
+    const { context } = runExport();
+    let release;
+    context.document.fonts = { status: 'loading', ready: new Promise(resolve => { release = resolve; }) };
+    const exporting = context.snapshotHTML();
+    context.editRevision++;
+    release();
+    await expect(exporting).rejects.toMatchObject({ code: 'FORM_CHANGED' });
+  });
+
   test('export contains the document and none of the editor', async () => {
     const { context } = runExport({});
     const { html, revision } = await context.snapshotHTML();
