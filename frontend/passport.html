@@ -24,7 +24,7 @@
 <link rel="stylesheet" href="/css/passport-flow.css?v=7">
 <link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
 <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
-<script src="/js/service-navigation.js?v=20261202-1" defer></script>
+<script src="/js/service-navigation.js?v=20261202-2" defer></script>
 <script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
 <script src="/js/engine-feedback.js?v=20261118-3" defer></script>
 <style>
@@ -174,7 +174,7 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
      <button type="button" id="back-to-landing-button" class="back-button">← ধরনের তালিকায় ফিরে যান</button>
      <h2>MRP পাসপোর্ট ফর্ম</h2>
      <nav class="passport-type-nav" aria-label="পাসপোর্টের ধরন">
-      <span aria-current="page">MRP পাসপোর্ট</span><a href="/epassport.html">ই-পাসপোর্ট</a>
+      <span aria-current="page">MRP পাসপোর্ট</span><a href="/api/passport/workspace?mode=epassport">ই-পাসপোর্ট</a>
      </nav>
     </header>
     <div class="engine-group" id="eng-photo-group">
@@ -1131,7 +1131,7 @@ function renderField(f,write=true){
   if (!startBtn || !createBtn) { body.classList.remove('flow-landing'); return; }
   /* E-passport choice: separate clean view (premium = separation). */
   var epassBtn = document.getElementById('start-epassport-button');
-  if (epassBtn) epassBtn.addEventListener('click', function(){ location.href='/epassport.html'; });
+  if (epassBtn) epassBtn.addEventListener('click', function(){ location.href='/api/passport/workspace?mode=epassport'; });
   /* Back to landing (finding 9): the form had no way back except a
      reload, which lost everything. Going back keeps the filled form in
      the DOM; re-entering restores it instead of blanking — the form is
@@ -1459,7 +1459,13 @@ function renderField(f,write=true){
       createBtn.disabled=Boolean(editor.hasPendingImages?.());
     }
   }
-  startBtn.addEventListener('click', function(event){ showForm(event?.isTrusted !== false); });
+  startBtn.addEventListener('click', function(event){
+    if(location.pathname==='/api/passport/workspace'&&!new URLSearchParams(location.search).has('mode')){
+      location.href='/api/passport/workspace?mode=mrp';
+      return;
+    }
+    showForm(event?.isTrusted !== false);
+  });
   if (backBtn) backBtn.addEventListener('click', function(){
     body.classList.remove('flow-form');
     body.classList.add('flow-landing');
@@ -1483,6 +1489,7 @@ function renderField(f,write=true){
   });
   if (body.classList.contains('engine-form-page')) {
     var entry = new URLSearchParams(location.search);
+    if (location.pathname === '/api/passport/workspace') return;
     if (entry.get('flow') !== 'directory' || !entry.get('service')) {
       showForm(false);
       return;

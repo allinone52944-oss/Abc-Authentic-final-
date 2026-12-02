@@ -75,6 +75,7 @@ function staticCacheHeaders(res, filePath) {
   const cc = cacheControlFor(res.req && res.req.url, filePath);
   if (cc) res.setHeader('Cache-Control', cc);
 }
+app.get('/api/passport/workspace', require('./lib/passportWorkspace'));
 app.use(express.static(path.join(__dirname, '..', 'frontend'), {
   setHeaders: staticCacheHeaders,
 }));

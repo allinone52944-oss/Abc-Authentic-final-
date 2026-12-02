@@ -372,8 +372,8 @@ describe('selector (passport.html)', () => {
     expect(MRP_HTML).toContain('MRP পাসপোর্ট');
     expect(MRP_HTML).toContain('ই-পাসপোর্ট');
   });
-  test('e-passport choice navigates to its own clean view', () => {
-    expect(MRP_HTML).toContain("location.href='/epassport.html'");
+  test('e-passport choice uses the shared workspace', () => {
+    expect(MRP_HTML).toContain("location.href='/api/passport/workspace?mode=epassport'");
   });
   test('MRP flow is unchanged (form, dates, Create, MRZ targets)', () => {
     expect(MRP_HTML).toContain('id="eng-givenName"');
@@ -387,9 +387,20 @@ describe('selector (passport.html)', () => {
 });
 
 describe('service-detail route', () => {
-  test("epassport engine opens /epassport.html", () => {
+  test('e-passport catalog entry uses the shared workspace', () => {
     expect(SERVICE_DETAIL).toContain("'epassport'");
-    expect(SERVICE_DETAIL).toContain("'/epassport.html'");
+    expect(SERVICE_DETAIL).toContain("'/api/passport/workspace?mode=epassport'");
+  });
+  test.each([
+    ['/api/passport/workspace?mode=epassport', 'https://example.test/api/passport/workspace?mode=epassport'],
+    ['https://other.example/path', '/dashboard.html'],
+    ['//other.example/path', '/dashboard.html'],
+  ])('only follows a same-site return address after login (%s)', (next, expected) => {
+    const loginHtml = fs.readFileSync(path.join(FRONTEND, 'login.html'), 'utf8');
+    const navigation = loginHtml.match(/const explicitNext = [\s\S]*?(?=\n    try \{\n      if \(d\.user)/)[0];
+    const location = { origin: 'https://example.test', search: '?' + new URLSearchParams({ next }) };
+    expect(vm.runInNewContext(navigation + '\nnext;', { location, URL, URLSearchParams, d: { user: { role: 'user' } } }))
+      .toBe(expected);
   });
 });
 

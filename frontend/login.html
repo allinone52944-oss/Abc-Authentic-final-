@@ -707,12 +707,16 @@ async function doLogin() {
         localStorage.setItem('greeting_voice_rotation', String((vi + 1) % 3));
       }
     } catch (e) {}
-    // An explicit ?next= always wins. Otherwise admins land on the admin
-    // panel (VoiceAlert + push subscription live there, so an admin sitting
-    // on the user dashboard got no voice alerts); everyone else lands on
-    // the user dashboard as before.
     const explicitNext = new URLSearchParams(location.search).get('next');
-    const next = explicitNext || (d.user && d.user.role === 'admin' ? '/admin.html' : '/dashboard.html');
+    let next = d.user?.role === 'admin' ? '/admin.html' : '/dashboard.html';
+    if (explicitNext) {
+      try {
+        const destination = new URL(explicitNext, location.origin);
+        if (destination.origin === location.origin && ['https:', 'http:'].includes(destination.protocol)) {
+          next = destination.href;
+        }
+      } catch (_) { /* Retain the role's dashboard. */ }
+    }
     try {
       if (d.user?.id && d.user.role !== 'admin') {
         sessionStorage.setItem('abc_telegram_invite_login', String(d.user.id));

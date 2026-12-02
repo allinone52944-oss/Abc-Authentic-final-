@@ -24,7 +24,7 @@
 <link rel="stylesheet" href="/css/passport-flow.css?v=7">
 <link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
 <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
-<script src="/js/service-navigation.js?v=20261202-1" defer></script>
+<script src="/js/service-navigation.js?v=20261202-2" defer></script>
 <script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
 <script src="/js/engine-feedback.js?v=20261118-3" defer></script>
 <style>
@@ -83,7 +83,7 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
   <div class="passport-landing-inner">
    <h2>পাসপোর্টের ধরন</h2>
    <div class="passport-choice">
-    <a href="/passport.html" class="primary">MRP পাসপোর্ট</a>
+    <a href="/api/passport/workspace?mode=mrp" class="primary">MRP পাসপোর্ট</a>
     <button type="button" id="start-passport-button" class="primary">ই-পাসপোর্ট</button>
    </div>
   </div>
@@ -109,7 +109,7 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
      <button type="button" id="back-to-landing-button" class="back-button">← ধরনের তালিকায় ফিরে যান</button>
      <h2>ই-পাসপোর্ট ফর্ম</h2>
      <nav class="passport-type-nav" aria-label="পাসপোর্টের ধরন">
-      <a href="/passport.html">MRP পাসপোর্ট</a><span aria-current="page">ই-পাসপোর্ট</span>
+      <a href="/api/passport/workspace?mode=mrp">MRP পাসপোর্ট</a><span aria-current="page">ই-পাসপোর্ট</span>
      </nav>
     </header>
     <div class="engine-group" id="eng-photo-group">
@@ -1503,6 +1503,7 @@ function initEngine(){
   regenerateMRZ();
   if(body.classList.contains('engine-form-page')){
     var entry=new URLSearchParams(location.search);
+    if(location.pathname==='/api/passport/workspace')return;
     if(entry.get('flow')!=='directory'||!entry.get('service')){
       showForm(false);
       return;

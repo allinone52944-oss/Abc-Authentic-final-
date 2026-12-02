@@ -153,6 +153,8 @@ function runFlow(opts) {
   const sandbox = {
     document: documentStub,
     window: {},
+    location: o.location || { pathname: '/passport.html', search: '', href: '' },
+    URLSearchParams,
     Blob,
     URL: { createObjectURL: (blob) => { blobs.push(blob); return 'blob:test'; }, revokeObjectURL: () => {} },
     setTimeout: () => 0,
@@ -243,10 +245,16 @@ function runFlow(opts) {
   }
   vm.createContext(sandbox);
   vm.runInContext(FLOW, sandbox);
-  return { els, body, calls, downloads, blobs, state, chargeCalls, pdfCalls, engineJobCalls };
+  return { els, body, calls, downloads, blobs, state, chargeCalls, pdfCalls, engineJobCalls, location: sandbox.location };
 }
 
 describe('landing (form-first entry)', () => {
+  test('the unified chooser opens MRP with its explicit mode', () => {
+    const r = runFlow({ location: { pathname: '/api/passport/workspace', search: '', href: '' } });
+    r.els['start-passport-button'].click();
+    expect(r.location.href).toBe('/api/passport/workspace?mode=mrp');
+    expect(r.body.classList.contains('flow-form')).toBe(false);
+  });
   test('body starts in the landing state, inside the site shell', () => {
     expect(PAGE).toContain('<body class="has-tabbar flagship-app service-workspace page-passport flow-landing engine-form-page">');
   });

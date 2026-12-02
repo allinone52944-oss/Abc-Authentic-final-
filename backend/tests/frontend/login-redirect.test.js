@@ -16,11 +16,12 @@ const path = require('path');
 const LOGIN_HTML = path.join(__dirname, '..', '..', '..', 'frontend', 'login.html');
 const src = fs.readFileSync(LOGIN_HTML, 'utf8');
 
-test('login redirect: admin default is /admin.html, customer default is /dashboard.html, ?next= wins', () => {
+test('login redirect defaults to the role dashboard and honors same-site return addresses', () => {
   // The single redirect site in doLogin() (the OTP verify path funnels
   // through doLogin too).
   expect(src).toContain("get('next')");
-  expect(src).toMatch(/d\.user && d\.user\.role === 'admin' \? '\/admin\.html' : '\/dashboard\.html'/);
+  expect(src).toMatch(/d\.user\?\.role === 'admin' \? '\/admin\.html' : '\/dashboard\.html'/);
+  expect(src).toContain('destination.origin === location.origin');
   // No bare "everyone to dashboard" fallback may remain.
   expect(src).not.toContain("get('next') || '/dashboard.html'");
 });
