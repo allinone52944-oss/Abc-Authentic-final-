@@ -846,6 +846,7 @@ router.get('/history', async (req, res) => {
       engine = service.engine_id;
     }
     const scoped = serviceId !== undefined;
+    const groupReportVariants = engine === 'nid-server-report';
     const landModes = ['land-scan', 'land-verify', 'land-mouza-value'];
     const groupedEngines = engine === autoNidProducts.backup.engineId ? autoNidEngineIds
       : landModes.includes(engine) ? landModes : null;
@@ -863,7 +864,7 @@ router.get('/history', async (req, res) => {
       // hand-refunded failed/cancelled row contributes nothing. Paid verification
       // failures appear as charge records without files.
       db.query(
-        `SELECT o.id, o.documents, o.created_at, o.status, o.price,
+        `SELECT o.id, o.documents, o.created_at, o.status, o.price${groupReportVariants ? ', o.idempotency_key' : ''},
                 s.name AS service_name, ${manualBirthOrder.displayNameSql} AS service_name_bn,
                 s.type AS service_type, s.engine_id,
                 (s.engine_id = $2 AND o.data->>'auto_nid_paid_failure' = 'true') AS premium_paid_failure,
@@ -890,6 +891,8 @@ router.get('/history', async (req, res) => {
          ORDER BY m.created_at DESC LIMIT 100`, scoped ? [uid, serviceId] : [uid]),
       !scoped || engine ? db.query(
         `SELECT id, engine_id, subject_name, filename, originalname, created_at, outcome
+                ${scoped ? ', RIGHT(ref_no, 4) AS reference_tail' : ''}
+                ${groupReportVariants ? ", CASE WHEN idempotency_key ~ '.+-v[12]$' THEN regexp_replace(idempotency_key, '-v[12]$', '') END AS variant_group" : ''}
          FROM engine_jobs
          WHERE user_id = $1${scoped ? ' AND engine_id = $2' : ''} ORDER BY created_at DESC LIMIT 100`,
         scoped ? [uid, engine] : [uid]) : noRows,
@@ -917,6 +920,7 @@ router.get('/history', async (req, res) => {
         url: base + encodeURIComponent(d.filename),
       }));
     const items = [];
+    const reportGroups = new Map();
     // R1 follow-up #2 (2026-11-07, user decision): a completed record
     // with no output stays in History as written text only — the row
     // is pushed with documents: [] and no download link. The SQL
@@ -925,17 +929,20 @@ router.get('/history', async (req, res) => {
     // a documents-length skip — so there is no skip here.
     for (const o of orders.rows) {
       const documents = deliveryDocs(o.documents, '/orders/' + o.id + '/documents/');
-      items.push({
+      const item = {
         kind: (String(o.engine_id || '').trim() || o.service_type === 'automated') ? 'engine' : 'order', id: o.id,
         title: o.service_name_bn || o.service_name || 'সেবা অর্ডার',
         created_at: o.created_at, documents,
+        ...(scoped && { status: o.status }),
         ...((o.premium_paid_failure || o.tin_paid_failure) ? {
           [o.premium_paid_failure ? 'premium_failure' : 'tin_failure']: {
             chargedAmount: o.status === 'refunded' ? 0 : Number(o.price),
             refunded: o.status === 'refunded',
           },
         } : {}),
-      });
+      };
+      if (groupReportVariants && o.idempotency_key) reportGroups.set(o.idempotency_key, item);
+      items.push(item);
     }
     for (const m of manual.rows) {
       const documents = deliveryDocs(m.documents, '/manual/' + m.id + '/documents/');
@@ -960,17 +967,20 @@ router.get('/history', async (req, res) => {
           (a.applicant_name ? ' — ' + a.applicant_name : '') +
           ' (আবেদন নম্বর: ' + a.ack_no + ')',
         created_at: a.created_at, documents: origDoc ? [origDoc] : [],
+        ...(scoped && { subject_name: a.applicant_name, status: 'submitted' }),
         link: '/bdris-apply.html',
         original_pdf_available: !!a.original_pdf_available,
       });
     }
     for (const j of engineJobs.rows) {
-      items.push({
+      const item = {
         kind: 'engine', id: j.id,
-        title: ({ 'birth-final': 'জন্ম সনদ (সার্টিফিকেট)', 'death-final': 'মৃত্যু সনদ', 'passport': 'পাসপোর্ট', 'epassport': 'ই-পাসপোর্ট' }[j.engine_id] || 'জন্ম সনদ (সার্টিফিকেট)') +
+        title: ({ 'birth-final': 'জন্ম সনদ (সার্টিফিকেট)', 'death-final': 'মৃত্যু সনদ', 'passport': 'পাসপোর্ট', 'epassport': 'ই-পাসপোর্ট' }[j.engine_id] ||
+          (scoped ? 'সেবার ফলাফল' : 'জন্ম সনদ (সার্টিফিকেট)')) +
           (j.subject_name ? ' — ' + j.subject_name : '') +
           (j.outcome === 'failed' ? ' — ব্যর্থ' : ''),
         created_at: j.created_at,
+        ...(scoped && { subject_name: j.subject_name, reference_tail: j.reference_tail, status: j.outcome }),
         // R1 follow-up (2026-11-05): a failed engine job's file is a
         // generated failure receipt, not a deliverable — the record
         // stays in History (title carries '— ব্যর্থ') but gets no
@@ -980,7 +990,18 @@ router.get('/history', async (req, res) => {
           originalname: j.originalname || j.filename,
           url: '/engine-jobs/' + j.id + '/file',
         }],
-      });
+      };
+      if (groupReportVariants && j.variant_group && j.outcome !== 'failed' && j.filename) {
+        const existing = reportGroups.get(j.variant_group);
+        if (existing) {
+          existing.subject_name ||= item.subject_name;
+          existing.reference_tail ||= item.reference_tail;
+          existing.documents.push(...item.documents);
+          continue;
+        }
+        reportGroups.set(j.variant_group, item);
+      }
+      items.push(item);
     }
     items.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     res.json({ ok: true, items: items.slice(0, 200) });

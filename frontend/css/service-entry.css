@@ -21,16 +21,56 @@
 .directory-service-entry details ul { padding-inline-start: 20px; }
 .directory-service-entry > button[hidden] { display: none !important; }
 .directory-work-history {
-  width: 100%; max-width: 1040px; margin: 24px auto 0; padding: 16px;
-  border: 1px solid var(--layout-line, #dce5df); border-radius: 12px;
+  box-sizing: border-box;
+  width: 100%; max-width: 1040px; margin: 24px auto 0; padding: clamp(12px, 2vw, 22px);
+  border: 1px solid var(--layout-line, #dce5df); border-radius: 18px;
   background: var(--layout-paper, #fff); color: var(--layout-ink, #16392e);
+  box-shadow: 0 8px 28px #16392e0a;
+  scroll-margin-top: 20px;
   overflow-wrap: anywhere;
 }
 .directory-work-history > header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
 .directory-work-history :is(h2,p) { margin: 0; }
 .directory-work-history h2 { font-size: 19px; }
 .directory-work-history p:empty, .directory-work-history [hidden] { display: none !important; }
-.directory-work-history article { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 9px 0; border-bottom: 1px solid var(--layout-line, #dce5df); }
-.directory-work-history article small { color: var(--layout-muted, #53665d); }
-.directory-work-history .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.directory-work-history > .btn { margin-top: 10px; }
+.directory-work-history > :is(p,button) { margin-top: 12px; }
+.directory-history-table { margin-top: 12px; width: 100%; table-layout: fixed; border-collapse: collapse; }
+.directory-history-table :is(th,td) { padding: 12px 10px; text-align: start; vertical-align: middle; }
+.directory-history-table th { color: #3e5c51; background: #eff6f2; font-size: 13px; }
+.directory-history-table th:first-child { border-start-start-radius: 9px; width: 34%; }
+.directory-history-table th:nth-child(2) { width: 19%; }
+.directory-history-table th:nth-child(3) { width: 21%; }
+.directory-history-table th:last-child { border-start-end-radius: 9px; }
+.directory-history-table td { border-bottom: 1px solid #e1ebe5; font-size: 13px; }
+.directory-history-table td:first-child strong { font-size: 14px; }
+.directory-history-table td:nth-child(3) { color: #486056; }
+.history-row-note { display: block; margin-top: 4px; color: #88421c; }
+.history-reference { color: #486056; font-size: 12px; font-variant-numeric: tabular-nums; }
+.history-file-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.history-action {
+  display: inline-flex; align-items: center; justify-content: center;
+  max-width: 100%; min-height: 44px; padding: 5px 10px;
+  border: 1px solid #cdded5; border-radius: 9px; background: #fff; color: #15513d;
+  font: inherit; font-size: 13px; font-weight: 700; text-align: center;
+  white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+}
+.history-action--file { border-color: #d0e5d9; background: #eaf6ef; }
+.history-action:hover:not(:disabled) { background: #daeee2; }
+.history-action:focus-visible { outline: 2px solid #137253; outline-offset: 2px; }
+.history-action:disabled { opacity: .6; cursor: wait; }
+@media (max-width: 767px) {
+  .directory-history-table, .directory-history-table tbody { display: block; }
+  .directory-history-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .directory-history-table tbody { display: grid; gap: 8px; }
+  .directory-history-table tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 8px;
+    padding: 10px; border: 1px solid #e1ebe5; border-radius: 12px;
+  }
+  .directory-history-table td { display: block; min-width: 0; padding: 0; border: 0; }
+  .directory-history-table td:first-child, .directory-history-table td:last-child { grid-column: 1 / -1; }
+  .directory-history-table td:nth-child(2)::before, .directory-history-table td:nth-child(3)::before {
+    content: attr(data-label); display: block; color: #486056; font-size: 11px;
+  }
+  .directory-history-table td:last-child { margin-top: 4px; }
+  .directory-history-table td[data-empty] { display: none; }
+}

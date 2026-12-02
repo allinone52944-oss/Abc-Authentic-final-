@@ -64,6 +64,32 @@ describe('GET /api/history — deliverable PDF only (R1 follow-up)', () => {
       .expect('Cache-Control', 'private, no-store').expect(200, { ok: true, items: [] });
     await asUser(request(app()).get('/api/history').query({ service_id: 'invalid' })).expect(400);
   });
+  test('scoped report history puts stored V1 and V2 files on their exact order', async () => {
+    const service = '7551f674-9a69-4ed7-935b-e8ca7794e4f6';
+    const created_at = '2026-12-02T00:00:00Z';
+    const report = { engine_id: 'nid-server-report', subject_name: 'Demo Person', reference_tail: '0042', created_at, outcome: 'completed' };
+    db.__routeQuery([
+      ['SELECT engine_id FROM services WHERE id = $1', { rows: [{ engine_id: report.engine_id }] }],
+      ['FROM orders o LEFT JOIN services', { rows: [{ id: 'order-1', idempotency_key: 'attempt-1', status: 'completed', created_at, engine_id: report.engine_id }] }],
+      ['FROM engine_jobs', (sql, params) => {
+        expect(sql).toContain('RIGHT(ref_no, 4) AS reference_tail');
+        expect(params).toEqual(['u1', report.engine_id]);
+        return { rows: [
+          { ...report, id: 'job-2', filename: 'report-v2.pdf', variant_group: 'attempt-1' },
+          { ...report, id: 'job-1', filename: 'report-v1.pdf', variant_group: 'attempt-1' },
+          { ...report, id: 'job-3', filename: 'report-v1.pdf', variant_group: 'attempt-2' },
+        ] };
+      }],
+    ]);
+    const response = await asUser(request(app()).get('/api/history').query({ service_id: service })).expect(200);
+    expect(response.body.items).toHaveLength(2);
+    const order = response.body.items.find(item => item.id === 'order-1');
+    expect(order).toMatchObject({ subject_name: 'Demo Person', reference_tail: '0042' });
+    expect(order.documents.map(doc => doc.url).sort()).toEqual(['/engine-jobs/job-1/file', '/engine-jobs/job-2/file']);
+    expect(response.body.items.find(item => item.id === 'job-3').documents).toHaveLength(1);
+    expect(JSON.stringify(response.body)).not.toContain('attempt-');
+  });
+
   test.each([
     ['failed', 42, false],
     ['refunded', 0, true],

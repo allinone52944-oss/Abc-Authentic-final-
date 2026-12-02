@@ -110,19 +110,27 @@
     margin: 8px 0 10px;
   }
   #manualOrderForm[hidden], #closedServiceNotice[hidden], #serviceOrders[hidden] { display: none; }
-  .service-orders { max-width: 780px; }
-  .service-order-row { padding: 12px 0; border-top: 1px solid var(--layout-line, #dce5df); }
+  .service-orders { max-width: 1040px; }
+  .service-order-item {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 23%);
+    align-items: start; gap: 10px; padding: 8px 0;
+    border-top: 1px solid var(--layout-line, #dce5df);
+  }
+  .service-order-row { min-width: 0; }
   .service-order-row-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
   .service-order-row-head h3 { margin: 0; }
-  .service-order-row-head small { display: block; color: #53665d; }
-  .service-order-row-head a { text-decoration: none; }
-  .service-order-row-head .btn, .service-order-files .btn { min-height: 44px; }
-  .service-order-files { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-  .service-order-files button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .service-order-warning { margin: 8px 0 0; color: #874710; }
-  .service-order-row > summary { min-height: 44px; cursor: pointer; }
-  .service-order-row > summary::after { content: '⌄'; }
-  .service-order-row[open] > summary::after { content: '⌃'; }
+  .service-order-summary {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .9fr) minmax(0, 1fr) auto;
+    align-items: center; gap: 5px 12px; min-height: 44px; list-style: none; cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  .service-order-summary::-webkit-details-marker { display: none; }
+  .service-order-summary small { display: block; color: #486056; }
+  .service-order-summary::after { content: '⌄'; color: #486056; }
+  .service-order-row[open] > .service-order-summary::after { content: '⌃'; }
+  .service-order-status { color: #15513d; font-size: 13px; font-weight: 700; }
+  .service-order-row:only-child { grid-column: 1 / -1; }
   .service-order-row > a { display: inline-flex; margin-top: 10px; }
   .service-order-timeline :is(p:empty, ol:empty), #serviceOrders [hidden] { display: none !important; }
   .service-order-data dt { font-weight: 700; }
@@ -133,11 +141,20 @@
   #serviceOrderMessage { margin: 10px 0; color: #53665d; }
   #serviceOrderMessage:empty { display: none; }
   #serviceOrders { scroll-margin-top: 24px; }
+  @media (max-width: 767px) {
+    .service-order-item { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; border: 1px solid #e1ebe5; border-radius: 12px; }
+    .service-order-item + .service-order-item { margin-top: 8px; }
+    .service-order-summary { grid-template-columns: minmax(0, 1fr) auto; }
+    .service-order-summary > div { grid-column: 1; grid-row: 1; }
+    .service-order-summary::after { grid-column: 2; grid-row: 1; justify-self: end; }
+    .service-order-summary .service-order-status { text-align: end; }
+  }
 </style>
 <link rel="stylesheet" href="/css/emerald-gold.css?v=20261110-1">
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
+<link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261129-1">
 <link rel="stylesheet" href="/css/manual-order.css?v=20261130-4">
 <script src="/js/promotions.js?v=20261129-2"></script>
@@ -145,7 +162,7 @@
 <script src="/js/birth-inbox-form.js?v=20261129-1"></script>
 <script src="/js/manual-sign-order.js?v=20261130-2"></script>
 <script src="/js/manual-nid-card-order.js?v=20261130-1"></script>
-<script src="/js/service-navigation.js?v=20261128-3" defer></script>
+<script src="/js/service-navigation.js?v=20261202-1" defer></script>
 <script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
   <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
   <script src="/js/service-success.js?v=20261201-1"></script>
@@ -340,7 +357,7 @@
     <section id="serviceOrders" class="card service-orders" aria-labelledby="serviceOrdersTitle" tabindex="-1" hidden>
       <div class="service-order-row-head">
         <h3 id="serviceOrdersTitle">এই সেবায় আমার কাজ</h3>
-        <button type="button" class="btn btn-secondary" id="refreshServiceOrders">আবার দেখুন</button>
+        <button type="button" class="history-action" id="refreshServiceOrders">হালনাগাদ</button>
       </div>
       <p id="serviceOrderMessage" role="status">অর্ডার লোড হচ্ছে…</p>
       <section class="service-order-phase" aria-labelledby="currentOrderTitle">
@@ -375,7 +392,7 @@
 </div>
 
 <script src="/js/app.js?v=26"></script>
-<script src="/js/service-order-panel.js?v=20261201-1"></script>
+<script src="/js/service-order-panel.js?v=20261202-1"></script>
 <script>
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function bnNum(n){return Number(n||0).toLocaleString('bn-BD');}

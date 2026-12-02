@@ -85,7 +85,7 @@
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/service-journey.css?v=20261129-2">
-<link rel="stylesheet" href="/css/service-entry.css?v=20261128-1">
+<link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261129-1">
 <script src="/js/promotions.js?v=20261129-2"></script>
 </head>
@@ -131,7 +131,7 @@
 </div>
 
 <script src="/js/app.js?v=26"></script>
-<script src="/js/service-navigation.js?v=20261128-3"></script>
+<script src="/js/service-navigation.js?v=20261202-1"></script>
 <script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
 <script>
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -341,7 +341,9 @@ async function init(){
   const promoHost=document.createElement('section');
   document.getElementById('detail').appendChild(promoHost);
   ABCPromo.mount(promoHost,{service:s,engine:hasEngine,onQuote:q=>{if(q){const link=document.createElement('a');link.className='btn';link.href='/order-create.html?service='+encodeURIComponent(s.id)+(s.type==='manual'&&!hasEngine?'&flow=directory':'');link.textContent='অর্ডার পাতায় কোড প্রয়োগ করুন →';promoHost.querySelector('.promo-result').appendChild(link);}}});
-  if (!s.open && !nav?.isManual(s)) nav?.mountHistory(document.querySelector('.main'), s.id);
+  if (nav && !nav.isManual(s) && (!s.open || nav.destination(s).startsWith('/service-detail.html?'))) {
+    nav.mountHistory(document.querySelector('.main'), s.id);
+  }
 
   // B2#4 — BDRIS fee breakdown (disclosure only; amounts come from
   // the server, never hardcoded). Non-blocking: the detail is

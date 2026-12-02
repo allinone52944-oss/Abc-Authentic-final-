@@ -31,28 +31,39 @@
   }
 
   function renderOrder(order, focusedId, expanded, grouped) {
+    const item = document.createElement('article');
+    item.className = 'service-order-item';
     const row = document.createElement('details');
     row.className = 'service-order-row';
     row.dataset.orderId = order.id;
     row.open = expanded;
     const header = document.createElement('summary');
-    header.className = 'service-order-row-head';
+    header.className = 'service-order-summary';
     const info = document.createElement('div');
     const title = document.createElement('strong');
     const status = STATUS_LABELS[order.status] || 'অর্ডারের অবস্থা';
-    title.textContent = status;
+    const subject = order.data?.child_name_bn || order.data?.cardholder_name || order.data?.sign_applicant_name;
+    title.textContent = typeof subject === 'string' && subject.trim()
+      ? subject.trim() : grouped && order.service_name_bn ? order.service_name_bn : 'অর্ডার';
+    const ref = document.createElement('small');
+    ref.className = 'history-reference';
+    ref.textContent = '#' + String(order.id).slice(0, 8);
+    info.append(title, ref);
     const meta = document.createElement('small');
-    meta.textContent = 'অর্ডার #' + String(order.id).slice(0, 8) +
-      ' · ' + new Date(order.created_at).toLocaleDateString('bn-BD') +
-      ' · ৳' + bn.format(Number(order.price) || 0);
-    if (grouped && order.service_name_bn) meta.textContent += ' · ' + order.service_name_bn;
-    info.append(title, meta);
+    const created = new Date(order.created_at);
+    const dateLabel = Number.isFinite(created.getTime()) ? created.toLocaleDateString('bn-BD', {
+      timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', year: 'numeric',
+    }) : '—';
+    meta.textContent = dateLabel + ' · ৳' + bn.format(Number(order.price) || 0);
+    const state = document.createElement('span');
+    state.className = 'service-order-status';
+    state.textContent = status;
 
     const details = document.createElement('a');
     details.className = 'btn btn-secondary';
     details.href = '/order-status.html?' + new URLSearchParams({ id: order.id, flow: 'directory' });
     details.textContent = 'সহায়তা ও অর্ডার পরিচালনা';
-    header.append(info);
+    header.append(info, meta, state);
     row.appendChild(header);
     const timeline = document.createElement('div');
     timeline.className = 'service-order-timeline';
@@ -118,19 +129,19 @@
     let files;
     if (deliveryDocs.length) {
       files = document.createElement('div');
-      files.className = 'service-order-files';
-      const label = document.createElement('strong');
-      label.textContent = 'ডেলিভারি ফাইল';
-      files.appendChild(label);
-      for (const doc of deliveryDocs) {
+      files.className = 'history-file-actions service-order-files';
+      for (const [index, doc] of deliveryDocs.entries()) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'btn btn-secondary';
-        button.textContent = 'ডাউনলোড করুন · ' + (doc.originalname || doc.filename);
+        button.className = 'history-action history-action--file';
+        const filename = doc.originalname || doc.filename;
+        button.textContent = (/\.pdf$/i.test(filename) ? 'PDF' : 'ফাইল') +
+          (deliveryDocs.length > 1 ? ' ' + bn.format(index + 1) : ' ডাউনলোড');
+        button.title = filename;
+        button.setAttribute('aria-label', 'ডাউনলোড করুন · ' + filename);
         button.addEventListener('click', () => downloadFile(order.id, doc, button));
         files.appendChild(button);
       }
-      row.appendChild(files);
     }
     row.append(details);
     row.addEventListener('toggle', () => {
@@ -139,10 +150,14 @@
       globalThis.ServiceSuccess?.showOrder(order, files || header, !!files);
     });
     if (expanded) loadTimeline();
-    return row;
+    item.append(row);
+    if (files) item.append(files);
+    return item;
   }
 
   async function downloadFile(orderId, doc, button) {
+    const label = button.dataset.downloadLabel || button.textContent;
+    button.dataset.downloadLabel = label;
     button.disabled = true;
     try {
       const route = '/orders/' + encodeURIComponent(orderId) + '/documents/' + encodeURIComponent(doc.filename);
@@ -155,7 +170,7 @@
       document.body.appendChild(link);
       link.click();
       setTimeout(() => { URL.revokeObjectURL(url); link.remove(); }, 4000);
-      button.textContent = 'ডাউনলোড করুন · ' + (doc.originalname || doc.filename);
+      button.textContent = label;
     } catch (_) {
       button.textContent = 'আবার ডাউনলোড করুন';
     } finally {

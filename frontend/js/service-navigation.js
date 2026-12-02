@@ -82,18 +82,22 @@
     if (!workspace || !id || workspace.querySelector('.directory-work-history')) return;
     const panel = document.createElement('section');
     panel.className = 'directory-work-history';
-    panel.innerHTML = '<header><h2>আগের কাজ</h2><button type="button" class="btn btn-secondary">আবার দেখুন</button></header>' +
-      '<p role="status"></p><div class="directory-history-list"></div>';
+    panel.id = 'serviceWorkHistory';
+    panel.innerHTML = '<header><h2>এই সেবায় আমার কাজ</h2><button type="button" class="history-action">হালনাগাদ</button></header>' +
+      '<p role="status"></p><table class="directory-history-table" role="table" aria-label="এই সেবায় আমার কাজ" hidden>' +
+      '<thead role="rowgroup"><tr role="row"><th scope="col">কাজ</th><th scope="col">রেফারেন্স</th><th scope="col">তারিখ</th><th scope="col">ফাইল</th></tr></thead>' +
+      '<tbody role="rowgroup"></tbody></table>';
     workspace.append(panel);
     const refresh = panel.querySelector('button');
     const message = panel.querySelector('p');
-    const list = panel.querySelector('.directory-history-list');
+    const table = panel.querySelector('table');
+    const list = table.querySelector('tbody');
     let fingerprint;
     let timer;
     let visibleCount = 6;
     let rows = [];
     const more = document.createElement('button');
-    more.className = 'btn btn-secondary';
+    more.className = 'history-action';
     more.type = 'button';
     more.textContent = 'আরও দেখুন';
     more.hidden = true;
@@ -101,28 +105,53 @@
 
     function render() {
       list.replaceChildren();
+      table.hidden = rows.length === 0;
       for (const item of rows.slice(0, visibleCount)) {
-        const row = document.createElement('article');
+        const row = document.createElement('tr');
+        row.setAttribute('role', 'row');
+        const [work, reference, date, files] = ['কাজ', 'রেফারেন্স', 'তারিখ', 'ফাইল'].map(label => {
+          const cell = document.createElement('td');
+          cell.setAttribute('role', 'cell');
+          cell.dataset.label = label;
+          row.append(cell);
+          return cell;
+        });
         const heading = document.createElement('strong');
-        heading.textContent = item.title;
-        const date = document.createElement('small');
+        heading.textContent = item.subject_name || item.title;
+        work.append(heading);
+        const ref = document.createElement('span');
+        ref.className = 'history-reference';
+        ref.textContent = item.reference_tail ? '•••• ' + item.reference_tail : '#' + String(item.id).slice(0, 8);
+        reference.append(ref);
         const time = new Date(item.created_at);
-        date.textContent = Number.isFinite(time.getTime()) ? time.toLocaleDateString('bn-BD') : '';
-        row.append(heading, date);
+        date.textContent = Number.isFinite(time.getTime()) ? time.toLocaleString('bn-BD', {
+          timeZone: 'Asia/Dhaka', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        }) : '—';
         const failure = item.tin_failure || item.premium_failure;
-        if (failure) {
-          const detail = document.createElement('p');
-          detail.textContent = failure.refunded ? 'রিপোর্ট পাওয়া যায়নি। চার্জ ফেরত দেওয়া হয়েছে।'
+        if (failure || (item.status === 'failed' && item.subject_name)) {
+          const detail = document.createElement('small');
+          detail.className = 'history-row-note';
+          detail.textContent = !failure ? 'যাচাই ব্যর্থ' : failure.refunded ? 'রিপোর্ট পাওয়া যায়নি। চার্জ ফেরত দেওয়া হয়েছে।'
             : 'রিপোর্ট পাওয়া যায়নি। চার্জ কাটা হয়েছে ৳' + Number(failure.chargedAmount).toLocaleString('bn-BD') + '।';
-          row.append(detail);
+          work.append(detail);
         }
-        for (const doc of item.documents || []) {
-          const path = typeof doc.url === 'string' ? doc.url.replace(/^\/api\//, '/') : '';
-          if (!/^\/(?:orders|manual|engine-jobs|bdris-apply)\//.test(path)) continue;
+        const actions = document.createElement('div');
+        actions.className = 'history-file-actions';
+        const documents = (item.documents || []).filter(doc =>
+          typeof doc?.url === 'string' && /^\/(?:api\/)?(?:orders|manual|engine-jobs|bdris-apply)\//.test(doc.url)
+        );
+        for (const [index, doc] of documents.entries()) {
+          const path = doc.url.replace(/^\/api\//, '/');
+          const filename = doc.originalname || doc.filename || 'delivery';
+          const variant = /(?:^|[-_ .])v([12])(?:[-_ .]|$)/i.exec(filename);
           const download = document.createElement('button');
-          download.className = 'btn btn-secondary';
+          download.className = 'history-action history-action--file';
           download.type = 'button';
-          download.textContent = doc.originalname || doc.filename || 'ফাইল ডাউনলোড';
+          download.textContent = variant ? 'PDF V' + variant[1]
+            : (/\.pdf$/i.test(filename) ? 'PDF' : 'ফাইল') +
+              (documents.length > 1 ? ' ' + (index + 1).toLocaleString('bn-BD') : ' ডাউনলোড');
+          download.title = filename;
+          download.setAttribute('aria-label', 'ডাউনলোড করুন · ' + filename);
           download.addEventListener('click', async () => {
             download.disabled = true;
             message.textContent = '';
@@ -132,7 +161,7 @@
               const href = URL.createObjectURL(await response.blob());
               const link = document.createElement('a');
               link.href = href;
-              link.download = doc.originalname || doc.filename || 'delivery';
+              link.download = filename;
               document.body.append(link);
               link.click();
               link.remove();
@@ -143,7 +172,13 @@
               download.disabled = false;
             }
           });
-          row.append(download);
+          if (variant?.[1] === '1') actions.prepend(download);
+          else actions.append(download);
+        }
+        if (actions.children.length) files.append(actions);
+        else {
+          files.dataset.empty = 'true';
+          files.textContent = '—';
         }
         list.append(row);
       }
@@ -273,6 +308,7 @@
         if (entrySlot) entrySlot.replaceChildren(panel);
         workspace.classList.remove('directory-service-paused');
         mountHistory(workspace, service.id);
+        links.append(engineLink('আমার কাজ ↓', '#serviceWorkHistory'));
         // Open the existing form view. The native create action stays user-initiated.
         if (service.engine_id === 'passport' || service.engine_id === 'epassport') {
           document.getElementById('start-passport-button')?.click();
