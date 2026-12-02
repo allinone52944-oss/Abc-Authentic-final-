@@ -415,7 +415,7 @@ test('multiple generated synthetic records retain fixed positions and checksums'
 test('scan glyphs J and 7 keep their measured extra dots', () => { const h=createHarness(); assert.equal(h.api.dotLayout('J').dots.length,10); const seven=h.api.dotLayout('7').dots; assert.ok(seven.some(([u,v])=>Math.abs(u-41.1)<0.01&&Math.abs(v-28.9)<0.01)); assert.ok(seven.some(([u,v])=>Math.abs(u-28.9)<0.01&&Math.abs(v-41.1)<0.01)); });
 
 // --- Photo background preservation (scan backdrop plate + offline person cutout) ---
-const cutoutCode = script.slice(script.indexOf(' function cutoutMask('), script.indexOf(' async function processPhotoCutout('));
+const cutoutCode = script.slice(script.indexOf(' function photoEdgePalette('), script.indexOf(' async function processPhotoCutout('));
 const renderImageCode = script.slice(script.indexOf(' function renderImage('), script.indexOf(' function loadImage('));
 const resetImageCode = script.slice(script.indexOf(' function resetImage('), script.indexOf(' function escapeHtml('));
 const setImageCode = script.slice(script.indexOf(' async function setImage('), script.indexOf(' function resetImage('));
@@ -521,6 +521,17 @@ test('cutoutMask falls back when the background is too textured to flood', () =>
   const p = syntheticPixels(w, h, (x, y) => { const v = (x * 31 + y * 17 + (x * y) % 7 * 13) % 256; return [v, (v + 40) % 256, (v + 90) % 256]; });
   assert.equal(runCutoutMask(p, w, h).ok, false);
 });
+test('cutoutMask removes two recurring edge colors while preserving the subject', () => {
+  const w = 64, h = 96;
+  const colors = [[210, 102, 102], [70, 184, 199]];
+  const pixels = syntheticPixels(w, h, (x, y) => (
+    x >= 16 && x < 48 && y >= 30 ? [34, 43, 54] : colors[(x + y) % 2]
+  ));
+  const mask = runCutoutMask(pixels, w, h);
+  assert.equal(mask.ok, true);
+  assert.equal(mask.alpha[2 * w + 2], 0);
+  assert.equal(mask.alpha[60 * w + 32], 255);
+});
 test('cutoutMask falls back when the person does not reach the bottom edge', () => {
   const w = 64, h = 96;
   const p = syntheticPixels(w, h, (x, y) => (x >= 16 && x < 48 && y >= 20 && y < 60) ? [60 + (x * 7 + y * 13) % 40, 70 + (x * 5 + y * 11) % 35, 80 + (x * 3 + y * 17) % 30] : [240, 240, 240]);
@@ -547,13 +558,33 @@ test('resetImage restores the photo cutout default and clears the render', () =>
 });
 test('setImage computes the cutout for photos only while the option is on', async () => {
   let calls = 0;
-  const ctx = vm.createContext({ File:class File {}, model:{ slots:{ photo:{}, signature:{} }, images:{ photo:{ data:'', cutout:true, cutoutRendered:'' }, signature:{ data:'', rendered:'', removeWhite:true, trim:true } } }, imageRevision:{ photo:0, signature:0 }, loadImage:async () => ({ naturalWidth:10, naturalHeight:10 }), processPhotoCutout:async () => { calls++; return 'CUT'; }, processSignature:async () => 'SIG', renderImage(){}, mark(){}, clone:structuredClone });
+  let processingFails = false;
+  const rendered = 'data:image/png;base64,Q1VU';
+  const ctx = vm.createContext({
+    File: class File {},
+    model: { slots: { photo: {} }, images: { photo: { data: '', cutout: true, cutoutRendered: '' } } },
+    imageRevision: { photo: 0 },
+    loadImage: async () => ({ naturalWidth: 10, naturalHeight: 10 }),
+    processPhotoCutout: async () => {
+      calls++;
+      if (processingFails) throw new Error('Canvas unavailable');
+      return rendered;
+    },
+    renderImage() {}, mark() {}, clone: structuredClone,
+  });
   vm.runInContext(setImageCode, ctx);
   const r = await ctx.setImage('photo', 'data:image/png;base64,QUJD');
-  assert.equal(r.type, 'photo'); assert.equal(ctx.model.images.photo.cutoutRendered, 'CUT'); assert.equal(calls, 1);
+  assert.equal(r.type, 'photo'); assert.equal(ctx.model.images.photo.cutoutRendered, rendered); assert.equal(calls, 1);
   ctx.model.images.photo.cutout = false;
   await ctx.setImage('photo', 'data:image/png;base64,QUJD');
   assert.equal(calls, 1);
+  assert.equal(ctx.model.images.photo.cutoutRendered, '');
+  ctx.model.images.photo.cutout = true;
+  processingFails = true;
+  await ctx.setImage('photo', 'data:image/png;base64,QUJD');
+  assert.equal(calls, 2);
+  assert.equal(ctx.model.images.photo.cutoutRendered, '');
+  assert.equal(ctx.model.images.photo.data, 'data:image/png;base64,QUJD');
 });
 test('photo cutout default stays on in the model (no panel toggle)', () => {
   assert.ok(!script.includes('function updatePhotoOptions('), 'updatePhotoOptions is gone');

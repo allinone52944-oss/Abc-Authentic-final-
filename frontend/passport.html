@@ -7,7 +7,7 @@
 /* Login gate (same as bdris-apply): the passport engine is a site
    service now — charge + order + history need a logged-in account.
    No access token → login, with ?next= back to this page. */
-(function(){try{var t=null;try{t=sessionStorage.getItem('abc_access_token')||localStorage.getItem('abc_access_token');}catch(e){}if(!t){location.href='/login.html?next='+encodeURIComponent(location.pathname);}}catch(e){}})();
+(function(){try{var t=null;try{t=sessionStorage.getItem('abc_access_token')||localStorage.getItem('abc_access_token');}catch(e){}if(!t){location.href='/login.html?next='+encodeURIComponent(location.pathname+location.search+location.hash);}}catch(e){}})();
 </script>
 <meta name="description" content="পাসপোর্ট ইঞ্জিন — ফর্ম পূরণ করুন, Create চাপলে পাসপোর্ট PDF তৈরি হয়ে ডাউনলোড হবে।">
 <title>পাসপোর্ট ইঞ্জিন - All In One</title>
@@ -421,73 +421,119 @@ function renderField(f,write=true){
   if(data.trim){const result=document.createElement('canvas');result.width=maxX-minX+1;result.height=maxY-minY+1;result.getContext('2d').drawImage(canvas,minX,minY,result.width,result.height,0,0,result.width,result.height);return result.toDataURL('image/png');}
   return canvas.toDataURL('image/png');
  }
- function cutoutMask(p,w,h){
-  const n=w*h,lum=new Float32Array(n);
-  for(let i=0;i<n;i++){const j=i*4;lum[i]=(p[j]+p[j+1]+p[j+2])/3;}
-  const band=Math.max(3,Math.round(Math.min(w,h)*0.04));
-  let br=0,bg=0,bb=0,bn=0;
-  const sample=(x,y)=>{const j=(y*w+x)*4;br+=p[j];bg+=p[j+1];bb+=p[j+2];bn++;};
-  for(let y=0;y<band;y+=2)for(let x=0;x<w;x+=2)sample(x,y);
-  for(let y=band;y<Math.round(h*0.75);y+=2)for(let x=0;x<band;x+=2){sample(x,y);sample(w-1-x,y);}
-  if(!bn)return {ok:false,alpha:null,bg:[255,255,255]};
-  br/=bn;bg/=bn;bb/=bn;
-  const tol=52,bgMask=new Uint8Array(n),stack=[];
-  const iw=w+1,ih=h+1,sum=new Float64Array(iw*ih),sq=new Float64Array(iw*ih);
-  for(let y=0;y<h;y++){let rs=0,qs=0;for(let x=0;x<w;x++){const l=lum[y*w+x];rs+=l;qs+=l*l;const k=(y+1)*iw+(x+1);sum[k]=sum[k-iw]+rs;sq[k]=sq[k-iw]+qs;}}
-  const flat=i=>{const x=i%w,y=(i/w)|0,x0=Math.max(0,x-2),y0=Math.max(0,y-2),x1=Math.min(w-1,x+2),y1=Math.min(h-1,y+2);const a=y0*iw+x0,b=y0*iw+x1+1,c=(y1+1)*iw+x0,d=(y1+1)*iw+x1+1,area=(x1-x0+1)*(y1-y0+1);const m=(sum[d]-sum[b]-sum[c]+sum[a])/area;const v=(sq[d]-sq[b]-sq[c]+sq[a])/area-m*m;return v<=10.5;};
-  const cand=i=>{const j=i*4;return Math.abs(p[j]-br)+Math.abs(p[j+1]-bg)+Math.abs(p[j+2]-bb)<tol*3&&flat(i);};
-  const seed=i=>{if(!bgMask[i]&&cand(i)){bgMask[i]=1;stack.push(i);}};
-  for(let x=0;x<w;x++){seed(x);seed((h-1)*w+x);}
-  for(let y=0;y<h;y++){seed(y*w);seed(y*w+w-1);}
-  while(stack.length){
-   const i=stack.pop(),x=i%w,y=(i/w)|0;
-   if(x>0&&!bgMask[i-1]&&cand(i-1)){bgMask[i-1]=1;stack.push(i-1);}
-   if(x<w-1&&!bgMask[i+1]&&cand(i+1)){bgMask[i+1]=1;stack.push(i+1);}
-   if(y>0&&!bgMask[i-w]&&cand(i-w)){bgMask[i-w]=1;stack.push(i-w);}
-   if(y<h-1&&!bgMask[i+w]&&cand(i+w)){bgMask[i+w]=1;stack.push(i+w);}
-  }
-  let bgCount=0;for(let i=0;i<n;i++)bgCount+=bgMask[i];
-  if(bgCount<n*0.10||bgCount>n*0.92)return {ok:false,alpha:null,bg:[br,bg,bb]};
-  const person=new Uint8Array(n);for(let i=0;i<n;i++)person[i]=bgMask[i]?0:1;
-  const lab=new Int32Array(n);let best=0,bestSize=0,cur=0;
-  for(let s=0;s<n;s++){
-   if(!person[s]||lab[s])continue;
-   cur++;let size=0;const st=[s];lab[s]=cur;
-   while(st.length){
-    const i=st.pop();size++;const x=i%w,y=(i/w)|0;
-    if(x>0&&person[i-1]&&!lab[i-1]){lab[i-1]=cur;st.push(i-1);}
-    if(x<w-1&&person[i+1]&&!lab[i+1]){lab[i+1]=cur;st.push(i+1);}
-    if(y>0&&person[i-w]&&!lab[i-w]){lab[i-w]=cur;st.push(i-w);}
-    if(y<h-1&&person[i+w]&&!lab[i+w]){lab[i+w]=cur;st.push(i+w);}
+ function photoEdgePalette(p,w,h){
+   if(w<16||h<16)return [];
+   const groups=new Map();
+   let count=0;
+   function sample(index,edge){
+     const offset=index*4;
+     const r=p[offset],g=p[offset+1],b=p[offset+2];
+     const key=((r>>5)<<6)|((g>>5)<<3)|(b>>5);
+     const group=groups.get(key)||{r:0,g:0,b:0,count:0,edges:0};
+     group.r+=r;group.g+=g;group.b+=b;group.count++;group.edges|=edge;
+     groups.set(key,group);
+     count++;
    }
-   if(size>bestSize){bestSize=size;best=cur;}
-  }
-  if(bestSize<n*0.12||bestSize>n*0.90)return {ok:false,alpha:null,bg:[br,bg,bb]};
-  const keep=new Uint8Array(n);let touchesBottom=false;
-  for(let i=0;i<n;i++){if(lab[i]===best){keep[i]=1;if(i>=n-w)touchesBottom=true;}}
-  if(!touchesBottom)return {ok:false,alpha:null,bg:[br,bg,bb]};
-  const hole=new Uint8Array(n),hs=[];
-  const hseed=i=>{if(!keep[i]&&!hole[i]){hole[i]=1;hs.push(i);}};
-  for(let x=0;x<w;x++){hseed(x);hseed((h-1)*w+x);}
-  for(let y=0;y<h;y++){hseed(y*w);hseed(y*w+w-1);}
-  while(hs.length){
-   const i=hs.pop(),x=i%w,y=(i/w)|0;
-   if(x>0&&!keep[i-1]&&!hole[i-1]){hole[i-1]=1;hs.push(i-1);}
-   if(x<w-1&&!keep[i+1]&&!hole[i+1]){hole[i+1]=1;hs.push(i+1);}
-   if(y>0&&!keep[i-w]&&!hole[i-w]){hole[i-w]=1;hs.push(i-w);}
-   if(y<h-1&&!keep[i+w]&&!hole[i+w]){hole[i+w]=1;hs.push(i+w);}
-  }
-  for(let i=0;i<n;i++)if(!keep[i]&&!hole[i])keep[i]=1;
-  const er1=new Uint8Array(n),er2=new Uint8Array(n);
-  const min3=(src,i,x,y)=>{let lo=src[i];for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<0||nx>=w||ny<0||ny>=h)continue;const q=src[ny*w+nx];if(q<lo)lo=q;}return lo;};
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;er1[i]=min3(keep,i,x,y);}
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;er2[i]=min3(er1,i,x,y);}
-  const alpha=new Uint8Array(n);
-  for(let i=0;i<n;i++)alpha[i]=keep[i]?(er2[i]?255:(er1[i]?235:180)):0;
-  return {ok:true,alpha,bg:[br,bg,bb]};
+   for(let x=0;x<w;x++)sample(x,1);
+   for(let y=1;y<Math.floor(h*.7);y++){
+     sample(y*w,2);
+     sample(y*w+w-1,4);
+   }
+   const colors=[...groups.values()].sort((a,b)=>b.count-a.count).slice(0,2);
+   // Only trust two recurring colors represented along all three edges.
+   if(colors.length!==2||colors.some(c=>c.edges!==7||c.count<count*.12)||
+     colors.reduce((sum,c)=>sum+c.count,0)<count*.95)return [];
+   return colors.map(c=>[c.r/c.count,c.g/c.count,c.b/c.count]);
  }
- async function processPhotoCutout(data){
-  const image=await loadImage(data.data);const canvas=document.createElement('canvas');
+
+ function cutoutMask(p,w,h){
+   var n=w*h,lum=new Float32Array(n);
+   var i;
+   for(i=0;i<n;i++){var j=i*4;lum[i]=(p[j]+p[j+1]+p[j+2])/3;}
+   var band=Math.max(3,Math.round(Math.min(w,h)*0.04));
+   var br=0,bg=0,bb=0,bn=0;
+   var sample=function(x,y){var k=(y*w+x)*4;br+=p[k];bg+=p[k+1];bb+=p[k+2];bn++;};
+   var y,x;
+   for(y=0;y<band;y+=2)for(x=0;x<w;x+=2)sample(x,y);
+   for(y=band;y<Math.round(h*0.75);y+=2)for(x=0;x<band;x+=2){sample(x,y);sample(w-1-x,y);}
+   if(!bn)return {ok:false,alpha:null,bg:[255,255,255]};
+   br/=bn;bg/=bn;bb/=bn;
+   var tol=52;
+   var iw=w+1,ih=h+1,sum=new Float64Array(iw*ih),sq=new Float64Array(iw*ih);
+   for(y=0;y<h;y++){var rs=0,qs=0;for(x=0;x<w;x++){var l=lum[y*w+x];rs+=l;qs+=l*l;var k=(y+1)*iw+(x+1);sum[k]=sum[k-iw]+rs;sq[k]=sq[k-iw]+qs;}}
+   var flat=function(ii){var xx=ii%w,yy=(ii/w)|0,x0=Math.max(0,xx-2),y0=Math.max(0,yy-2),x1=Math.min(w-1,xx+2),y1=Math.min(h-1,yy+2);var a=y0*iw+x0,b=y0*iw+x1+1,c=(y1+1)*iw+x0,d=(y1+1)*iw+x1+1,area=(x1-x0+1)*(y1-y0+1);var m=(sum[d]-sum[b]-sum[c]+sum[a])/area;var v=(sq[d]-sq[b]-sq[c]+sq[a])/area-m*m;return v<=10.5;};
+   function findBackground(matches){
+     const mask=new Uint8Array(n), stack=[];
+     let count=0;
+     function seed(index){
+       if(mask[index]||!matches(index))return;
+       mask[index]=1;count++;stack.push(index);
+     }
+     for(let x=0;x<w;x++){seed(x);seed((h-1)*w+x);}
+     for(let y=0;y<h;y++){seed(y*w);seed(y*w+w-1);}
+     while(stack.length){
+       const index=stack.pop(),x=index%w,y=(index/w)|0;
+       if(x>0)seed(index-1);
+       if(x<w-1)seed(index+1);
+       if(y>0)seed(index-w);
+       if(y<h-1)seed(index+w);
+     }
+     return {mask,count};
+   }
+   let backdrop=[br,bg,bb];
+   let found=findBackground(ii=>{const k=ii*4;return Math.abs(p[k]-br)+Math.abs(p[k+1]-bg)+Math.abs(p[k+2]-bb)<tol*3&&flat(ii);});
+   const plausible=count=>count>=n*.10&&count<=n*.92;
+   if(!plausible(found.count)){
+     const palette=photoEdgePalette(p,w,h);
+     if(!palette.length)return {ok:false,alpha:null,bg:backdrop};
+     found=findBackground(ii=>{
+       const k=ii*4;
+       return palette.some(([r,g,b])=>Math.abs(p[k]-r)+Math.abs(p[k+1]-g)+Math.abs(p[k+2]-b)<33);
+     });
+     if(!plausible(found.count))return {ok:false,alpha:null,bg:backdrop};
+     backdrop=null;
+   }
+   const bgMask=found.mask;
+   var person=new Uint8Array(n);for(i=0;i<n;i++)person[i]=bgMask[i]?0:1;
+   var lab=new Int32Array(n),best=0,bestSize=0,cur=0;
+   for(var s2=0;s2<n;s2++){
+     if(!person[s2]||lab[s2])continue;
+     cur++;var size=0,st=[s2];lab[s2]=cur;
+     while(st.length){
+       var q=st.pop();size++;var qx=q%w,qy=(q/w)|0;
+       if(qx>0&&person[q-1]&&!lab[q-1]){lab[q-1]=cur;st.push(q-1);}
+       if(qx<w-1&&person[q+1]&&!lab[q+1]){lab[q+1]=cur;st.push(q+1);}
+       if(qy>0&&person[q-w]&&!lab[q-w]){lab[q-w]=cur;st.push(q-w);}
+       if(qy<h-1&&person[q+w]&&!lab[q+w]){lab[q+w]=cur;st.push(q+w);}
+     }
+     if(size>bestSize){bestSize=size;best=cur;}
+   }
+   if(bestSize<n*0.12||bestSize>n*0.90)return {ok:false,alpha:null,bg:[br,bg,bb]};
+   var keep=new Uint8Array(n),touchesBottom=false;
+   for(i=0;i<n;i++){if(lab[i]===best){keep[i]=1;if(i>=n-w)touchesBottom=true;}}
+   if(!touchesBottom)return {ok:false,alpha:null,bg:[br,bg,bb]};
+   var hole=new Uint8Array(n),hs=[];
+   var hseed=function(ii){if(!keep[ii]&&!hole[ii]){hole[ii]=1;hs.push(ii);}};
+   for(x=0;x<w;x++){hseed(x);hseed((h-1)*w+x);}
+   for(y=0;y<h;y++){hseed(y*w);hseed(y*w+w-1);}
+   while(hs.length){
+     var hi=hs.pop(),hx=hi%w,hy=(hi/w)|0;
+     if(hx>0&&!keep[hi-1]&&!hole[hi-1]){hole[hi-1]=1;hs.push(hi-1);}
+     if(hx<w-1&&!keep[hi+1]&&!hole[hi+1]){hole[hi+1]=1;hs.push(hi+1);}
+     if(hy>0&&!keep[hi-w]&&!hole[hi-w]){hole[hi-w]=1;hs.push(hi-w);}
+     if(hy<h-1&&!keep[hi+w]&&!hole[hi+w]){hole[hi+w]=1;hs.push(hi+w);}
+   }
+   for(i=0;i<n;i++)if(!keep[i]&&!hole[i])keep[i]=1;
+   var er1=new Uint8Array(n),er2=new Uint8Array(n);
+   var min3=function(src,ii,xx,yy){var lo=src[ii];for(var dy=-1;dy<=1;dy++)for(var dx=-1;dx<=1;dx++){var nx=xx+dx,ny=yy+dy;if(nx<0||nx>=w||ny<0||ny>=h)continue;var qq=src[ny*w+nx];if(qq<lo)lo=qq;}return lo;};
+   for(y=0;y<h;y++)for(x=0;x<w;x++){var ei=y*w+x;er1[ei]=min3(keep,ei,x,y);}
+   for(y=0;y<h;y++)for(x=0;x<w;x++){var ei2=y*w+x;er2[ei2]=min3(er1,ei2,x,y);}
+   var alpha=new Uint8Array(n);
+   for(i=0;i<n;i++)alpha[i]=keep[i]?(er2[i]?255:(er1[i]?235:180)):0;
+   return {ok:true,alpha:alpha,bg:backdrop};
+ }
+ async function processPhotoCutout(image){
+  const canvas=document.createElement('canvas');
   const ratio=Math.min(1,1400/Math.max(image.naturalWidth,image.naturalHeight));
   canvas.width=Math.max(1,Math.round(image.naturalWidth*ratio));canvas.height=Math.max(1,Math.round(image.naturalHeight*ratio));
   const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0,canvas.width,canvas.height);
@@ -499,7 +545,7 @@ function renderField(f,write=true){
   for(let i=0;i<n;i++){
    const j=i*4,a=mask.alpha[i]/255;
    if(a<=0){p[j+3]=0;continue;}
-   if(a<1){for(let c=0;c<3;c++){const unmixed=(p[j+c]-(1-a)*mask.bg[c])/a;p[j+c]=Math.max(0,Math.min(255,Math.round(unmixed)));}}
+   if(a<1&&mask.bg){for(let c=0;c<3;c++){const unmixed=(p[j+c]-(1-a)*mask.bg[c])/a;p[j+c]=Math.max(0,Math.min(255,Math.round(unmixed)));}}
    p[j+3]=Math.round(a*255);
   }
   ctx.putImageData(pixels,0,0);
@@ -512,7 +558,10 @@ function renderField(f,write=true){
   if(!/^data:image\/(png|jpeg|webp);base64,/i.test(uri)||uri.length>28*1024*1024)throw new Error('PNG, JPEG বা WebP ফাইল দিন (২০ MB পর্যন্ত)।');
   const decoded=await loadImage(uri);if(decoded.naturalWidth*decoded.naturalHeight>50000000)throw new Error('৫০ মেগাপিক্সেলের কম ছবি দিন।');
   const updated={...model.images[type],data:uri};if(type==='signature')updated.rendered=await processSignature(updated);
-  if(type==='photo'&&updated.cutout)updated.cutoutRendered=await processPhotoCutout(updated);
+  if(type==='photo'){
+   const cutout=updated.cutout?await processPhotoCutout(decoded).catch(()=>''):'';
+   updated.cutoutRendered=/^data:image\/png;base64,/i.test(cutout)?cutout:'';
+  }
   if(revision!==imageRevision[type])return {type,discarded:true};
   model.images[type]=updated;renderImage(type);mark();return {type,slot:clone(model.slots[type]),sourceWidth:decoded.naturalWidth,sourceHeight:decoded.naturalHeight};
  }
@@ -610,13 +659,22 @@ function renderField(f,write=true){
   return no?'Passport-'+no:'Passport-Engine';
  }
  async function snapshotHTML(){
-  await drainImages();
+  if(jobs.size)await drainImages();
   const revision=editRevision;
   const shell=$('page-shell').cloneNode(true);
   cleanDocumentShell(shell);
   const css=documentCSS();
   const title=documentTitle();
-  const html='<!doctype html>\n<html lang="bn"><head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>'+escapeHtml(title)+'</title>\n<style>\n'+css+'\n/* Document-only: neutral page, fixed A4 width (792px) with the exact A4 layer scale, no editor interactivity. (A container-unit scale cannot work here: calc(100cqw/2479) is a length, and scale() needs a unitless number — the transform would be invalid. The fixed A4 scale is exact on desktop and in print; on a narrower screen the page scrolls horizontally.) */\nbody{margin:0;background:#fff}\n.page-shell{width:792px;margin:0 auto}\n.page-layer{transform:scale(0.31948366277,0.31965032307)}\n.field,.image-slot{pointer-events:none!important;cursor:default!important;outline:none!important}\n.dot-strip img{display:block;width:100%;height:100%}\n</style>\n</head>\n<body>\n'+shell.outerHTML+'\n</body></html>';
+  const printWidth=516;
+  const printScale=printWidth/2479;
+  const printHeight=Math.ceil(3508*printScale);
+  const layout='body{margin:0;height:1122px;display:grid;place-items:center;background:#fff}\n'+
+    '.page-shell{width:'+printWidth+'px;height:'+printHeight+'px;margin:0;overflow:hidden}\n'+
+    '.page-layer{transform:scale('+printScale+')}\n'+
+    '@media print{html,body{width:auto!important;height:1122px!important}'+
+      '.page-shell{width:'+printWidth+'px!important;height:'+printHeight+'px!important}'+
+      '.page-layer{transform:scale('+printScale+')!important}}';
+  const html='<!doctype html>\n<html lang="bn"><head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>'+escapeHtml(title)+'</title>\n<style>\n'+css+'\n'+layout+'\n.field,.image-slot{pointer-events:none!important;cursor:default!important;outline:none!important}\n.dot-strip img{display:block;width:100%;height:100%}\n</style>\n</head>\n<body>\n'+shell.outerHTML+'\n</body></html>';
   return {html,revision};
  }
  /* ---- /Document-only export ---- */
@@ -928,7 +986,7 @@ function renderField(f,write=true){
   for(const [key,label] of [['countryCode','ইস্যুকারী দেশ'],['nationalityCode','জাতীয়তার কোড']])if(raw(key)&&!/^[A-Z]{3}$/i.test(raw(key)))add(key,label+' তিনটি লাতিন অক্ষরই হতে হবে।');
   if(raw('nationality')&&!raw('nationalityCode'))add('nationalityCode','তিন অক্ষরের জাতীয়তার কোড লিখুন; ইস্যুকারী দেশ থেকে এটি ধরে নেওয়া হয় না।');
   for(const key of ['surname','givenName'])if(/[^A-Z\s<'’\-]/.test(up(raw(key)).normalize('NFD').replace(/[\u0300-\u036f]/g,'')))add(key,'MRZ-এর জন্য লাতিন অক্ষরের '+(key==='surname'?'পদবি':'প্রদত্ত নাম')+' ব্যবহার করুন; সমর্থন না করা অক্ষর অন্তর্ভুক্ত হয় না।');
-  if((mrzName(raw('surname'))+'<<'+mrzName(raw('givenName'))).length>39)add('surname','নাম MRZ-এর নামের জায়গার ৩৯ অক্ষর ছাড়িয়েছে — সেখানে ছোট করে দেখানো হবে।');
+  if((mrzName(raw('surname'))+'<<'+mrzName(raw('givenName'))).length>39)add('surname','নামটি MRZ-এর জন্য বেশি লম্বা। নামের বানান ও অতিরিক্ত ফাঁক মিলিয়ে দেখে আবার চেষ্টা করুন।');
   for(const [key,id,label] of [['dob','birth-date','জন্মতারিখ'],['issueDate','issue-date','ইস্যুর তারিখ'],['expiryDate','expiry-date','মেয়াদের তারিখ']]){
    const text=fields.get(id)?.text||'',value=raw(key);
    if((text.trim()&&!parseDisplay(text))||(value&&!validDate(value)))add(key,label+' সঠিক ক্যালেন্ডার তারিখ নয়।');
@@ -1034,7 +1092,8 @@ function renderField(f,write=true){
  if(document.fonts)document.fonts.ready.then(()=>model.fields.forEach(f=>renderField(f,false)));
  window.documentEditor=Object.freeze({
   getState:()=>clone(model),setText,
-  setImage:(type,input)=>track(setImage(type,input)),resetImage,exportHTML
+  setImage:(type,input)=>track(setImage(type,input)),resetImage,exportHTML,
+  hasPendingImages:()=>jobs.size>0
  });
 })();
 </script>
@@ -1212,8 +1271,8 @@ function renderField(f,write=true){
     return ABCref.api('/passport/create', { method: 'POST', body: { idempotency_key: idem, passport_no: passportNo } }).then(function(r){
       return r.json().catch(function(){ return {}; }).then(function(d){
         if (r.ok && d && d.ok) return { ok: true, charged: d.charged, orderId: d.orderId };
-        if (r.status === 401) return { ok: false, message: 'লগইন শেষ হয়ে গেছে — আবার লগইন করে চেষ্টা করুন।' };
-        return { ok: false, message: (d && d.message) ? String(d.message) : 'চার্জ যাচাই করা যায়নি — আবার চেষ্টা করুন।' };
+        if (r.status === 401) return { ok: false, rejected: true, message: 'লগইন শেষ হয়ে গেছে — আবার লগইন করে চেষ্টা করুন।' };
+        return { ok: false, rejected: r.status>=400&&r.status<500, message: (d && d.message) ? String(d.message) : 'চার্জ যাচাই করা যায়নি — আবার চেষ্টা করুন।' };
       });
     }).catch(function(){
       return { ok: false, message: 'ইন্টারনেট সংযোগ নেই — সংযোগ ফিরলে আবার চেষ্টা করুন।' };
@@ -1262,18 +1321,19 @@ function renderField(f,write=true){
     }catch(e){}
   }
   function downloadBlob(blob, name){
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url; a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(function(){ URL.revokeObjectURL(url); }, 60000);
+    var a = document.createElement('a'), url;
+    try{
+      url = URL.createObjectURL(blob);
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click();
+    }catch(_){
+      if (resultMessage) resultMessage.textContent = 'ডাউনলোড শুরু হয়নি। “আবার ডাউনলোড করুন” চাপুন।';
+    }finally{
+      a.remove();
+      if(url)setTimeout(function(){ URL.revokeObjectURL(url); }, 60000);
+    }
   }
-  /* A paid Create whose PDF export failed — retrying it must NOT
-     charge again. createPassport reuses this idempotency key and
-     skips the charge entirely; it is cleared once a PDF is
-     downloaded, so a later Create (after a successful download)
-     is a fresh paid creation, as before. */
-  var pdfRetry = null;
+  const createAttempts = new Map();
   /* Direct real-PDF download from Create (2026-11-14): the
      document-only HTML (snapshotHTML) is POSTed to
      /api/passport/pdf and the server renders a real PDF (headless
@@ -1281,27 +1341,11 @@ function renderField(f,write=true){
      failure shows a clear error and downloads NOTHING. The charge
      already happened in /create (same idempotency key); this call
      never charges, so a retry is free. */
-  function exportPdf(idem, passportNo){
+  function exportPdf(idem, passportNo, html){
     var ABCref = window.ABC;
     if (!ABCref || !ABCref.api) return Promise.resolve({ ok: false, message: 'সেবার সাথে সংযোগ করা যাচ্ছে না — পেজটি রিফ্রেশ করে আবার চেষ্টা করুন।' });
-    // Bengali fonts + images must be fully loaded before the export,
-    // or the layout breaks. snapshotHTML already drains images; wait
-    // for the fonts and decode the document images too (same as print).
-    var ready = Promise.resolve();
-    try {
-      var fontReady = (document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve();
-      var imgs = (document.querySelectorAll) ? document.querySelectorAll('#page-shell img[src]') : [];
-      var decoded = [];
-      for (var i = 0; i < imgs.length; i++) {
-        (function(img){ decoded.push((typeof img.decode === 'function' ? img.decode() : Promise.resolve()).catch(function(){})); })(imgs[i]);
-      }
-      ready = Promise.all([fontReady].concat(decoded));
-    } catch (e) { ready = Promise.resolve(); }
-    return ready.then(function(){
-      return editor.exportHTML();
-    }).then(function(html){
-      var qs = 'passport_no=' + encodeURIComponent(passportNo) + '&idempotency_key=' + encodeURIComponent(idem);
-      return ABCref.api('/passport/pdf?' + qs, { method: 'POST', body: html, headers: { 'Content-Type': 'text/html;charset=utf-8' }, timeout: 60000 }).then(function(r){
+    var qs = 'passport_no=' + encodeURIComponent(passportNo) + '&idempotency_key=' + encodeURIComponent(idem);
+    return ABCref.api('/passport/pdf?' + qs, { method: 'POST', body: html, headers: { 'Content-Type': 'text/html;charset=utf-8' }, timeout: 60000 }).then(function(r){
         if (!r.ok) {
           return r.json().catch(function(){ return {}; }).then(function(d){
             if (r.status === 413) return { ok: false, message: (d && d.message) ? String(d.message) : 'ছবি অনেক বড় — ছোট ছবি দিয়ে আবার চেষ্টা করুন।' };
@@ -1315,87 +1359,97 @@ function renderField(f,write=true){
         return r.blob().then(async function(blob){
           // The response header alone cannot distinguish a PDF from a
           // mislabeled error page or a truncated browser response.
-          var header = await blob.slice(0, 5).text();
-          var tail = await blob.slice(-1024).text();
-          if (header !== '%PDF-' || !tail.trimEnd().endsWith('%%EOF')) {
+          const [header,tail]=await Promise.all([blob.slice(0,5).text(),blob.slice(-1024).text()]);
+          const trailer=/(?:^|[\r\n])startxref\s+(\d+)\s+%%EOF[ \t\r\n\f\0]*$/.exec(tail);
+          const offset=trailer?Number(trailer[1]):-1;
+          const section=offset>=8&&offset<blob.size?await blob.slice(offset,offset+1024).text():'';
+          if(header!=='%PDF-'||!(/^xref\s/.test(section)||
+            (/^\d+\s+\d+\s+obj\b/.test(section)&&/\/Type\s*\/XRef\b/.test(section)))){
             return { ok: false, message: 'সম্পূর্ণ PDF পাওয়া যায়নি — এই পেজেই আবার চেষ্টা করুন।' };
           }
           return { ok: true, blob: blob };
         });
-      });
     }).catch(function(){
       return { ok: false, message: 'ইন্টারনেট সংযোগ নেই — সংযোগ ফিরলে আবার চেষ্টা করুন।' };
     });
   }
-  /* Charge (once) → PDF export → download. On a PDF failure the paid
-     creation is remembered (pdfRetry) so a retry reuses it and never
-     charges twice; nothing is downloaded on failure. */
-  function finishCreateWithPdf(idem, no, name, charged){
+  /* A retry renders the saved snapshot belonging to the paid order. */
+  function finishCreateWithPdf(no, attempt){
+    const {idem,name,charged,html,personName}=attempt;
     say('PDF তৈরি করা হচ্ছে…');
-    return exportPdf(idem, no).then(function(pdf){
-      creating = false;
-      createBtn.disabled = false;
+    return exportPdf(idem, no, html).then(function(pdf){
       if (!pdf || !pdf.ok) {
-        pdfRetry = { idem: idem, no: no, charged: charged };
-        say((pdf && pdf.message) ? pdf.message : 'PDF তৈরি করা যায়নি — আবার চেষ্টা করুন।');
+        say(((pdf && pdf.message) || 'PDF তৈরি করা যায়নি।') + ' একই নম্বরে আবার চাপলে আগের তথ্য দিয়েই PDF তৈরি হবে।');
         return false;
       }
-      pdfRetry = null;
-      downloadBlob(pdf.blob, name);
-      var nameParts = [engInput('givenName'), engInput('surname')].map(function (el) { return el ? String(el.value || '').trim() : ''; }).filter(Boolean);
-      reportEngineJob('passport', no, nameParts.join(' '), pdf.blob, name, idem);
+      createAttempts.delete(no);
+      reportEngineJob('passport', no, personName, pdf.blob, name, idem);
       lastPdf = { blob: pdf.blob, name: name };
       body.classList.remove('flow-form');
       body.classList.add('flow-result');
       var doneText = 'Passport PDF তৈরি হয়েছে — ' + name + ' ডাউনলোড দেখুন।' + (charged ? ' চার্জ কাটা হয়েছে: ৳' + charged + '।' : ' কোনো চার্জ কাটা হয়নি।') + ' কিছু বদলাতে চাইলে আবার Create করে ডাউনলোড করুন।';
       if (resultMessage) resultMessage.textContent = doneText;
       say(doneText);
+      downloadBlob(pdf.blob, name);
       globalThis.ServiceSuccess?.show($('passport-result'), { action:'ফাইল দেখুন' });
       return true;
     });
   }
-  function createPassport(){
-    if (api.applyAll) api.applyAll();
-    if (api.regenerateMRZ) api.regenerateMRZ();
-    var missing = requiredMissing();
-    if (missing) {
-      say(missing[1] + ' পূরণ করুন।');
-      var el = engInput(missing[0]);
-      if (el) el.focus();
+  async function createPassport(){
+    if (creating || editor.hasPendingImages?.()) return;
+    if (!window.ABC?.api) {
+      say('সেবার সাথে সংযোগ করা যাচ্ছে না — পেজটি রিফ্রেশ করে আবার চেষ্টা করুন।');
       return;
     }
-    var issues = (api.validate ? api.validate() : []);
-    if (issues && issues.length) {
-      say('পাসপোর্ট তৈরির আগে ঠিক করুন: ' + issues[0]);
-      var invalid = FORM_KEYS.map(engInput).find(function(el){ return el && el.validity && !el.validity.valid; });
-      if (invalid) invalid.focus();
-      return;
-    }
-    if (creating) return;
-    var no = String((engInput('passportNo') || {}).value || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-    var name = no ? 'Passport-' + no + '.pdf' : 'Passport-Engine.pdf';
-    // Retry of a failed PDF export: the Create for this passport
-    // number already succeeded and was charged — reuse its
-    // idempotency key and skip the charge entirely.
-    if (pdfRetry && pdfRetry.no === no) {
-      creating = true;
-      createBtn.disabled = true;
-      finishCreateWithPdf(pdfRetry.idem, no, name, pdfRetry.charged);
-      return;
+    const no = String((engInput('passportNo') || {}).value || '').replace(/\s/g, '').toUpperCase();
+    let attempt=createAttempts.get(no);
+    if (!attempt) {
+      if (api.applyAll) api.applyAll();
+      if (api.regenerateMRZ) api.regenerateMRZ();
+      var missing = requiredMissing();
+      if (missing) {
+        say(missing[1] + ' পূরণ করুন।');
+        var el = engInput(missing[0]);
+        if (el) el.focus();
+        return;
+      }
+      var issues = (api.validate ? api.validate() : []);
+      if (issues && issues.length) {
+        say('পাসপোর্ট তৈরির আগে ঠিক করুন: ' + issues[0]);
+        var invalid = FORM_KEYS.map(engInput).find(function(el){ return el && el.validity && !el.validity.valid; });
+        if (invalid) invalid.focus();
+        return;
+      }
     }
     creating = true;
     createBtn.disabled = true;
-    say('চার্জ যাচাই করা হচ্ছে…');
-    var idem = 'passport-' + ((typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : (Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)));
-    chargeCreate(idem, no).then(function(result){
-      if (!result || !result.ok) {
-        creating = false;
-        createBtn.disabled = false;
-        say((result && result.message) ? result.message : 'চার্জ যাচাই করা যায়নি — আবার চেষ্টা করুন।');
-        return;
+    try{
+      const existing=Boolean(attempt);
+      if(!attempt){
+        const personName=['givenName','surname'].map(key=>String(engInput(key)?.value||'').trim()).filter(Boolean).join(' ');
+        const html=await editor.exportHTML();
+        const idem='passport-'+((typeof crypto!=='undefined'&&crypto.randomUUID)?crypto.randomUUID():(Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)));
+        attempt={idem,name:'Passport-'+no+'.pdf',html,personName,paid:false};
+        createAttempts.set(no,attempt);
       }
-      finishCreateWithPdf(idem, no, name, result.charged);
-    });
+      if(!attempt.paid){
+        say('চার্জ যাচাই করা হচ্ছে…');
+        const result=await chargeCreate(attempt.idem,no);
+        if(!result.ok){
+          if(!existing&&result.rejected)createAttempts.delete(no);
+          say(result.message);
+          return;
+        }
+        attempt.paid=true;
+        attempt.charged=result.charged;
+      }
+      await finishCreateWithPdf(no,attempt);
+    }catch(_){
+      say('PDF-এর তথ্য প্রস্তুত করা যায়নি। আবার চেষ্টা করুন।');
+    }finally{
+      creating=false;
+      createBtn.disabled=Boolean(editor.hasPendingImages?.());
+    }
   }
   startBtn.addEventListener('click', function(event){ showForm(event?.isTrusted !== false); });
   if (backBtn) backBtn.addEventListener('click', function(){

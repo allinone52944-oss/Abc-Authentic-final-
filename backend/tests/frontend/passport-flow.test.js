@@ -201,7 +201,7 @@ function runFlow(opts) {
           }
           const pdfBytes = o.invalidPdfFirst !== undefined && pdfAttempt === 1
             ? o.invalidPdfFirst
-            : '%PDF-1.4\n%test fixture\n%%EOF\n';
+            : '%PDF-1.4\nxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>\nstartxref\n9\n%%EOF\n';
           return Promise.resolve({
             ok: true, status: 200,
             headers: { get: (name) => (String(name).toLowerCase() === 'content-type' ? 'application/pdf' : null) },
@@ -209,7 +209,9 @@ function runFlow(opts) {
             json: async () => ({}),
           });
         }
-        if (o.chargeFails) return Promise.reject(new Error('network down'));
+        if (o.chargeFails || (o.loseChargeResponse && chargeCalls.filter(call=>call.path==='/passport/create').length===1)) {
+          return Promise.reject(new Error('network down'));
+        }
         const res = o.chargeResponse || { ok: true, status: 200, body: { ok: true, charged: 0, orderId: 'o1', balance: 500 } };
         return Promise.resolve({ ok: res.ok, status: res.status, json: async () => res.body });
       },
@@ -1151,11 +1153,12 @@ describe('passport integration — login gate, charge, layout, Bengali chrome (2
     const sandbox = {
       sessionStorage: { getItem: () => null },
       localStorage: { getItem: () => null },
-      location: { pathname: '/passport.html', href: '' },
+      location: { pathname: '/passport.html', search: '?flow=directory&service=fixture', hash: '#serviceWorkHistory', href: '' },
     };
     vm.createContext(sandbox);
     vm.runInContext(gateScript(), sandbox);
-    expect(sandbox.location.href).toBe('/login.html?next=%2Fpassport.html');
+    expect(new URL(sandbox.location.href, 'https://example.test').searchParams.get('next'))
+      .toBe('/passport.html?flow=directory&service=fixture#serviceWorkHistory');
   });
 
   test('login gate: token present → no redirect', () => {
@@ -1616,7 +1619,7 @@ describe('compact dense form (2026-11-15)', () => {
     fillValid(r);
     r.els['create-passport-button'].click();
     await flush();
-    expect(r.calls.exportHTML).toBe(0);
+    expect(r.pdfCalls).toHaveLength(0);
     expect(r.downloads).toHaveLength(0);
     expect(r.els['create-message'].textContent).toContain('পর্যাপ্ত ব্যালেন্স নেই');
     expect(r.body.classList.contains('flow-form')).toBe(true);
@@ -1628,7 +1631,7 @@ describe('compact dense form (2026-11-15)', () => {
     fillValid(r);
     r.els['create-passport-button'].click();
     await flush();
-    expect(r.calls.exportHTML).toBe(0);
+    expect(r.pdfCalls).toHaveLength(0);
     expect(r.downloads).toHaveLength(0);
     expect(r.els['create-message'].textContent).toContain('ইন্টারনেট সংযোগ নেই');
   });
@@ -1790,7 +1793,7 @@ describe('Create → direct real-PDF download (2026-11-14)', () => {
     expect(r.els['create-message'].textContent).toContain('PDF তৈরি করা যায়নি');
   });
 
-  test.each(['', '<html>error</html>', '%PDF-1.7\nincomplete'])('rejects invalid bytes labeled as PDF and retries the same paid export (%j)', async (invalidPdfFirst) => {
+  test.each(['', '<html>error</html>', '%PDF-1.7\nincomplete', '%PDF-1.7\nstartxref\n99999\n%%EOF'])('rejects invalid bytes labeled as PDF and retries the same paid export (%j)', async (invalidPdfFirst) => {
     const r = runFlow({ invalidPdfFirst });
     r.els['start-passport-button'].click();
     fillValid(r);
@@ -1818,10 +1821,15 @@ describe('Create → direct real-PDF download (2026-11-14)', () => {
     expect(r.downloads).toHaveLength(0);
     expect(r.els['create-message'].textContent).toContain('PDF তৈরি করা যায়নি');
     // Retry (same passport number): NO second charge, same idem, PDF now succeeds.
+    r.els['eng-dob'].value='';
+    r.els['eng-givenName'].value='LATER EDIT';
     r.els['create-passport-button'].click();
     await flush();
     expect(r.chargeCalls.filter((c) => c.path === '/passport/create')).toHaveLength(1);
     expect(r.pdfCalls).toHaveLength(2);
+    expect(r.calls.exportHTML).toBe(1);
+    expect(r.pdfCalls[1].opts.body).toBe(r.pdfCalls[0].opts.body);
+    expect(r.engineJobCalls[0].opts.body.fields.name).toBe('GOLAM KIBRIYA MD');
     const idemOf = (p) => decodeURIComponent(String(p).split('idempotency_key=')[1] || '');
     expect(idemOf(r.pdfCalls[1].path)).toBe(idemOf(r.pdfCalls[0].path));
     expect(r.downloads).toHaveLength(1);
@@ -1837,9 +1845,25 @@ describe('Create → direct real-PDF download (2026-11-14)', () => {
     r.els['create-passport-button'].click();
     await flush();
     expect(r.pdfCalls).toHaveLength(0);
-    expect(r.calls.exportHTML).toBe(0);
     expect(r.downloads).toHaveLength(0);
     expect(r.els['create-message'].textContent).toContain('পর্যাপ্ত ব্যালেন্স নেই');
+  });
+
+  test('a lost charge response reuses its original request key and snapshot', async () => {
+    const r = runFlow({ loseChargeResponse: true });
+    r.els['start-passport-button'].click();
+    fillValid(r);
+    r.els['create-passport-button'].click();
+    await flush();
+    expect(r.pdfCalls).toHaveLength(0);
+    r.els['eng-dob'].value='';
+    r.els['create-passport-button'].click();
+    await flush();
+    const requests=r.chargeCalls.filter(call=>call.path==='/passport/create');
+    expect(requests).toHaveLength(2);
+    expect(requests[1].opts.body.idempotency_key).toBe(requests[0].opts.body.idempotency_key);
+    expect(r.calls.exportHTML).toBe(1);
+    expect(r.downloads).toHaveLength(1);
   });
 });
 
@@ -2039,6 +2063,7 @@ describe('document-only export (bug fix 2026-11-14)', () => {
       document: documentStub,
       model,
       editRevision: 3,
+      jobs: new Set(),
       drainImages: async () => {},
       $: (id) => documentStub.getElementById(id),
     });
@@ -2077,8 +2102,11 @@ describe('document-only export (bug fix 2026-11-14)', () => {
     expect(html).not.toContain('--sx:0.44');
     expect(html).not.toContain('--sy:0.44');
     // The document carries the fixed A4 scale instead.
-    expect(html).toContain('.page-layer{transform:scale(0.31948366277,0.31965032307)}');
-    expect(html).toContain('.page-shell{width:792px;');
+    expect(html).toContain('place-items:center');
+    expect(html).toContain('.page-shell{width:516px;height:731px;');
+    expect(html).toContain('.page-layer{transform:scale(' + (516/2479) + ')}');
+    expect(html).toContain('.page-shell{width:516px!important;height:731px!important}');
+    expect(html).toContain('.page-layer{transform:scale(' + (516/2479) + ')!important}');
   });
 
   test('export bakes the dotted strip canvas into an image, no canvas left', async () => {
