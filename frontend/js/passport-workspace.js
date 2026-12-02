@@ -1,6 +1,7 @@
 (function () {
   'use strict';
   const workspace = '/api/passport/workspace';
+  const formLoadTimeoutMs = 15000;
   const initialUrl = new URL(location.href);
   if (!sessionStorage.getItem('abc_access_token') && !localStorage.getItem('abc_access_token')) {
     location.replace('/login.html?next=' + encodeURIComponent(initialUrl.pathname + initialUrl.search + initialUrl.hash));
@@ -40,6 +41,12 @@
     tabs.set(mode, tab);
     const source = workspace + '/form?' + query;
     let observer;
+    let loadTimer;
+
+    function showLoadProblem(text) {
+      message.textContent = text;
+      retry.hidden = false;
+    }
 
     function load() {
       message.hidden = false;
@@ -47,18 +54,23 @@
       retry.hidden = true;
       frame.hidden = true;
       frame.src = source;
+      clearTimeout(loadTimer);
+      loadTimer = setTimeout(() => {
+        showLoadProblem('ফর্ম লোড হতে বেশি সময় লাগছে।');
+      }, formLoadTimeoutMs);
     }
 
     frame.addEventListener('load', () => {
+      clearTimeout(loadTimer);
       observer?.disconnect();
       tab.resize = null;
       const content = frame.contentDocument?.querySelector('.desktop > .main');
       if (!content) {
-        message.textContent = 'ফর্ম লোড হয়নি। আবার চেষ্টা করুন।';
-        retry.hidden = false;
+        showLoadProblem('ফর্ম লোড হয়নি।');
         return;
       }
       message.hidden = true;
+      retry.hidden = true;
       frame.hidden = false;
       tab.resize = () => {
         if (!panel.hidden) frame.style.height = Math.ceil(content.getBoundingClientRect().bottom) + 'px';
