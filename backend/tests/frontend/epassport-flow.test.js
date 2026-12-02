@@ -190,7 +190,7 @@ function runPage(options = {}) {
   });
   // Other ids the script touches.
   ['create-message', 'toast', 'balVal', 'eng-passportPreview', 'form-sample-warning',
-   'form-photo-status', 'form-photo-thumb', 'form-photo-name',
+   'form-photo-status', 'form-photo-thumb', 'form-photo-name', 'form-photo-error', 'form-signature-error',
    'form-signature-status', 'form-signature-thumb', 'form-signature-name',
    'passport-price-line', 'create-passport-button', 'result-message',
    'start-passport-button', 'back-to-landing-button', 'download-again-button',
@@ -247,6 +247,7 @@ function runPage(options = {}) {
           createLinearGradient: () => ({ addColorStop() {} }),
           createRadialGradient: () => ({ addColorStop() {} }),
           getImageData: (x, y, w, h) => {
+            if (options.failCutout) throw new Error('Canvas pixel reads unavailable');
             const W = el.width || w, H = el.height || h;
             const data = new Uint8ClampedArray(w * h * 4);
             for (let j = 0; j < h; j++) {
@@ -829,7 +830,7 @@ describe('photo propagation (one upload → three photo slots)', () => {
     expect(els['form-sample-warning'].hidden).toBe(true);
     api.clearForm();
     expect(els['form-sample-warning'].hidden).toBe(false);
-    expect(els['form-sample-warning'].textContent).toContain('নমুনার ছবি');
+    expect(els['form-sample-warning'].textContent).toContain('নিজের ছবি যোগ করুন');
   });
 });
 
@@ -1079,6 +1080,27 @@ describe('Point 3: photo background (MRP cutout + plate)', () => {
     const out = await api.processPhotoCutout('data:image/png;base64,AAA');
     expect(out.startsWith('data:image/png;base64,')).toBe(true);
   });
+  test.each([
+    [[[210,102,102],[70,184,199]], true],
+    [[[210,102,102],[70,184,199],[226,196,80]], false],
+  ])('only removes a repeated backdrop when the border colors are reliable (%p)', (colors, expected) => {
+    const { api } = runPage();
+    const w = 100, h = 100;
+    const pixels = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const person = x >= 30 && x < 70 && y >= 20;
+        const rgb = person ? [34, 43, 54] : colors[(x + y) % colors.length];
+        pixels.set([...rgb, 255], (y * w + x) * 4);
+      }
+    }
+    const mask = api.epCutoutMask(pixels, w, h);
+    expect(mask.ok).toBe(expected);
+    if (expected) {
+      expect(mask.alpha[0]).toBe(0);
+      expect(mask.alpha[w * 50 + 50]).toBe(255);
+    }
+  });
   test('render uses the cut-out person for the portrait slot when present', () => {
     const { api, els } = runPage();
     api.state().assets.photo = {
@@ -1184,7 +1206,7 @@ describe('e-passport output and retry', () => {
     return pdf + 'xref\n0 4\n0000000000 65535 f \n' + positions.join('') +
       'trailer\n<< /Root 1 0 R /Size 4 >>\nstartxref\n' + pdf.length + '\n%%EOF\n';
   }
-  function pageWithResponses({ invalidPdf = false, loseChargeResponse = false, beforeCharge, snapshotBytes, failHistory = false, failDownload = false } = {}) {
+  function pageWithResponses({ invalidPdf = false, loseChargeResponse = false, beforeCharge, snapshotBytes, failHistory = false, failDownload = false, hasPhoto = true } = {}) {
     const chargeKeys = [], pdfUrls = [], pdfBodies = [], downloads = [], history = [];
     let downloadAttempts = 0;
     const page = runPage({
@@ -1221,12 +1243,33 @@ describe('e-passport output and retry', () => {
     });
     page.els['start-passport-button'].click();
     fillForm(page.els, FULL_FORM);
+    if (hasPhoto) page.api.state().assets.photo = { dataUrl: 'data:image/png;base64,TEST', width: 100, height: 100 };
     return { ...page, chargeKeys, pdfUrls, pdfBodies, downloads, history };
   }
   async function clickCreate(page) {
     page.els['create-passport-button'].click();
     await new Promise(resolve => setImmediate(resolve));
   }
+
+  test('a new order requires a photo before any charge or export', async () => {
+    const page = pageWithResponses({ hasPhoto: false });
+    await clickCreate(page);
+    expect(page.chargeKeys).toHaveLength(0);
+    expect(page.pdfUrls).toHaveLength(0);
+    expect(page.els['create-message'].textContent).toContain('নিজের ছবি যোগ করুন');
+  });
+
+  test('a failed background operation keeps the decoded upload usable', async () => {
+    class PhotoReader {
+      readAsDataURL() { this.result = 'data:image/png;base64,TEST'; this.onload(); }
+    }
+    const { api, els } = runPage({ FileReader: PhotoReader, failCutout: true });
+    await api.setAsset('photo', { name: 'photo.png' });
+    expect(api.state().assets.photo).toMatchObject({ dataUrl: 'data:image/png;base64,TEST' });
+    expect(api.state().assets.photo.cutoutRendered).toBeUndefined();
+    expect(els['form-photo-name'].textContent).toBe('photo.png');
+    expect(els['create-passport-button'].disabled).toBe(false);
+  });
 
   test.each([true, 'bad offset'])('an unreadable PDF is rejected and retry keeps the paid reference (%s)', async invalidPdf => {
     const page = pageWithResponses({invalidPdf});

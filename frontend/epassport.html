@@ -120,16 +120,18 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
        <input type="file" id="form-photo-upload" accept="image/png,image/jpeg,image/webp" hidden="">
        <button type="button" id="form-upload-photo-button" class="primary">ছবি যোগ করুন</button>
        <p class="form-upload-status" id="form-photo-status" hidden=""><img id="form-photo-thumb" alt=""><span id="form-photo-name"></span><button type="button" id="form-remove-photo">সরান</button></p>
+       <p class="form-sample-warning" id="form-photo-error" role="status" hidden></p>
       </div>
       <div>
        <label for="form-signature-upload">স্বাক্ষর</label>
        <input type="file" id="form-signature-upload" accept="image/png,image/jpeg,image/webp" hidden="">
        <button type="button" id="form-upload-signature-button" class="primary">স্বাক্ষর যোগ করুন</button>
        <p class="form-upload-status" id="form-signature-status" hidden=""><img id="form-signature-thumb" alt=""><span id="form-signature-name"></span><button type="button" id="form-remove-signature">সরান</button></p>
+       <p class="form-sample-warning" id="form-signature-error" role="status" hidden></p>
       </div>
      </div>
      <p class="form-upload-note">ছবি ও স্বাক্ষরের জন্য JPG, PNG বা WebP ফাইল বেছে নিন।</p>
-     <p class="form-sample-warning" id="form-sample-warning" role="status" hidden="">সতর্কতা: ছবি না দিলে ডাউনলোড করা ই-পাসপোর্টে নমুনার ছবি দেখাবে।</p>
+     <p class="form-sample-warning" id="form-sample-warning" role="status" hidden="">PDF তৈরির আগে নিজের ছবি যোগ করুন।</p>
     </div>
     <p class="helper">প্রতিটি তথ্য <strong>একবার</strong> পূরণ করলেই সংযুক্ত লেখা ও MRZ আপডেট হবে।</p>
 
@@ -692,6 +694,31 @@ function renderPerfDataURL(num,pageOffset,baseY,height,portrait){
    the bottom separates the person from a flat backdrop; the person is
    unmixed (alpha) so it composites over the document plate. Cutout
    failure returns '' and the caller falls back to the full photo. */
+function photoEdgePalette(p,w,h){
+  if(w<16||h<16)return [];
+  const groups=new Map();
+  let count=0;
+  function sample(index,edge){
+    const offset=index*4;
+    const r=p[offset],g=p[offset+1],b=p[offset+2];
+    const key=((r>>5)<<6)|((g>>5)<<3)|(b>>5);
+    const group=groups.get(key)||{r:0,g:0,b:0,count:0,edges:0};
+    group.r+=r;group.g+=g;group.b+=b;group.count++;group.edges|=edge;
+    groups.set(key,group);
+    count++;
+  }
+  for(let x=0;x<w;x++)sample(x,1);
+  for(let y=1;y<Math.floor(h*.7);y++){
+    sample(y*w,2);
+    sample(y*w+w-1,4);
+  }
+  const colors=[...groups.values()].sort((a,b)=>b.count-a.count).slice(0,2);
+  // Only trust two recurring colors represented along all three edges.
+  if(colors.length!==2||colors.some(c=>c.edges!==7||c.count<count*.12)||
+    colors.reduce((sum,c)=>sum+c.count,0)<count*.95)return [];
+  return colors.map(c=>[c.r/c.count,c.g/c.count,c.b/c.count]);
+}
+
 function epCutoutMask(p,w,h){
   var n=w*h,lum=new Float32Array(n);
   var i;
@@ -704,23 +731,42 @@ function epCutoutMask(p,w,h){
   for(y=band;y<Math.round(h*0.75);y+=2)for(x=0;x<band;x+=2){sample(x,y);sample(w-1-x,y);}
   if(!bn)return {ok:false,alpha:null,bg:[255,255,255]};
   br/=bn;bg/=bn;bb/=bn;
-  var tol=52,bgMask=new Uint8Array(n),stack=[];
+  var tol=52;
   var iw=w+1,ih=h+1,sum=new Float64Array(iw*ih),sq=new Float64Array(iw*ih);
   for(y=0;y<h;y++){var rs=0,qs=0;for(x=0;x<w;x++){var l=lum[y*w+x];rs+=l;qs+=l*l;var k=(y+1)*iw+(x+1);sum[k]=sum[k-iw]+rs;sq[k]=sq[k-iw]+qs;}}
   var flat=function(ii){var xx=ii%w,yy=(ii/w)|0,x0=Math.max(0,xx-2),y0=Math.max(0,yy-2),x1=Math.min(w-1,xx+2),y1=Math.min(h-1,yy+2);var a=y0*iw+x0,b=y0*iw+x1+1,c=(y1+1)*iw+x0,d=(y1+1)*iw+x1+1,area=(x1-x0+1)*(y1-y0+1);var m=(sum[d]-sum[b]-sum[c]+sum[a])/area;var v=(sq[d]-sq[b]-sq[c]+sq[a])/area-m*m;return v<=10.5;};
-  var cand=function(ii){var k=ii*4;return Math.abs(p[k]-br)+Math.abs(p[k+1]-bg)+Math.abs(p[k+2]-bb)<tol*3&&flat(ii);};
-  var seed=function(ii){if(!bgMask[ii]&&cand(ii)){bgMask[ii]=1;stack.push(ii);}};
-  for(x=0;x<w;x++){seed(x);seed((h-1)*w+x);}
-  for(y=0;y<h;y++){seed(y*w);seed(y*w+w-1);}
-  while(stack.length){
-    var ii=stack.pop(),xx=ii%w,yy=(ii/w)|0;
-    if(xx>0&&!bgMask[ii-1]&&cand(ii-1)){bgMask[ii-1]=1;stack.push(ii-1);}
-    if(xx<w-1&&!bgMask[ii+1]&&cand(ii+1)){bgMask[ii+1]=1;stack.push(ii+1);}
-    if(yy>0&&!bgMask[ii-w]&&cand(ii-w)){bgMask[ii-w]=1;stack.push(ii-w);}
-    if(yy<h-1&&!bgMask[ii+w]&&cand(ii+w)){bgMask[ii+w]=1;stack.push(ii+w);}
+  function findBackground(matches){
+    const mask=new Uint8Array(n), stack=[];
+    let count=0;
+    function seed(index){
+      if(mask[index]||!matches(index))return;
+      mask[index]=1;count++;stack.push(index);
+    }
+    for(let x=0;x<w;x++){seed(x);seed((h-1)*w+x);}
+    for(let y=0;y<h;y++){seed(y*w);seed(y*w+w-1);}
+    while(stack.length){
+      const index=stack.pop(),x=index%w,y=(index/w)|0;
+      if(x>0)seed(index-1);
+      if(x<w-1)seed(index+1);
+      if(y>0)seed(index-w);
+      if(y<h-1)seed(index+w);
+    }
+    return {mask,count};
   }
-  var bgCount=0;for(i=0;i<n;i++)bgCount+=bgMask[i];
-  if(bgCount<n*0.10||bgCount>n*0.92)return {ok:false,alpha:null,bg:[br,bg,bb]};
+  let backdrop=[br,bg,bb];
+  let found=findBackground(ii=>{const k=ii*4;return Math.abs(p[k]-br)+Math.abs(p[k+1]-bg)+Math.abs(p[k+2]-bb)<tol*3&&flat(ii);});
+  const plausible=count=>count>=n*.10&&count<=n*.92;
+  if(!plausible(found.count)){
+    const palette=photoEdgePalette(p,w,h);
+    if(!palette.length)return {ok:false,alpha:null,bg:backdrop};
+    found=findBackground(ii=>{
+      const k=ii*4;
+      return palette.some(([r,g,b])=>Math.abs(p[k]-r)+Math.abs(p[k+1]-g)+Math.abs(p[k+2]-b)<33);
+    });
+    if(!plausible(found.count))return {ok:false,alpha:null,bg:backdrop};
+    backdrop=null;
+  }
+  const bgMask=found.mask;
   var person=new Uint8Array(n);for(i=0;i<n;i++)person[i]=bgMask[i]?0:1;
   var lab=new Int32Array(n),best=0,bestSize=0,cur=0;
   for(var s2=0;s2<n;s2++){
@@ -757,10 +803,10 @@ function epCutoutMask(p,w,h){
   for(y=0;y<h;y++)for(x=0;x<w;x++){var ei2=y*w+x;er2[ei2]=min3(er1,ei2,x,y);}
   var alpha=new Uint8Array(n);
   for(i=0;i<n;i++)alpha[i]=keep[i]?(er2[i]?255:(er1[i]?235:180)):0;
-  return {ok:true,alpha:alpha,bg:[br,bg,bb]};
+  return {ok:true,alpha:alpha,bg:backdrop};
 }
-function processPhotoCutout(dataUrl){
-  return loadImage(dataUrl).then(function(image){
+function processPhotoCutout(dataUrl,decodedImage){
+  return (decodedImage?Promise.resolve(decodedImage):loadImage(dataUrl)).then(function(image){
     var canvas=document.createElement('canvas');
     var ratio=Math.min(1,1400/Math.max(image.naturalWidth,image.naturalHeight));
     canvas.width=Math.max(1,Math.round(image.naturalWidth*ratio));
@@ -776,7 +822,7 @@ function processPhotoCutout(dataUrl){
     for(i=0;i<n;i++){
       var j=i*4,a=mask.alpha[i]/255;
       if(a<=0){p[j+3]=0;continue;}
-      if(a<1){for(var c=0;c<3;c++){var unmixed=(p[j+c]-(1-a)*mask.bg[c])/a;p[j+c]=Math.max(0,Math.min(255,Math.round(unmixed)));}}
+      if(a<1&&mask.bg){for(var c=0;c<3;c++){var unmixed=(p[j+c]-(1-a)*mask.bg[c])/a;p[j+c]=Math.max(0,Math.min(255,Math.round(unmixed)));}}
       p[j+3]=Math.round(a*255);
     }
     ctx.putImageData(pixels,0,0);
@@ -941,7 +987,7 @@ function updateSampleWarning(){
   var w=$('form-sample-warning');if(!w)return;
   if(!(state.assets&&state.assets.photo)){
     w.hidden=false;
-    w.textContent='সতর্কতা: ছবি না দিলে ডাউনলোড করা ই-পাসপোর্টে নমুনার ছবি দেখাবে।';
+    w.textContent='PDF তৈরির আগে নিজের ছবি যোগ করুন।';
     return;
   }
   w.hidden=true;w.textContent='';
@@ -962,6 +1008,12 @@ function showUploadState(kind,file){
   if(thumb&&asset)thumb.src=asset.dataUrl;
   if(name)name.textContent=file.name||'';
   updateSampleWarning();
+}
+function showUploadError(kind,message=''){
+  const status=$('form-'+kind+'-error');
+  if(!status)return;
+  status.textContent=message;
+  status.hidden=!message;
 }
 function readFileAsDataURL(file){
   return new Promise(function(res,rej){
@@ -1002,6 +1054,7 @@ function setCreating(busy){
 async function setAsset(kind,file){
   const labels = UPLOAD_LABELS[kind];
   const button = $('form-upload-'+kind+'-button');
+  showUploadError(kind);
   if(!file){
     pendingUploads.delete(kind);
     if(button) button.disabled = false;
@@ -1012,7 +1065,7 @@ async function setAsset(kind,file){
     return;
   }
   if(file.size>MAX_UPLOAD_BYTES){
-    say('২০ MB-এর ছোট ছবি ব্যবহার করুন।');
+    showUploadError(kind,'২০ MB-এর ছোট ফাইল ব্যবহার করুন।');
     return;
   }
   const job = Symbol(kind);
@@ -1027,20 +1080,28 @@ async function setAsset(kind,file){
     const image = await loadImage(dataUrl);
     const {naturalWidth:width,naturalHeight:height} = image;
     if(width*height>50000000){
-      if(pendingUploads.get(kind)===job) say('৫০ মেগাপিক্সেলের কম ছবি ব্যবহার করুন।');
+      if(pendingUploads.get(kind)===job) showUploadError(kind,'৫০ মেগাপিক্সেলের কম ছবি ব্যবহার করুন।');
       return;
     }
-    const cutoutRendered = kind === 'photo' ? await processPhotoCutout(dataUrl) : '';
-    if(pendingUploads.get(kind) !== job) return;
-    const asset = {dataUrl,width,height,cutoutRendered:cutoutRendered || ''};
-    if(kind==='photo')asset.ovalRendered=renderOvalPhoto(image);
+    const asset = {dataUrl,width,height};
+    if(kind==='photo'){
+      const cutout = await processPhotoCutout(dataUrl,image).catch(()=>'');
+      if(pendingUploads.get(kind)!==job)return;
+      if(/^data:image\/png;base64,/i.test(cutout))asset.cutoutRendered=cutout;
+      try{
+        const oval=renderOvalPhoto(image);
+        if(/^data:image\/png;base64,/i.test(oval))asset.ovalRendered=oval;
+      }catch(_){/* Keep the decoded upload when optional processing fails. */}
+    }
+    if(pendingUploads.get(kind)!==job)return;
     state.assets[kind] = asset;
     render();
     showUploadState(kind,file);
     say(labels.done);
   } catch {
     if(pendingUploads.get(kind) === job) {
-      say('ফাইলটি খোলা যায়নি। অন্য ছবি দিয়ে আবার চেষ্টা করুন।');
+      const previous=state.assets[kind]?' আগের ফাইলটি রয়েছে।':'';
+      showUploadError(kind,'এই ফাইলটি যোগ হয়নি। JPG, PNG বা WebP ফাইল দিয়ে আবার চেষ্টা করুন।'+previous);
     }
   } finally {
     if(pendingUploads.get(kind) === job) {
@@ -1297,6 +1358,11 @@ function createEpassport(){
     finishCreateWithPdf(pdfRetry.idem,pp,pdfRetry.name,pdfRetry.charged,pdfRetry.html,pdfRetry.personName);
     return;
   }
+  if(!state.assets.photo){
+    say('PDF তৈরির আগে নিজের ছবি যোগ করুন।');
+    $('form-upload-photo-button')?.focus();
+    return;
+  }
   var name='E-Passport-'+pp+'.pdf';
   var personName=fullName(state);
   // Capture the exact form and images behind this charge before any request.
@@ -1341,6 +1407,7 @@ function showLanding(){
 function clearForm(){
   pendingUploads.clear();
   for(const kind of ['photo','signature']){
+    showUploadError(kind);
     const button = $('form-upload-'+kind+'-button');
     if(button) button.disabled = false;
     const input = $('form-'+kind+'-upload');
@@ -1401,8 +1468,15 @@ function initEngine(){
   var photoBtn=$('form-upload-photo-button'),sigBtn=$('form-upload-signature-button');
   if(photoBtn&&photoInput)photoBtn.addEventListener('click',function(){photoInput.click();});
   if(sigBtn&&sigInput)sigBtn.addEventListener('click',function(){sigInput.click();});
-  if(photoInput)photoInput.addEventListener('change',function(){if(photoInput.files&&photoInput.files[0])setAsset('photo',photoInput.files[0]);});
-  if(sigInput)sigInput.addEventListener('change',function(){if(sigInput.files&&sigInput.files[0])setAsset('signature',sigInput.files[0]);});
+  for(const [kind,input] of [['photo',photoInput],['signature',sigInput]]){
+    if(!input)continue;
+    input.addEventListener('change',function(){
+      const file=input.files?.[0];
+      if(!file)return;
+      input.value='';
+      setAsset(kind,file);
+    });
+  }
   var rmPhoto=$('form-remove-photo'),rmSig=$('form-remove-signature');
   if(rmPhoto)rmPhoto.addEventListener('click',function(){if(photoInput)photoInput.value='';setAsset('photo',null);});
   if(rmSig)rmSig.addEventListener('click',function(){if(sigInput)sigInput.value='';setAsset('signature',null);});
