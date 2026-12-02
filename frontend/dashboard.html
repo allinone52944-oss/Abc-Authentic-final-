@@ -1029,9 +1029,9 @@
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/dashboard-polish.css?v=20261110-1">
 <link rel="stylesheet" href="/css/dashboard-v2.css?v=20261130-2">
-<script defer src="/js/service-navigation.js?v=20261202-2"></script>
+<script defer src="/js/service-navigation.js?v=20261202-3"></script>
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261129-1">
-<script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
+<script src="/js/sidebar-nav.js?v=20261202-3" defer></script>
 </head>
 <body class="has-tabbar flagship-dashboard">
 
@@ -1938,7 +1938,7 @@ function renderEngineCards() {
 
 // Admin-controlled dashboard list: visibility and serial order; highlight is decoration only.
 function dashboardServices() {
-  return _allServices.filter(s => s.show_on_dashboard !== false);
+  return ServiceNavigation.groupPassport(_allServices.filter(s => s.show_on_dashboard !== false));
 }
 
 function renderServiceGrid(containerId, list) {
@@ -1957,7 +1957,7 @@ function renderServiceGrid(containerId, list) {
       '<div class="ico">' + ico + '</div>' +
       (s.featured ? '<span class="svc2-badge">⭐ বিশেষ</span>' : '') +
       '<h4>' + name + '</h4>' +
-      '<div class="pr">' + (s.manual_birth_group ? 'ফর্মে ফি দেখুন' : '৳' + bnNum(s.price)) +
+      '<div class="pr">' + (s.passportGroup ? 'সেবাভেদে মূল্য' : s.manual_birth_group ? 'ফর্মে ফি দেখুন' : '৳' + bnNum(s.price)) +
         (s.open === false ? '<small class="svc2-availability">' + (isManual ? 'এখন অফিস বন্ধ' : 'সাময়িক বন্ধ') + '</small>' : '') +
       '</div>' +
     '</a>';
@@ -1974,7 +1974,7 @@ function onSvcFilter(val, containerId) {
   const filtered = dashboardServices().filter(s => {
     const n1 = String(s.name_bn || '').toLowerCase();
     const n2 = String(s.name || '').toLowerCase();
-    return n1.includes(q) || n2.includes(q);
+    return n1.includes(q) || n2.includes(q) || Boolean(s.passportSearch?.toLowerCase().includes(q));
   });
   renderServiceGrid(containerId, filtered);
 }

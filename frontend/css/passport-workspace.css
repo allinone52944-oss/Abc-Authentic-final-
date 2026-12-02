@@ -1,0 +1,58 @@
+.passport-workspace {
+  margin: 0;
+  background: #f8f7f1;
+  color: #102a21;
+  font-family: "Hind Siliguri", sans-serif;
+}
+.passport-workspace-container {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 24px clamp(12px, 3vw, 32px);
+}
+.passport-workspace header { margin-bottom: 12px; }
+.passport-workspace header a { color: #07583e; font-weight: 600; }
+.passport-workspace h1 { margin: 10px 0 12px; font-size: clamp(1.5rem, 4vw, 2rem); }
+.passport-mode-picker {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #d7e4da;
+  border-radius: 15px;
+  background: #eef4ee;
+}
+.passport-mode-picker button {
+  padding: 8px clamp(10px, 4vw, 24px);
+  min-height: 44px;
+  border: 0;
+  border-radius: 11px;
+  font: inherit;
+  font-weight: 700;
+  color: #155b46;
+  background: transparent;
+  cursor: pointer;
+}
+.passport-mode-picker button:hover { background: #e0ede5; }
+.passport-mode-picker button[aria-pressed="true"] { color: #fff; background: #07583e; }
+.passport-workspace iframe { display: block; width: 100%; min-height: 130px; border: 0; }
+.passport-workspace iframe[hidden] { display: none; }
+html.passport-embedded,
+html.passport-embedded body,
+html.passport-embedded .desktop,
+html.passport-embedded .desktop > .main {
+  min-height: 0 !important;
+  height: auto !important;
+  background: transparent;
+}
+html.passport-embedded .desktop { display: block; }
+html.passport-embedded .desktop > .main {
+  width: auto;
+  margin: 0 !important;
+  padding: 0 0 12px !important;
+  overflow: visible;
+}
+html.passport-embedded .sidebar,
+html.passport-embedded .m-tabbar,
+html.passport-embedded .passport-type-nav,
+html.passport-embedded #back-to-landing-button,
+html.passport-embedded .directory-service-entry nav > a:first-child { display: none !important; }

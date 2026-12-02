@@ -9,8 +9,14 @@ const views = Object.freeze({
 const frontend = path.join(__dirname, '..', '..', 'frontend');
 
 function passportWorkspace(req, res) {
-  const mode = req.query.mode ?? 'mrp';
-  if (typeof mode !== 'string' || !Object.hasOwn(views, mode)) return res.sendStatus(404);
+  return serve(req, res, false);
+}
+
+function serve(req, res, embedded) {
+  const mode = req.query.mode;
+  if ((embedded || mode !== undefined) && (typeof mode !== 'string' || !Object.hasOwn(views, mode))) {
+    return res.sendStatus(404);
+  }
 
   // This HTML is public like the legacy pages. The service APIs still require
   // authentication. Inline document fonts and local image previews need data/blob.
@@ -23,10 +29,13 @@ function passportWorkspace(req, res) {
     "connect-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
-    "frame-ancestors 'none'",
+    embedded ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
+    "frame-src 'self' blob:",
   ].join('; '));
   res.set('Cache-Control', 'no-store');
-  return res.sendFile(views[mode], { root: frontend, cacheControl: false });
+  res.set('X-Frame-Options', embedded ? 'SAMEORIGIN' : 'DENY');
+  return res.sendFile(embedded ? views[mode] : 'passport-workspace.html', { root: frontend, cacheControl: false });
 }
 
 module.exports = passportWorkspace;
+module.exports.form = (req, res) => serve(req, res, true);

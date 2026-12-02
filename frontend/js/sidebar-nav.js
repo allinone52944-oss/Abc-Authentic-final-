@@ -27,11 +27,11 @@
       const price = document.createElement('span');
       price.className = 'service-sidebar-price';
       const amount = service.price.toLocaleString('bn-BD');
-      price.textContent = service.engine_id === 'nid-auto-server-copy' ? 'ধরনভেদে ফি'
+      price.textContent = (service.passportGroup || service.engine_id === 'nid-auto-server-copy') ? 'ধরনভেদে ফি'
         : (service.manual_birth_group ? 'শুরু ৳' : '৳') + amount;
       link.append(price);
     }
-    if (service.id === selected) link.setAttribute('aria-current', 'page');
+    if (service.id === selected || service.passportServiceIds?.includes(selected)) link.setAttribute('aria-current', 'page');
     item.append(link);
     return item;
   }
@@ -61,7 +61,7 @@
         children.append(serviceItem(service, selected));
       }
       details.append(summary, children);
-      details.open = category === activeCategory || (!activeCategory && group.services.some(service => service.id === selected));
+      details.open = category === activeCategory || (!activeCategory && group.services.some(service => service.id === selected || service.passportServiceIds?.includes(selected)));
       item.append(details);
       list.append(item);
     }
@@ -101,8 +101,9 @@
     const activeCategory = active ? active.category_id || 'uncategorized' : category;
     const activeMode = active ? (window.ServiceNavigation.isManual(active) ? 'manual' : 'auto')
       : query.get('type') || (category ? 'auto' : null);
+    const grouped = window.ServiceNavigation.groupPassport(services);
     for (const panel of panels) {
-      const items = services.filter(service => window.ServiceNavigation.isManual(service) === (panel.key === 'manual'));
+      const items = grouped.filter(service => window.ServiceNavigation.isManual(service) === (panel.key === 'manual'));
       panel.count.textContent = items.length.toLocaleString('bn-BD');
       panel.count.hidden = false;
       if (panel.key === activeMode) panel.details.open = true;

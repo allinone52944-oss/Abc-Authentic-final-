@@ -7,10 +7,19 @@
 /* Login gate (same as the passport engine): the e-passport engine is a site
    service now — charge + order + history need a logged-in account.
    No access token → login, with ?next= back to this page. */
-(function(){try{var t=null;try{t=sessionStorage.getItem('abc_access_token')||localStorage.getItem('abc_access_token');}catch(e){}if(!t){location.href='/login.html?next='+encodeURIComponent(location.pathname+location.search+location.hash);}}catch(e){}})();
+(function(){
+  var embedded = location.pathname === '/api/passport/workspace/form';
+  if (embedded) document.documentElement.classList.add('passport-embedded');
+  var token;
+  try { token = sessionStorage.getItem('abc_access_token') || localStorage.getItem('abc_access_token'); } catch (_) {}
+  if (token) return;
+  var page = embedded ? window.top.location : location;
+  page.href = '/login.html?next=' + encodeURIComponent(page.pathname + page.search + page.hash);
+})();
 </script>
 <meta name="description" content="ই-পাসপোর্ট ইঞ্জিন — ফর্ম পূরণ করুন, Create চাপলে ই-পাসপোর্ট PDF তৈরি হয়ে ডাউনলোড হবে।">
 <title>ই-পাসপোর্ট ইঞ্জিন - All In One</title>
+<link rel="stylesheet" href="/css/passport-workspace.css?v=1">
 <link rel="manifest" href="/manifest.json">
 <link rel="stylesheet" href="/fonts/hind-siliguri.css?v=1">
 <link rel="stylesheet" href="/css/premium.css?v=20261110-1">
@@ -24,8 +33,8 @@
 <link rel="stylesheet" href="/css/passport-flow.css?v=7">
 <link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
 <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
-<script src="/js/service-navigation.js?v=20261202-2" defer></script>
-<script src="/js/sidebar-nav.js?v=20261129-1" defer></script>
+<script src="/js/service-navigation.js?v=20261202-3" defer></script>
+<script src="/js/sidebar-nav.js?v=20261202-3" defer></script>
 <script src="/js/engine-feedback.js?v=20261118-3" defer></script>
 <style>
 /* Base form-input sizing (mirrors the MRP page's inline rule): without
@@ -74,7 +83,7 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
     <h2>🛂 ই-পাসপোর্ট ইঞ্জিন</h2>
     <p>ফর্ম পূরণ করুন — Create চাপলে ই-পাসপোর্ট PDF তৈরি হয়ে ডাউনলোড হবে।</p>
    </div>
-   <div id="walletBadge" style="display:inline-flex; align-items:center; gap:6px; background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe; padding:6px 14px; border-radius:20px; font-size:13px; font-weight:700; cursor:pointer;" onclick="location.href='/wallet.html'" title="ওয়ালেট ব্যালেন্স">💳 ব্যালেন্স: ৳<span id="balVal">০</span></div>
+   <div id="walletBadge" style="display:inline-flex; align-items:center; gap:6px; background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe; padding:6px 14px; border-radius:20px; font-size:13px; font-weight:700; cursor:pointer;" onclick="window.top.location.href='/wallet.html'" title="ওয়ালেট ব্যালেন্স">💳 ব্যালেন্স: ৳<span id="balVal">০</span></div>
   </div>
 
   <div class="engine-form-links" data-service-entry-slot></div>
@@ -98,7 +107,7 @@ body.engine-form-page.flow-form .form-head .back-button{min-height:44px}
      <button type="button" id="download-again-button" class="primary">আবার ডাউনলোড করুন</button>
     </div>
     <p class="result-links">
-     <a href="/history.html">ইতিহাসে দেখুন →</a>
+     <a href="/history.html" target="_top">ইতিহাসে দেখুন →</a>
      <button type="button" id="back-to-form-button" class="link-button">ফর্মে ফিরে যান</button>
      <button type="button" id="new-passport-button" class="link-button">নতুন ই-পাসপোর্ট তৈরি করুন</button>
     </p>
@@ -1503,7 +1512,7 @@ function initEngine(){
   regenerateMRZ();
   if(body.classList.contains('engine-form-page')){
     var entry=new URLSearchParams(location.search);
-    if(location.pathname==='/api/passport/workspace')return;
+    if(location.pathname==='/api/passport/workspace/form')return;
     if(entry.get('flow')!=='directory'||!entry.get('service')){
       showForm(false);
       return;

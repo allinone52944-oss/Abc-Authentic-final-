@@ -203,8 +203,8 @@
 </div>
 
 <script src="/js/app.js?v=26"></script>
-<script src="/js/service-navigation.js?v=20261202-2"></script>
-<script src="/js/sidebar-nav.js?v=20261129-1"></script>
+<script src="/js/service-navigation.js?v=20261202-3"></script>
+<script src="/js/sidebar-nav.js?v=20261202-3"></script>
 <script>
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function bnNum(n){return Number(n||0).toLocaleString('bn-BD');}
@@ -304,8 +304,8 @@ function card(s){
   const catHtml = catName ? '<span class="cat-pill">📁 ' + esc(catName) + '</span>' : '';
   const isAuto = !isOrderService(s);
   const closed = s.open ? '' : '<span class="ptype closed">' + (isAuto ? 'সাময়িক বন্ধ' : 'এখন অফিস বন্ধ') + '</span>';
-  const summary = isAuto ? SERVICE_SUMMARIES.get(s.engine_id) : '';
-  const priceLabel = s.engine_id === 'nid-auto-server-copy' ? 'সেবাভেদে মূল্য'
+  const summary = s.passportGroup ? 'MRP ও ই-পাসপোর্ট' : isAuto ? SERVICE_SUMMARIES.get(s.engine_id) : '';
+  const priceLabel = (s.passportGroup || s.engine_id === 'nid-auto-server-copy') ? 'সেবাভেদে মূল্য'
     : s.manual_birth_group ? 'ফর্মে ফি দেখুন' : '৳' + bnNum(s.price) + chargeRuleHtml(s);
   const target = window.ServiceNavigation?.destination(s) || '/service-detail.html?id=' + encodeURIComponent(s.id);
   return '<a class="svc-card'+(isAuto?'':' svc-card-order')+'" href="'+esc(target)+'">'+
@@ -436,7 +436,7 @@ function applySearch(q){
 
   const key = searchKey(q);
   const filtered = key ? baseList.filter(s =>
-    [s.name_bn, s.name, s.category_name_bn, s.category_name, s._landSearch]
+    [s.name_bn, s.name, s.category_name_bn, s.category_name, s._landSearch, s.passportSearch]
       .some(value => searchKey(value).includes(key))
   ) : [];
 
@@ -514,6 +514,7 @@ async function init(){
     return;
   }
   ALL_SERVICES = groupLand(services || []);
+  ALL_SERVICES = ServiceNavigation.groupPassport(ALL_SERVICES);
   // B2#4 — non-blocking: the catalog renders first; the BDRIS
   // PDF price fills in when the price fetch resolves.
   loadBdrisPdfPrice();

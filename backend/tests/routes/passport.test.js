@@ -42,20 +42,28 @@ function app() {
   const a = express();
   a.use(express.json());
   a.get('/api/passport/workspace', passportWorkspace);
+  a.get('/api/passport/workspace/form', passportWorkspace.form);
   a.use('/api/passport', passportRouter);
   return a;
 }
 
 describe('GET /api/passport/workspace', () => {
-  test.each([
-    ['', 'passport-login-gate'],
-    ['?mode=mrp', 'passport-login-gate'],
-    ['?mode=epassport', 'epassport-login-gate'],
-  ])('serves the chosen form from the shared address (%s)', async (query, marker) => {
+  test.each(['', '?mode=mrp', '?mode=epassport'])('serves the shared chooser (%s)', async (query) => {
     const response = await request(app()).get('/api/passport/workspace' + query)
       .expect('Content-Type', /text\/html/).expect('Cache-Control', 'no-store').expect(200);
-    expect(response.text.includes('id="' + marker + '"')).toBe(true);
-    expect(response.headers['content-security-policy']).toContain("font-src 'self' data:");
+    expect(response.text).toContain('data-mode="mrp"');
+    expect(response.text).toContain('data-mode="epassport"');
+    expect(response.headers['content-security-policy']).toContain("frame-src 'self'");
+  });
+
+  test.each([
+    ['mrp', 'passport-login-gate'],
+    ['epassport', 'epassport-login-gate'],
+  ])('only allows the %s form to be framed by this site', async (mode, marker) => {
+    const response = await request(app()).get('/api/passport/workspace/form?mode=' + mode)
+      .expect('X-Frame-Options', 'SAMEORIGIN').expect('Cache-Control', 'no-store').expect(200);
+    expect(response.text).toContain('id="' + marker + '"');
+    expect(response.headers['content-security-policy']).toContain("frame-ancestors 'self'");
   });
 
   test.each(['?mode=unknown', '?mode=mrp&mode=epassport'])('rejects unrecognized or ambiguous modes (%s)', async (query) => {

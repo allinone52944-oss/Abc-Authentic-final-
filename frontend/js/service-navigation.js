@@ -1,7 +1,10 @@
 /* Customer catalog navigation and entry checks. Engine forms own execution. */
 (function () {
   'use strict';
-  const passportWorkspace = '/api/passport/workspace';
+  const passportRoutes = Object.freeze({
+    workspace: '/api/passport/workspace',
+    form: '/api/passport/workspace/form',
+  });
   const passportModes = Object.freeze({ mrp: 'passport', epassport: 'epassport' });
   const legacyPassportPages = Object.freeze({ passport: '/passport.html', epassport: '/epassport.html' });
   const enginePages = Object.freeze({
@@ -9,7 +12,7 @@
     'bdris-apply': '/bdris-apply.html',
     'birth-final': '/birth-final.html',
     'death-final': '/death-final.html',
-    'epassport': passportWorkspace + '?mode=epassport',
+    'epassport': passportRoutes.workspace + '?mode=epassport',
     'land-mouza-map': '/land-mouza-map.html',
     'land-mouza-value': '/land.html?mode=mouza',
     'land-khatian': '/land-khatian.html',
@@ -21,7 +24,7 @@
     'nid-server-copy': '/nid-server-copy.html',
     'nid-server-report': '/nid-server-report.html',
     'nid-smart-card': '/nid-smart-card.html',
-    'passport': passportWorkspace + '?mode=mrp',
+    'passport': passportRoutes.workspace + '?mode=mrp',
     'qr-photo-verify': '/qr-photo-verify.html',
   });
 
@@ -40,7 +43,28 @@
     return '/services.html' + (params.size ? '?' + params : '');
   }
 
+  function groupPassport(services) {
+    const passport = services.filter(service => Object.hasOwn(legacyPassportPages, service.engine_id));
+    if (passport.length === 0) return services;
+    const first = passport[0];
+    const grouped = {
+      ...first,
+      name: 'Passport Services',
+      name_bn: 'পাসপোর্ট সেবা',
+      icon: '🛂',
+      open: passport.some(service => service.open === true),
+      featured: passport.some(service => service.featured),
+      passportGroup: true,
+      passportSearch: passport.map(service => [service.name, service.name_bn].join(" ")).join(" "),
+      passportServiceIds: passport.map(service => service.id),
+    };
+    return services.flatMap(service => service === first ? [grouped] : passport.includes(service) ? [] : [service]);
+  }
+
   function destination(service) {
+    if (service.passportGroup) {
+      return passportRoutes.workspace + (service.category_id ? '?' + new URLSearchParams({ category: service.category_id }) : '');
+    }
     const context = new URLSearchParams({
       service: service.id, flow: 'directory', category: service.category_id || 'uncategorized',
     });
@@ -53,7 +77,7 @@
     return page + (page.includes('?') ? '&' : '?') + context;
   }
 
-  window.ServiceNavigation = { destination, isManual, catalogHref, mountHistory };
+  window.ServiceNavigation = { destination, isManual, catalogHref, mountHistory, groupPassport };
 
   function enhance() {
     document.querySelectorAll('.svc-card[onclick],.cat-card[onclick],.svc2[onclick],.back-nav[onclick]').forEach(function (node) {
@@ -257,12 +281,12 @@
 
   function mountEngine() {
     const query = new URLSearchParams(location.search);
-    const isPassportWorkspace = location.pathname === passportWorkspace;
+    const isPassportWorkspace = location.pathname === passportRoutes.form;
     const mode = query.get('mode');
     const id = query.get('service');
     if (isPassportWorkspace && !Object.hasOwn(passportModes, mode)) return;
     if (!isPassportWorkspace && (!id || query.get('flow') !== 'directory')) return;
-    if (!Object.values(enginePages).some(page => page.split('?')[0] === location.pathname) &&
+    if (!isPassportWorkspace && !Object.values(enginePages).some(page => page.split('?')[0] === location.pathname) &&
         !Object.values(legacyPassportPages).includes(location.pathname)) return;
     const workspace = document.querySelector('.service-workspace .main, .page-bdris-apply .wrap > main');
     if (!workspace) return;
@@ -290,7 +314,9 @@
       try {
         const response = await customerApi(id ? '/services/' + encodeURIComponent(id) : '/services');
         if (response.status === 401) {
-          location.replace('/login.html?next=' + encodeURIComponent(location.pathname + location.search + location.hash));
+          const page = isPassportWorkspace ? window.top : window;
+          const { pathname, search, hash } = page.location;
+          page.location.replace('/login.html?next=' + encodeURIComponent(pathname + search + hash));
           return;
         }
         if (response.status === 403 || response.status === 404) {
@@ -299,20 +325,20 @@
         }
         if (!response.ok) throw new Error('Service check unavailable');
         const payload = await response.json();
-        const service = id ? payload.service
-          : payload.services?.find(item => item.engine_id === passportModes[mode]);
+        const candidates = id ? [] : (payload.services || []).filter(item => item.engine_id === passportModes[mode]);
+        const service = id ? payload.service : (candidates.find(item => item.open === true) || candidates[0]);
         if (service && (!id || service.id === id)) {
           back.href = catalogHref(null, query.get('category') || service.category_id || 'uncategorized');
         }
         if (!id && service && !service.open) {
-          location.replace(detailHref(service));
+          status.textContent = 'এই সেবাটি সাময়িক বন্ধ।';
           return;
         }
         const engine = service && Object.hasOwn(enginePages, service.engine_id) && enginePages[service.engine_id];
         const route = engine && new URL(engine, location.origin);
         const legacyPassportPath = service && legacyPassportPages[service.engine_id];
         const matchesRoute = route && (
-          (route.pathname === location.pathname && route.searchParams.get('mode') === mode) ||
+          (route.pathname === (isPassportWorkspace ? passportRoutes.workspace : location.pathname) && route.searchParams.get('mode') === mode) ||
           (legacyPassportPath === location.pathname && !mode)
         );
         if (!matchesRoute || (id && service.id !== id) || service.open !== true) {
@@ -320,9 +346,11 @@
           return;
         }
         if (isPassportWorkspace && (!id || query.get('flow') !== 'directory')) {
-          history.replaceState(history.state, '', destination(service) + location.hash);
+          history.replaceState(history.state, '', passportRoutes.form + new URL(destination(service), location.origin).search + location.hash);
         }
-        links.append(engineLink(entrySlot ? 'নিয়ম ও ছাড়' : 'সেবার বিস্তারিত ও ছাড়', detailHref(service)));
+        const details = engineLink(entrySlot ? 'নিয়ম ও ছাড়' : 'সেবার বিস্তারিত ও ছাড়', detailHref(service));
+        if (isPassportWorkspace) details.target = '_top';
+        links.append(details);
         const notes = entrySlot ? null : serviceNotes(service);
         if (notes) panel.append(notes);
         status.remove();
