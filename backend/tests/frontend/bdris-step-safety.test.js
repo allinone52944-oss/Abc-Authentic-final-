@@ -49,3 +49,41 @@ test('only JPG and PNG photos are accepted', () => {
   expect(rule.test('image/gif')).toBe(false); expect(rule.test('image/heic')).toBe(false); expect(rule.test('image/webp')).toBe(false);
   expect(html).not.toContain('/^image\\//.test(');
 });
+
+test('a delayed document read cannot attach to another draft or unlock its controls', async () => {
+  let finishOldRead;
+  const oldInput = { files: [{ name: 'old.png', type: 'image/png', size: 30 }] };
+  const newInput = { files: [{ name: 'new.png', type: 'image/png', size: 30 }] };
+  const oldButton = {};
+  const newButton = {};
+  const oldForm = { docs: [] };
+  const newForm = { docs: [] };
+  let elements = { docFile: oldInput, addDoc: oldButton };
+  const context = {
+    S: { d: oldForm }, $: id => elements[id],
+    note: jest.fn(), noteOff: jest.fn(), renderDocRows: jest.fn(), busy: jest.fn(),
+    docTypeStatus: () => ({ has40: false }),
+    fileToDoc: file => file.name === 'old.png'
+      ? new Promise(resolve => { finishOldRead = resolve; })
+      : Promise.resolve({ name: file.name, base64: 'test' }),
+  };
+  vm.createContext(context);
+  vm.runInContext(fn('bindDocumentPicker'), context);
+  context.bindDocumentPicker();
+  const oldRead = oldInput.onchange();
+
+  context.S.d = newForm;
+  elements = { docFile: newInput, addDoc: newButton };
+  context.bindDocumentPicker();
+  await newInput.onchange();
+  expect(newForm.docs).toEqual([{ name: 'new.png', base64: 'test', docType: '40' }]);
+
+  context.renderDocRows.mockClear();
+  context.busy.mockClear();
+  finishOldRead({ name: 'old.png', base64: 'test' });
+  await oldRead;
+  expect(oldForm.docs).toEqual([]);
+  expect(newForm.docs).toHaveLength(1);
+  expect(context.renderDocRows).not.toHaveBeenCalled();
+  expect(context.busy).not.toHaveBeenCalled();
+});

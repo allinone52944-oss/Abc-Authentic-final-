@@ -37,3 +37,33 @@ test('birthplace ward is required even while its list has not loaded', () => {
   expect(html).toContain("if (!s1.ward) bad.push('ওয়ার্ড');");
   expect(html).not.toContain("wd.options.length > 1 && !wd.value");
 });
+
+
+test.each(['g_ward', 'sp_ward', 'rp_ward'])('late ward response cannot replace the latest address options (%s)', async (id) => {
+  const loads = [];
+  const field = { value: '', querySelector: () => null };
+  const level = { k: 'ward', ui: id };
+  const visible = jest.fn();
+  const data = { paurasavaUnion: 'First' };
+  const context = {
+    $: key => key === id ? field : null, levelOf: () => level, GEO_LOADS: new WeakMap(),
+    setGeoState() {}, loadGeoData: async () => {}, staticGeoOpts: () => [],
+    fetchAddrOpts: (_level, parents) => new Promise(resolve => loads.push({ zone: parents.zone, resolve })),
+    fillSelOpts: visible, hideBanner() {},
+  };
+  vm.createContext(context);
+  vm.runInContext('async ' + fn('geoLoad'), context);
+  const first = context.geoLoad('ward', [level], data);
+  await new Promise(setImmediate);
+  data.paurasavaUnion = 'Second';
+  const second = context.geoLoad('ward', [level], data);
+  await new Promise(setImmediate);
+  expect(loads.map(load => load.zone)).toEqual(['First', 'Second']);
+  const latest = [{ id: '2', name: 'Latest ward' }];
+  loads[1].resolve({ options: latest });
+  await second;
+  loads[0].resolve({ options: [{ id: '1', name: 'Old ward' }] });
+  await first;
+  expect(visible).toHaveBeenCalledTimes(1);
+  expect(visible).toHaveBeenCalledWith(id, latest, '');
+});

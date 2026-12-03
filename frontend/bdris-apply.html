@@ -2854,12 +2854,14 @@ function degradeToText(id, label, value) {
    - loading-এ সবসময় timeout থাকে — চিরতরে আটকায় না
    - warmFromData deterministic rebuild করে — এক level fail হলেও পরেরটা চলে
    - setGeoState() একমাত্র state transition point */
+const GEO_LOADS = new WeakMap();
 const GEO_STATE = {}; // k -> 'idle'|'loading'|'loaded'|'empty'|'error'
 function setGeoState(k, Ls, state) {
   Ls = Ls || GEO_LEVELS;
   const L = levelOf(k, Ls); if (!L) return;
   GEO_STATE[L.ui] = state;
   const node = $(L.ui);
+  if (node && state === 'idle') GEO_LOADS.delete(node);
   if (!node || node.tagName !== 'SELECT') return;
   if (k === 'country') {
     if (node.options.length <= 1) {
@@ -2894,11 +2896,14 @@ async function geoLoad(k, Ls, data, wantOv) {
   const L = levelOf(k, Ls); if (!L) return;
   const field = $(L.ui);
   if (!field) return;
+  const request = {};
+  GEO_LOADS.set(field, request);
+  const isCurrent = () => $(L.ui) === field && GEO_LOADS.get(field) === request;
   setGeoState(k, Ls, 'loading');
   // স্থির তালিকা প্রথমে — থাকলে সাথে সাথে বসে, engine-এর জন্য অপেক্ষা নেই
   // (draft থেকে ঠিকানা বদলালেও তাৎক্ষণিক)। না থাকলে engine fallback।
   await loadGeoData();
-  if ($(L.ui) !== field) return;
+  if (!isCurrent()) return;
   let opts = staticGeoOpts(k, data) || [];
   let fromAlt = false;
   if (!opts.length) {
@@ -2916,7 +2921,7 @@ async function geoLoad(k, Ls, data, wantOv) {
       const uiId = L.ui || '';
       const form = uiId.startsWith('sp_') ? 'perm' : (uiId.startsWith('rp_') ? 'prsnt' : 'birth');
       const addrRes = await fetchAddrOpts(lvl, parents, 40000, form);
-      if ($(L.ui) !== field) return;
+      if (!isCurrent()) return;
       opts = addrRes.options || [];
       // 2026-10-25 zone fix: a failed zone/ward fetch must NOT degrade
       // to a text input. A typed zone never triggers a ward load, so
@@ -2947,7 +2952,7 @@ async function geoLoad(k, Ls, data, wantOv) {
       // engine fallback (country বা অমিল লেবেল) — static কভারেজ থাকায়
       // পুরনো ৪৫s লুপ দরকার নেই; ১৫s-এ না এলে দ্রুত text-এ degrade
       const t0 = Date.now();
-      while (!opts.length && Date.now() - t0 < 15000) {
+      while (isCurrent() && !opts.length && Date.now() - t0 < 15000) {
         if (S._opBusy) { await new Promise(r => setTimeout(r, 1500)); continue; }
         opts = await fetchOpts(L.site, 9000);
         if (!opts.length && L.altSite) { opts = await fetchOpts(L.altSite, 6000); if (opts.length) fromAlt = true; }
@@ -2956,8 +2961,8 @@ async function geoLoad(k, Ls, data, wantOv) {
       }
     }
   }
+  if (!isCurrent()) return;
   L._alt = fromAlt; // মিরর কোন slot-এ বসবে (সিটি কর্পোরেশনে অঞ্চল WardInCityCorp-এ)
-  if ($(L.ui) !== field) return;
   const want = (wantOv != null && wantOv !== '') ? wantOv : (data[k] || '');
   if (!opts.length) {
     if (k === 'country' && $(L.ui) && $(L.ui).tagName === 'SELECT') {
@@ -3642,6 +3647,47 @@ function renderDocRows() {
       ' &nbsp; ধরন ৪১ (পিতা-মাতার NID / ঠিকানার প্রমাণ): ' + (st.has41 ? '<span class="vbadge ok">✔ আছে</span>' : '<span class="vbadge warn">✖ বাকি</span>');
   }
 }
+function bindDocumentPicker(afterUpload) {
+  const input = $('docFile');
+  const addButton = $('addDoc');
+  let reading = false;
+  addButton.onclick = () => input.click();
+  input.onchange = async () => {
+    const files = Array.from(input.files || []);
+    input.value = '';
+    if (!files.length) return;
+    if (reading) { note('⏳ আগের ছবি যোগ হচ্ছে — একটু অপেক্ষা করুন', 'warn'); return; }
+
+    const form = S.d;
+    const pickerIsCurrent = () => S.d === form && $('docFile') === input;
+    reading = true;
+    addButton.disabled = true;
+    busy(true, '⏳ ছবি যোগ হচ্ছে…');
+    let uploadWarning = false;
+    try {
+      for (const file of files) {
+        if (form.docs.length >= 6) { uploadWarning = true; note('সর্বোচ্চ ৬টি কাগজ দেওয়া যাবে', 'warn'); break; }
+        const isImage = /^image\/(?:jpe?g|pjpeg|png)$/i.test(file.type) || (!file.type && /\.(jpe?g|png)$/i.test(file.name));
+        if (!isImage) { uploadWarning = true; note('শুধু JPG/PNG ছবি চলবে — ' + file.name, 'warn'); continue; }
+        if (file.size > 2 * 1024 * 1024) { uploadWarning = true; note('“' + file.name + '” ২MB-এর বেশি — ছোট করে আবার দিন', 'warn'); continue; }
+        const doc = await fileToDoc(file);
+        if (!pickerIsCurrent()) return;
+        if (!doc) { uploadWarning = true; note('“' + file.name + '” পড়া যায়নি — আবার চেষ্টা করুন', 'warn'); continue; }
+        const status = docTypeStatus();
+        doc.docType = !status.has40 ? '40' : (!status.has41 ? '41' : '40');
+        form.docs.push(doc);
+      }
+      renderDocRows();
+      afterUpload?.();
+      if (!uploadWarning) noteOff();
+    } finally {
+      reading = false;
+      addButton.disabled = false;
+      if (pickerIsCurrent()) busy(false);
+    }
+  };
+}
+
 function renderStep5() {
   setView('flow');
   if (!Array.isArray(S.d.docs)) S.d.docs = [];
@@ -3674,38 +3720,7 @@ function renderStep5() {
     toggleOtherSec();
   });
   wireOtherSec();
-  $('addDoc').onclick = () => $('docFile').click();
-  $('docFile').onchange = async () => {
-    const files = Array.from($('docFile').files || []);
-    $('docFile').value = '';
-    if (!files.length) return;
-    // 2026-11-13: one file reading at a time — a second selection while
-    // the first is still being read could pass the six-file limit.
-    if (S._docReading) { note('⏳ আগের ছবি যোগ হচ্ছে — একটু অপেক্ষা করুন', 'warn'); return; }
-    S._docReading = true;
-    const addBtn = $('addDoc'); if (addBtn) addBtn.disabled = true;
-    try {
-    busy(true, '⏳ ছবি যোগ হচ্ছে…');
-    let uploadWarning = false;
-    for (const f of files) {
-      if ((S.d.docs || []).length >= 6) { uploadWarning = true; note('সর্বোচ্চ ৬টি কাগজ দেওয়া যাবে', 'warn'); break; }
-      const isImg = /^image\/(?:jpe?g|pjpeg|png)$/i.test(f.type) || (!f.type && /\.(jpe?g|png)$/i.test(f.name));
-      if (!isImg) { uploadWarning = true; note('শুধু JPG/PNG ছবি চলবে — ' + f.name, 'warn'); continue; }
-      if (f.size > 2 * 1024 * 1024) { uploadWarning = true; note('“' + f.name + '” ২MB-এর বেশি — ছোট করে আবার দিন', 'warn'); continue; }
-      const d = await fileToDoc(f);
-      if (!d) { uploadWarning = true; note('“' + f.name + '” পড়া যায়নি — আবার চেষ্টা করুন', 'warn'); continue; }
-      const st = docTypeStatus();
-      d.docType = !st.has40 ? '40' : (!st.has41 ? '41' : '40');
-      if ((S.d.docs || []).length >= 6) { uploadWarning = true; note('সর্বোচ্চ ৬টি কাগজ দেওয়া যাবে', 'warn'); break; }
-      S.d.docs.push(d);
-    }
-    renderDocRows();
-    busy(false); if (!uploadWarning) noteOff();
-    } finally {
-      S._docReading = false;
-      const addBtn2 = $('addDoc'); if (addBtn2) addBtn2.disabled = false;
-    }
-  };
+  bindDocumentPicker();
   setBtns([
     { html: 'পরবর্তী →', fn: () => submitStep5() },
     { html: '💾 খসড়ায় রাখুন', cls: 'ghost', fn: () => saveDraft(5, (r) => { if (r && r.ok) note('✔ খসড়ায় রাখা হয়েছে — ছবিসহই জমা থাকল', 'ok'); else note('⚠️ খসড়া সেভ হয়নি — সংযোগ ফিরলে আবার চাপুন', 'err'); }) },
@@ -3743,7 +3758,7 @@ function renderStep6() {
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">৬</span> আবেদন প্রিভিউ — জমার আগেই সব দেখে নিন</div>' +
     '<p class="hint">এটাই আপনার পূর্ণ আবেদন — কাগজপত্রসহ সব তথ্য এখান থেকেই মূল সাইটে যাবে। কোনো অংশে ভুল দেখলে সেই অংশের পাশের “✏️ ঠিক করুন” চাপলেই সরাসরি সেই ধাপে গিয়ে ঠিক করতে পারবেন। সব ঠিক থাকলে নিচের নম্বর মিলিয়ে “📲 কোড পাঠান” চাপুন — মোবাইলে আসা কোডটিই শেষ ধাপ।</p></div>' +
-    pvSheetHtml(true) +
+    pvSheetHtml(true, { contactInputsBelow: true }) +
     '<div class="sec"><div class="sub-h"><span class="snum">📞</span> যোগাযোগ — এই নম্বরেই কোড আসবে</div>' +
     '<p class="hint">নম্বরটি হাতে রাখুন — কোড এসে গেলে নিচের ঘরে বসাতে পারবেন। চাইলে এখান থেকেই খসড়ায় রেখে পরে ফিরে আসতে পারবেন।</p></div>' +
     '<div class="row2">' +
@@ -4513,7 +4528,7 @@ function pvAddrTxt(a) {
   ]);
   return pvJoin([t, rest]);
 }
-function pvSheetHtml(editable) {
+function pvSheetHtml(editable, { contactInputsBelow = false } = {}) {
   const s0 = S.d.s0 || {}, s1 = S.d.s1 || {}, s2 = S.d.s2 || {}, z = S.d.s2b || {};
   const f = s2.father || {}, m = s2.mother || {};
   const nmBn = [s1.firstNameBn, s1.lastNameBn].filter(Boolean).join(' ') || '—';
@@ -4527,6 +4542,8 @@ function pvSheetHtml(editable) {
   const permTxt = z.permCopy ? (pvAddrTxt(birth) + ' (জন্মস্থানের মতোই)') : pvAddrTxt(z.perm);
   const presTxt = z.presCopy ? (pvAddrTxt(z.permCopy ? birth : z.perm) + ' (স্থায়ী ঠিকানার মতোই)') : pvAddrTxt(z.pres);
   const docs = S.d.docs || [];
+  const relation = normalizeRelation(S.d.relation);
+  const other = S.d.other || {};
   const r = (l, v) => '<div class="pvrow"><div class="pvl">' + esc(l) + '</div><div class="pvv">' + (v ? esc(v) : '—') + '</div></div>';
   // প্রিভিউ থেকেই সরাসরি ঠিক করা (2026-10-13): প্রতিটি অংশের পাশে “✏️ ঠিক করুন” —
   // চাপলেই সেই ধাপে ফিরে যাবে; বদলে “পরবর্তী” চাপলে শুধু বদলানো অংশই আবার সাইটে যাবে
@@ -4538,7 +4555,7 @@ function pvSheetHtml(editable) {
       sec('১। আবেদনের ধরন', 1) +
       r('ভিত্তি', s0.addressType === 'PERMANENT' ? 'স্থায়ী ঠিকানা' : 'জন্মস্থান') +
       r('দূতাবাস', s0.embassy ? 'হ্যাঁ (দূতাবাস/কনস্যুলেট)' : 'না') +
-      sec('২। আবেদনকারীর তথ্য', 2) +
+      sec('২। নিবন্ধনাধীন ব্যক্তির তথ্য', 2) +
       r('নাম (বাংলায়)', nmBn) +
       r('নাম (English)', nmEn) +
       r('জন্ম তারিখ', s1.dob || '') +
@@ -4562,7 +4579,13 @@ function pvSheetHtml(editable) {
       r('মাতা — জন্ম নিবন্ধন নম্বর', m.brn || '') +
       r('মাতা — জন্ম তারিখ', m.dob || '') +
       r('মাতা — জাতীয়তা', m.nationality || '') +
-      sec('৭। কাগজপত্র', 5) +
+      sec('৭। আবেদনকারী ও কাগজপত্র', 5) +
+      r('আবেদনকারীর সম্পর্ক', relation) +
+      (isOtherRelation(relation)
+        ? r('আবেদনকারীর নাম (English)', other.en) +
+          r('আবেদনকারীর জন্ম নিবন্ধন নম্বর', other.brn) +
+          r('আবেদনকারীর জন্ম তারিখ', other.dob)
+        : '') +
       (docs.length
         ? docs.map((d) => r('কাগজ — ধরন ' + (d.docType === '41' ? '৪১' : '৪০'), d.name || '')).join('') +
           (docs.some((d) => d && d.base64)
@@ -4571,9 +4594,9 @@ function pvSheetHtml(editable) {
               : '').join('') + '</div>'
             : '')
         : r('কাগজপত্র', S.d.docsSaved ? S.d.docsSaved + 'টি কাগজ আগেই মূল সাইটে দেওয়া হয়ে গেছে (ছবি খসড়ায় সংরক্ষিত থাকে না)' : '')) +
-      sec('৮। যোগাযোগ', 8) +
-      r('মোবাইল নম্বর', S.d.phone || '') +
-      r('ইমেইল', S.d.email || '');
+      (contactInputsBelow ? '' : sec('৮। যোগাযোগ', 8) +
+        r('মোবাইল নম্বর', S.d.phone || '') +
+        r('ইমেইল', S.d.email || ''));
   // পাশাপাশি ২-কলাম (computer-এ): প্রতিটি সেকশন এক কলামে — scroll প্রায় অর্ধেক
   const pvParts = pvBody.split(/(?=<div class="pvsec">)/);
   const pvHead = pvParts.shift();
@@ -5287,39 +5310,7 @@ function renderAuto() {
     toggleOtherSec();
   });
   wireOtherSec();
-  $('addDoc').onclick = () => $('docFile').click();
-  $('docFile').onchange = async () => {
-    const files = Array.from($('docFile').files || []);
-    $('docFile').value = '';
-    if (!files.length) return;
-    // 2026-11-13: one file reading at a time — a second selection while
-    // the first is still being read could pass the six-file limit.
-    if (S._docReading) { note('⏳ আগের ছবি যোগ হচ্ছে — একটু অপেক্ষা করুন', 'warn'); return; }
-    S._docReading = true;
-    const addBtn = $('addDoc'); if (addBtn) addBtn.disabled = true;
-    try {
-    busy(true, '⏳ ছবি যোগ হচ্ছে…');
-    let uploadWarning = false;
-    for (const f2 of files) {
-      if ((S.d.docs || []).length >= 6) { uploadWarning = true; note('সর্বোচ্চ ৬টি কাগজ দেওয়া যাবে', 'warn'); break; }
-      const isImg = /^image\/(?:jpe?g|pjpeg|png)$/i.test(f2.type) || (!f2.type && /\.(jpe?g|png)$/i.test(f2.name));
-      if (!isImg) { uploadWarning = true; note('শুধু JPG/PNG ছবি চলবে — ' + f2.name, 'warn'); continue; }
-      if (f2.size > 2 * 1024 * 1024) { uploadWarning = true; note('“' + f2.name + '” ২MB-এর বেশি — ছোট করে আবার দিন', 'warn'); continue; }
-      const d = await fileToDoc(f2);
-      if (!d) { uploadWarning = true; note('“' + f2.name + '” পড়া যায়নি — আবার চেষ্টা করুন', 'warn'); continue; }
-      const st = docTypeStatus();
-      d.docType = !st.has40 ? '40' : (!st.has41 ? '41' : '40');
-      if ((S.d.docs || []).length >= 6) { uploadWarning = true; note('সর্বোচ্চ ৬টি কাগজ দেওয়া যাবে', 'warn'); break; }
-      S.d.docs.push(d);
-    }
-    renderDocRows();
-    autoSaveDraft(0); // DRAFTS/AUTH (B14): added photos are progress — save them with the form
-    busy(false); if (!uploadWarning) noteOff();
-    } finally {
-      S._docReading = false;
-      const addBtn2 = $('addDoc'); if (addBtn2) addBtn2.disabled = false;
-    }
-  };
+  bindDocumentPicker(() => autoSaveDraft(0));
   renderDocRows();
   $('pasteBox').value = S._pasteRaw || '';
   $('pasteBtn').onclick = () => applyPaste();
