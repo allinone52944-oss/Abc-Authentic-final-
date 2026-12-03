@@ -777,7 +777,7 @@ router.get('/orders/:id/documents/:filename', async (req, res) => {
     const ord = await db.query('SELECT status, documents FROM orders WHERE id=$1 AND user_id=$2', [orderId, req.user.id]);
     if (!ord.rows.length) return res.status(404).json({ error: 'ORDER_NOT_FOUND' });
     const docs = safeJsonArray(ord.rows[0].documents);
-    const doc = docs.find(d => d && require('path').basename(d.filename) === fn);
+    const doc = docs.find(d => typeof d?.filename === 'string' && require('path').basename(d.filename) === fn);
     if (!doc) return res.status(404).json({ error: 'DOCUMENT_NOT_FOUND' });
     // C3 (2026-11-03): a refunded order's admin file downloads
     // ONLY if the order was completed/delivered first (goodwill).

@@ -28,6 +28,26 @@ describe('auth gate', () => {
   });
 });
 
+test('admin downloads an order file after entries containing only form data', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const filename = 'regression-' + require('node:crypto').randomUUID() + '.pdf';
+  const directory = '/opt/all-in-one-abc-authentic/uploads/orders';
+  const file = path.join(directory, filename);
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(file, '%PDF-1.4 fixture');
+  try {
+    db.__routeQuery([['SELECT documents FROM orders WHERE id=$1', {
+      rows: [{ documents: [{ type: 'text', value: 'Order details' }, { filename, originalname: 'attachment.pdf' }] }],
+    }]]);
+    const result = await withAdmin(request(app()).get('/api/admin/orders/o1/documents/' + filename)).expect(200);
+    expect(result.headers['content-disposition']).toContain('attachment.pdf');
+    expect(result.headers['content-type']).toContain('application/pdf');
+  } finally {
+    fs.unlinkSync(file);
+  }
+});
+
 describe('combined birth service settings', () => {
   const male = { id:'birth-male', name:'Boy', name_bn:'ছেলে', manual_birth_gender:'male', type:'manual', status:'active', price:1000 };
   const female = { id:'birth-female', name:'Girl', name_bn:'মেয়ে', manual_birth_gender:'female', type:'manual', status:'active', price:1250, schedule:{order_intake_open:false} };

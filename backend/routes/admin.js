@@ -1688,7 +1688,7 @@ router.get('/orders/:id/documents/:filename', async (req, res) => {
     const ord = await db.query('SELECT documents FROM orders WHERE id=$1', [orderId]);
     if (!ord.rows.length) return res.status(404).json({ error: 'ORDER_NOT_FOUND' });
     const docs = safeJsonArray(ord.rows[0].documents);
-    const doc = docs.find(d => d && require('path').basename(d.filename) === fn);
+    const doc = docs.find(d => typeof d?.filename === 'string' && require('path').basename(d.filename) === fn);
     if (!doc) return res.status(404).json({ error: 'DOCUMENT_NOT_FOUND' });
     if (doc.storage === 'auto-nid-report') return res.status(403).json({ error: 'PRIVATE_CUSTOMER_REPORT' });
     const fp = require('path').join('/opt/all-in-one-abc-authentic/uploads/orders', fn);

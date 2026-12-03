@@ -966,6 +966,7 @@ describe('order document download (2026-10-15)', () => {
     fs.writeFileSync(fp, '%PDF-1.4 delivered');
     try {
       const docsArray = [
+        { type: 'text', value: 'Order details' },
         { filename: 'delivery-abc123.pdf', originalname: 'certificate.pdf', uploaded_by: 'admin' },
         { filename: 'order-xyz789.jpg', originalname: 'nid.jpg', uploaded_by: 'customer' },
       ];

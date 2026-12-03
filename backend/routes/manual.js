@@ -158,7 +158,7 @@ customerManual.get('/:id/documents/:filename', async (req, res) => {
     const fn = path.basename(req.params.filename);
     const r = await db.query('SELECT status, documents FROM manual_submissions WHERE id = $1 AND user_id = $2', [req.params.id, req.user.id]);
     if (!r.rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
-    const doc = parseDocs(r.rows[0].documents).find(d => d && path.basename(d.filename) === fn);
+    const doc = parseDocs(r.rows[0].documents).find(d => typeof d?.filename === 'string' && path.basename(d.filename) === fn);
     if (!doc) return res.status(404).json({ error: 'DOCUMENT_NOT_FOUND' });
     if (doc.uploaded_by === 'admin' && r.rows[0].status !== 'completed') {
       return res.status(403).json({ error: 'NOT_DELIVERED_YET' });
@@ -523,7 +523,7 @@ adminManual.get('/:id/documents/:filename', async (req, res) => {
     if (!r.rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
     let docs = r.rows[0].documents;
     if (typeof docs === 'string') { try { docs = JSON.parse(docs); } catch (_) { docs = []; } }
-    const doc = (docs || []).find(d => d && path.basename(d.filename) === fn);
+    const doc = (docs || []).find(d => typeof d?.filename === 'string' && path.basename(d.filename) === fn);
     if (!doc) return res.status(404).json({ error: 'DOCUMENT_NOT_FOUND' });
     const fp = path.join(UPLOAD_DIR, fn);
     if (!fs.existsSync(fp)) return res.status(404).json({ error: 'FILE_MISSING' });
