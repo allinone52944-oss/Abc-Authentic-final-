@@ -186,11 +186,35 @@ describe('BD-X NID adapter', () => {
     ]);
   });
 
+  test('a slow first paid response can finish without a duplicate lookup', async () => {
+    jest.useFakeTimers();
+    const timeout = jest.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    const fetchImpl = jest.fn((_url, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      setTimeout(() => resolve(reply({ status: 'success', data: identity }, 200, 200,
+        { charged: true, amount: 24 })), 20_000);
+    }));
+    try {
+      const result = lookupBdxNid({ ...input, type: 'premium' }, fetchImpl);
+      const delivery = expect(result).resolves.toMatchObject({ nationalId: identity.nationalId });
+      await jest.advanceTimersByTimeAsync(20_000);
+      await delivery;
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    } finally {
+      timeout.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
   test('a verified response near the lookup deadline still gets its own portrait download window', async () => {
     const lookup = new AbortController();
     const media = new AbortController();
     const timeout = jest.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
-      if (ms === 12_000) return lookup.signal;
+      if (ms === 30_000) return lookup.signal;
       if (ms === 8_000) return media.signal;
       throw new Error('Unexpected timeout');
     });

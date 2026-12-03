@@ -7,7 +7,9 @@ const PATHS = new Map([
   ['half', '/api-portal/api/sv-half.php'],
 ]);
 const PREMIUM_FALLBACK_PATH = '/api-portal/api/sv-copy.php';
-const REQUEST_TIMEOUT_MS = 12_000;
+// A paid lookup can respond more slowly than a cached one. Keep the shared
+// lookup budget plus the portrait fetch below the client's 50-second budget.
+const REQUEST_TIMEOUT_MS = 30_000;
 const PORTRAIT_TIMEOUT_MS = 8_000;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_PORTRAIT_BYTES = 1024 * 1024;
@@ -300,6 +302,7 @@ async function lookupBdxNid(input, fetchImpl = globalThis.fetch) {
     throw providerError();
   }
 
+  const startedAt = Date.now();
   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   try {
     try {
@@ -312,7 +315,7 @@ async function lookupBdxNid(input, fetchImpl = globalThis.fetch) {
   } catch (e) {
     if (e.code === 'provider_unavailable') {
       safeLog('[nid-auto-server-copy] provider lookup failed', type, e.reason || 'unclassified',
-        e.providerCharged === true ? 'debit_confirmed' : 'debit_unknown');
+        e.providerCharged === true ? 'debit_confirmed' : 'debit_unknown', 'elapsed_ms=' + (Date.now() - startedAt));
     }
     throw e;
   }
