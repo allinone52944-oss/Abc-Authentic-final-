@@ -376,6 +376,28 @@ describe('BrowserManager warm pool (2026-10-25)', () => {
     assert.strictEqual(bm.warmPoolSize(), 0);
     assert.strictEqual(bm.takeWarmPage(), null);
   });
+
+  it('closes the isolated context when a pooled page closes', () => {
+    const bm = new BrowserManager();
+    const page = fakePage('closed');
+    let contextsClosed = 0;
+    page._context = { async close() { contextsClosed++; } };
+    bm.setWarmPage(page);
+    page.forceClose();
+    assert.strictEqual(bm.warmPoolSize(), 0);
+    assert.strictEqual(contextsClosed, 1);
+  });
+
+  it('closes the isolated context when a new page cannot open', async () => {
+    const bm = new BrowserManager();
+    let contextsClosed = 0;
+    bm.newContext = async () => ({
+      async newPage() { throw new Error('Page failed'); },
+      async close() { contextsClosed++; }
+    });
+    await assert.rejects(bm.newPage(), /Page failed/);
+    assert.strictEqual(contextsClosed, 1);
+  });
 });
 
 // HttpPathRunner flag + candidate label (no browser, no network)

@@ -120,30 +120,24 @@ class BrowserManager {
   // cap are closed instead of leaked. A closed page is never pooled.
   setWarmPage(page) {
     if (!page) return;
-    try { if (typeof page.isClosed === 'function' && page.isClosed()) return; } catch (e) { return; }
+    if (!this.isWarmPageOpen(page)) return;
     if (this.warmPool.length >= this.maxWarmPoolSize) {
-      try {
-        if (typeof page.close === 'function') {
-          const r = page.close();
-          if (r && typeof r.catch === 'function') r.catch(() => {});
-        }
-      } catch (e) { /* excess page dropped, never leaked into the pool */ }
+      void this.closePage(page);
       return;
     }
     this.warmPool.push(page);
   }
 
-  // Drop closed pages silently; used by warmPoolSize() so it never
-  // counts a page that can no longer be handed out.
-  _purgeClosedWarmPages() {
-    this.warmPool = this.warmPool.filter((page) => {
-      try { return !(typeof page.isClosed === 'function' && page.isClosed()); }
-      catch (e) { return false; }
-    });
+  isWarmPageOpen(page) {
+    try {
+      if (typeof page.isClosed !== 'function' || !page.isClosed()) return true;
+    } catch (e) { /* an unusable page must be dropped */ }
+    void this.closePage(page);
+    return false;
   }
 
   warmPoolSize() {
-    this._purgeClosedWarmPages();
+    this.warmPool = this.warmPool.filter(page => this.isWarmPageOpen(page));
     return this.warmPool.length;
   }
 
@@ -154,10 +148,7 @@ class BrowserManager {
   takeWarmPage() {
     while (this.warmPool.length > 0) {
       const page = this.warmPool.shift();
-      let closed = false;
-      try { closed = typeof page.isClosed === 'function' && page.isClosed(); }
-      catch (e) { closed = true; }
-      if (closed) continue;
+      if (!this.isWarmPageOpen(page)) continue;
       if (typeof this.onWarmPageTaken === 'function') {
         try {
           const r = this.onWarmPageTaken();
@@ -171,7 +162,13 @@ class BrowserManager {
 
   async newPage(contextOptions = {}) {
     const context = await this.newContext(contextOptions);
-    const page = await context.newPage();
+    let page;
+    try {
+      page = await context.newPage();
+    } catch (error) {
+      await context.close().catch(() => {});
+      throw error;
+    }
     // Store context for cleanup
     page._context = context;
     // Names-only logging: no-op unless BDRIS_REQUEST_NAME_LOG=on;
@@ -181,12 +178,11 @@ class BrowserManager {
   }
 
   async closePage(page) {
+    if (!page) return;
     try {
-      if (page && !page.isClosed()) {
-        const ctx = page._context;
-        await page.close().catch(() => {});
-        if (ctx) await ctx.close().catch(() => {});
-      }
+      const context = page._context;
+      if (context) await context.close();
+      else if (!page.isClosed()) await page.close();
     } catch (e) {
       // Ignore cleanup errors
     }
