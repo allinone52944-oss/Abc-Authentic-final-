@@ -8,8 +8,7 @@
  * the engine answers 402 CHARGE_REQUIRED and renders nothing.
  *
  * Run: node --test engines/birth-final/tests/render-token.test.js
- * (needs engines/birth-final/node_modules; the PDF route is only
- * tested for rejection — a successful PDF needs a browser.)
+ * (needs engines/birth-final/node_modules; Chrome is stubbed for PDF tests.)
  */
 'use strict';
 
@@ -19,6 +18,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const puppeteer = require('puppeteer').default;
 
 const { app } = require('../server');
 const { mintRenderToken, RENDER_TOKEN_HEADER } = require('../../shared/render-token');
@@ -90,5 +90,49 @@ describe('birth render token gate (audit #5)', () => {
     assert.strictEqual(r.status, 402);
     const b = await r.json();
     assert.strictEqual(b.error, 'CHARGE_REQUIRED');
+  });
+
+  it('shares Chrome across renders and closes each request context', async (t) => {
+    let contexts = 0;
+    let closed = 0;
+    const bytes = new Uint8Array(Buffer.from('%PDF-1.7\n'));
+    const browser = {
+      connected: true,
+      async createBrowserContext() {
+        contexts++;
+        return {
+          async newPage() {
+            return {
+              async setContent() {},
+              async waitForFunction() {},
+              async evaluate() {},
+              async pdf() { return bytes; }
+            };
+          },
+          async close() { closed++; }
+        };
+      }
+    };
+    const launch = t.mock.method(puppeteer, 'launch', async () => browser);
+    t.after(() => { browser.connected = false; });
+    const render = () => fetch(base + '/generate-pdf', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        [ENGINE_SECRET_HEADER]: ENGINE_SECRET,
+        [RENDER_TOKEN_HEADER]: mintRenderToken('birth', 'u1', 'att-1')
+      },
+      body: '{}'
+    });
+    const responses = await Promise.all([render(), render()]);
+    for (const response of responses) {
+      assert.strictEqual(response.status, 200);
+      assert.strictEqual(response.headers.get('content-type'), 'application/pdf');
+      assert.match(response.headers.get('server-timing'), /chrome;dur=.*pdf;dur=/);
+      assert.deepStrictEqual(new Uint8Array(await response.arrayBuffer()), bytes);
+    }
+    assert.strictEqual(launch.mock.callCount(), 1);
+    assert.strictEqual(contexts, 2);
+    assert.strictEqual(closed, 2);
   });
 });

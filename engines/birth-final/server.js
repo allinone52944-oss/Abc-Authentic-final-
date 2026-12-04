@@ -1,5 +1,5 @@
 const express = require('express');
-const puppeteer = require('puppeteer'); // only for local PDF rendering
+const puppeteer = require('puppeteer').default; // only for local PDF rendering
 const bodyParser = require('body-parser');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const QRCode = require('qrcode');
@@ -1339,21 +1339,46 @@ app.post('/api/preview', async (req, res) => {
     }
 });
 
-app.post('/generate-pdf', async (req, res) => {
-    if (!requireRenderToken(req, res)) return;
-    const d = toTemplateFields(req.body || {});
-    let browser;
-    try {
-        const html = buildCertificateHtml(d, await buildAssets(d));
+let pdfBrowser;
+let pdfBrowserLaunch;
 
-        browser = await puppeteer.launch({
+async function getPdfBrowser() {
+    if (pdfBrowser?.connected) return pdfBrowser;
+    if (!pdfBrowserLaunch) {
+        pdfBrowserLaunch = puppeteer.launch({
             headless: true,
             executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
             // same rendering flags as the audited CLI renders (build.cmd)
             args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu',
                    '--disable-dev-shm-usage', '--disable-lcd-text', '--force-color-profile=srgb']
+        }).then(browser => {
+            pdfBrowser = browser;
+            return browser;
+        }).finally(() => {
+            pdfBrowserLaunch = undefined;
         });
-        const page = await browser.newPage();
+    }
+    return pdfBrowserLaunch;
+}
+
+app.post('/generate-pdf', async (req, res) => {
+    if (!requireRenderToken(req, res)) return;
+    const d = toTemplateFields(req.body || {});
+    let context;
+    let phaseStarted = performance.now();
+    const timings = [];
+    const mark = name => {
+        const now = performance.now();
+        timings.push(`${name};dur=${(now - phaseStarted).toFixed(1)}`);
+        phaseStarted = now;
+    };
+    try {
+        const html = buildCertificateHtml(d, await buildAssets(d));
+        mark('assets');
+        const browser = await getPdfBrowser();
+        mark('chrome');
+        context = await browser.createBrowserContext();
+        const page = await context.newPage();
         await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 15000 });
         // address auto-fit script sesh hote dao (preview-e jothajoth dekha jay,
         // PDF-eo same layout) — fit na holeo PDF generation ruk hobe na.
@@ -1362,6 +1387,7 @@ app.post('/generate-pdf', async (req, res) => {
             await document.fonts.ready;
             await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
         });
+        mark('layout');
         // VECTOR PDF (preferCSSPageSize honours @page A4, margin 0) — same as
         // the audited deliverable birth-certificate.pdf (486 KB). Text stays
         // selectable + file stays small; the old 300 DPI raster embed made
@@ -1371,15 +1397,17 @@ app.post('/generate-pdf', async (req, res) => {
             preferCSSPageSize: true,
             margin: { top: 0, right: 0, bottom: 0, left: 0 }
         });
+        mark('pdf');
         const brnText = String(d.brn || '').trim();
+        res.setHeader('Server-Timing', timings.join(', '));
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `attachment; filename=Certificate_${brnText || 'output'}.pdf`);
-        res.send(pdfBuffer);
+        res.send(Buffer.from(pdfBuffer));
     } catch (err) {
         console.error('PDF generation error:', err);
         res.status(500).json({ success: false, error: 'Failed to generate PDF' });
     } finally {
-        if (browser) await browser.close().catch(() => {});
+        if (context) await context.close().catch(() => {});
     }
 });
 
