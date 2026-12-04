@@ -1342,16 +1342,32 @@ app.post('/api/preview', async (req, res) => {
 
 let pdfBrowser;
 let pdfBrowserLaunch;
+
+async function launchPdfBrowser() {
+    const options = {
+        timeout: 25000,
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu',
+               '--disable-dev-shm-usage', '--disable-lcd-text', '--force-color-profile=srgb']
+    };
+    const shellPath = process.env.BIRTH_PDF_CHROME_SHELL;
+    if (shellPath) {
+        try {
+            return await puppeteer.launch({ ...options, headless: 'shell', executablePath: shellPath });
+        } catch (error) {
+            console.warn('[birth-pdf] headless shell launch failed; using system Chrome:', error.name);
+        }
+    }
+    return puppeteer.launch({
+        ...options,
+        headless: true,
+        executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome'
+    });
+}
+
 async function getPdfBrowser() {
     if (pdfBrowser?.connected) return pdfBrowser;
     if (!pdfBrowserLaunch) {
-        pdfBrowserLaunch = puppeteer.launch({
-            headless: true,
-            executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
-            // same rendering flags as the audited CLI renders (build.cmd)
-            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu',
-                   '--disable-dev-shm-usage', '--disable-lcd-text', '--force-color-profile=srgb']
-        }).then(browser => {
+        pdfBrowserLaunch = launchPdfBrowser().then(browser => {
             pdfBrowser = browser;
             return browser;
         }).finally(() => {
@@ -1366,7 +1382,8 @@ app.post('/generate-pdf', async (req, res) => {
     const d = toTemplateFields(req.body || {});
     const { owner, attempt } = renderTokenScope(req.headers[RENDER_TOKEN_HEADER]);
     const key = pdfKey('birth', owner, attempt, d);
-    let phaseStarted = performance.now();
+    const started = performance.now();
+    let phaseStarted = started;
     const timings = [];
     const mark = name => {
         const now = performance.now();
@@ -1388,7 +1405,9 @@ app.post('/generate-pdf', async (req, res) => {
                 mark('chrome');
                 context = await browser.createBrowserContext();
                 const page = await context.newPage();
+                mark('page');
                 await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 15000 });
+                mark('html');
                 // address auto-fit script sesh hote dao (preview-e jothajoth dekha jay,
                 // PDF-eo same layout) — fit na holeo PDF generation ruk hobe na.
                 try { await page.waitForFunction('window.__fitDone === true', { timeout: 1000 }); } catch (_) {}
@@ -1417,6 +1436,9 @@ app.post('/generate-pdf', async (req, res) => {
         if (res.destroyed) return;
         if (!timings.length) mark('cache');
         const brnText = String(d.brn || '').trim();
+        if (performance.now() - started > 5000) {
+            console.warn('[birth-pdf] slow render', timings.join(', '));
+        }
         res.setHeader('Server-Timing', timings.join(', '));
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `attachment; filename=Certificate_${brnText || 'output'}.pdf`);

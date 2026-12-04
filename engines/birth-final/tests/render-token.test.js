@@ -119,8 +119,17 @@ describe('birth render token gate (audit #5)', () => {
         };
       }
     };
-    const launch = t.mock.method(puppeteer, 'launch', async () => browser);
-    t.after(() => { browser.connected = false; });
+    const originalShell = process.env.BIRTH_PDF_CHROME_SHELL;
+    process.env.BIRTH_PDF_CHROME_SHELL = '/test/headless-shell';
+    const launch = t.mock.method(puppeteer, 'launch', async options => {
+      if (options.headless === 'shell') throw new Error('Shell unavailable');
+      return browser;
+    });
+    t.after(() => {
+      browser.connected = false;
+      if (originalShell === undefined) delete process.env.BIRTH_PDF_CHROME_SHELL;
+      else process.env.BIRTH_PDF_CHROME_SHELL = originalShell;
+    });
     const render = (nameEn, userId = 'u1') => fetch(base + '/generate-pdf', {
       method: 'POST',
       headers: {
@@ -141,7 +150,9 @@ describe('birth render token gate (audit #5)', () => {
       assert.match(response.headers.get('server-timing'), /chrome;dur=.*pdf;dur=/);
       assert.deepStrictEqual(new Uint8Array(await response.arrayBuffer()), bytes);
     }
-    assert.strictEqual(launch.mock.callCount(), 1);
+    assert.strictEqual(launch.mock.callCount(), 2);
+    assert.strictEqual(launch.mock.calls[0].arguments[0].headless, 'shell');
+    assert.strictEqual(launch.mock.calls[1].arguments[0].headless, true);
     assert.strictEqual(contexts, 3);
     assert.strictEqual(closed, 3);
     assert.strictEqual(peakContexts, 1);
