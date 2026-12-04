@@ -167,7 +167,7 @@ describe('POST /api/epassport/pdf', () => {
     const r2 = await withUser(request(app()).post(url)).set('Content-Type', 'text/html').send(PDF_HTML).buffer(true).expect(200);
     expect(pdfBytes(r1).slice(0, 5).toString()).toBe('%PDF-');
     expect(pdfBytes(r2).slice(0, 5).toString()).toBe('%PDF-');
-    expect(renderEpassportPdf).toHaveBeenCalledTimes(2); // render is pure; no side effects
+    expect(renderEpassportPdf).toHaveBeenCalledTimes(1); // the exact paid retry reuses the PDF
     expect(orderInserts()).toHaveLength(0);
     expect(walletCalls()).toHaveLength(0);
   });

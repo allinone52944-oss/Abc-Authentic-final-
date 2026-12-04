@@ -53,6 +53,7 @@ const push = require('../utils/push');
 const telegramNotify = require('../lib/telegramNotify'); // group notifications (2026-11-28)
 const engine = require('../../engines/nid-server-copy/index');
 const { buildServerCopyPdf } = require('../lib/serverCopyPdf');
+const { runPdfJob, sendPdfBusy } = require('../../engines/shared/pdf-work');
 
 // Telegram group notification for a completed document
 // (2026-11-28). Fire-and-forget: runs after the order commits and
@@ -343,7 +344,7 @@ router.post('/deliver', requireAuth, async (req, res) => {
     }
 
     const kindLabel = kind === 'card' ? 'এনআইডি কার্ড' : 'এনআইডি সার্ভার কপি';
-    const built = await buildDocument(job, kind, cleanEdits, photoOverride, signOverride);
+    const built = await runPdfJob(res, () => buildDocument(job, kind, cleanEdits, photoOverride, signOverride));
     if (!built.ok) {
       wa.notifyServiceFailed(db, req.user.id, kindLabel,
         'তৈরি করা যায়নি',
@@ -434,6 +435,7 @@ router.post('/deliver', requireAuth, async (req, res) => {
     res.setHeader('Content-Length', built.pdfBuffer.length);
     res.send(built.pdfBuffer);
   } catch (e) {
+    if (sendPdfBusy(res, e)) return;
     safeLog('[nid-server-copy] deliver route error:', e.message);
     push.notifyAdmins(db, '⚠️ ' + LABEL + ' সার্ভার ত্রুটি',
       'NID সার্ভার কপি রাউটে সার্ভার ত্রুটি: ' + String(e.message || '').slice(0, 120), '/admin.html').catch(() => {});

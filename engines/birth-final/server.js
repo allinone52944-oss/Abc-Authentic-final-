@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
+const { runPdfJob, sendPdfBusy, pdfKey, getRecentPdf, rememberPdf, renderTokenScope } = require('../shared/pdf-work');
 const { spawn, spawnSync } = require('child_process');
 
 // AUDIT #5 (2026-11-05): engine-side render check. The backend
@@ -1341,7 +1342,6 @@ app.post('/api/preview', async (req, res) => {
 
 let pdfBrowser;
 let pdfBrowserLaunch;
-
 async function getPdfBrowser() {
     if (pdfBrowser?.connected) return pdfBrowser;
     if (!pdfBrowserLaunch) {
@@ -1364,7 +1364,8 @@ async function getPdfBrowser() {
 app.post('/generate-pdf', async (req, res) => {
     if (!requireRenderToken(req, res)) return;
     const d = toTemplateFields(req.body || {});
-    let context;
+    const { owner, attempt } = renderTokenScope(req.headers[RENDER_TOKEN_HEADER]);
+    const key = pdfKey('birth', owner, attempt, d);
     let phaseStarted = performance.now();
     const timings = [];
     const mark = name => {
@@ -1372,42 +1373,58 @@ app.post('/generate-pdf', async (req, res) => {
         timings.push(`${name};dur=${(now - phaseStarted).toFixed(1)}`);
         phaseStarted = now;
     };
+
     try {
-        const html = buildCertificateHtml(d, await buildAssets(d));
-        mark('assets');
-        const browser = await getPdfBrowser();
-        mark('chrome');
-        context = await browser.createBrowserContext();
-        const page = await context.newPage();
-        await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 15000 });
-        // address auto-fit script sesh hote dao (preview-e jothajoth dekha jay,
-        // PDF-eo same layout) — fit na holeo PDF generation ruk hobe na.
-        try { await page.waitForFunction('window.__fitDone === true', { timeout: 1000 }); } catch (_) {}
-        await page.evaluate(async () => {
-            await document.fonts.ready;
-            await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
+        let pdfBuffer = getRecentPdf(key);
+        if (!pdfBuffer) pdfBuffer = await runPdfJob(res, async () => {
+            mark('queue');
+            const cached = getRecentPdf(key);
+            if (cached) return cached;
+            let context;
+            try {
+                const html = buildCertificateHtml(d, await buildAssets(d));
+                mark('assets');
+                const browser = await getPdfBrowser();
+                mark('chrome');
+                context = await browser.createBrowserContext();
+                const page = await context.newPage();
+                await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 15000 });
+                // address auto-fit script sesh hote dao (preview-e jothajoth dekha jay,
+                // PDF-eo same layout) — fit na holeo PDF generation ruk hobe na.
+                try { await page.waitForFunction('window.__fitDone === true', { timeout: 1000 }); } catch (_) {}
+                await page.evaluate(async () => {
+                    await document.fonts.ready;
+                    await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
+                });
+                mark('layout');
+                // VECTOR PDF (preferCSSPageSize honours @page A4, margin 0) — same as
+                // the audited deliverable birth-certificate.pdf (486 KB). Text stays
+                // selectable + file stays small; the old 300 DPI raster embed made
+                // 3 MB PDFs.
+                const bytes = await page.pdf({
+                    printBackground: true,
+                    preferCSSPageSize: true,
+                    margin: { top: 0, right: 0, bottom: 0, left: 0 }
+                });
+                mark('pdf');
+                const output = Buffer.from(bytes);
+                rememberPdf(key, output);
+                return output;
+            } finally {
+                if (context) await context.close().catch(() => {});
+            }
         });
-        mark('layout');
-        // VECTOR PDF (preferCSSPageSize honours @page A4, margin 0) — same as
-        // the audited deliverable birth-certificate.pdf (486 KB). Text stays
-        // selectable + file stays small; the old 300 DPI raster embed made
-        // 3 MB PDFs.
-        const pdfBuffer = await page.pdf({
-            printBackground: true,
-            preferCSSPageSize: true,
-            margin: { top: 0, right: 0, bottom: 0, left: 0 }
-        });
-        mark('pdf');
+        if (res.destroyed) return;
+        if (!timings.length) mark('cache');
         const brnText = String(d.brn || '').trim();
         res.setHeader('Server-Timing', timings.join(', '));
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `attachment; filename=Certificate_${brnText || 'output'}.pdf`);
-        res.send(Buffer.from(pdfBuffer));
+        res.send(pdfBuffer);
     } catch (err) {
+        if (sendPdfBusy(res, err)) return;
         console.error('PDF generation error:', err);
-        res.status(500).json({ success: false, error: 'Failed to generate PDF' });
-    } finally {
-        if (context) await context.close().catch(() => {});
+        if (!res.destroyed) res.status(500).json({ success: false, error: 'Failed to generate PDF' });
     }
 });
 

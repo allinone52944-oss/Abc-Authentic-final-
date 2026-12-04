@@ -714,7 +714,7 @@
       if (PHOTO_STATE === 'changed') body.photo = PHOTO_DATA;
       else if (PHOTO_STATE === 'removed') body.photo = null;
       if (kind === 'card' && SIGN_STATE === 'changed') body.signature = SIGN_DATA;
-      const r = await ABC.api(API + '/deliver', { method: 'POST', body, timeout: 180000 });
+      const r = await ABC.api(API + '/deliver', { method: 'POST', body, timeout: 180000, retryNetwork: false });
       const ct = (r.headers.get('content-type') || '').toLowerCase();
       if (r.ok && ct.includes('application/pdf')) {
         const blob = await r.blob();

@@ -18,7 +18,11 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const http = require('node:http');
+const { EventEmitter } = require('node:events');
 const puppeteer = require('puppeteer').default;
+const { runPdfJob } = require('../../shared/pdf-work');
+const { forwardEngineRequest } = require('../../shared/forward-engine-request');
 
 const { app } = require('../server');
 const { mintRenderToken, RENDER_TOKEN_HEADER } = require('../../shared/render-token');
@@ -92,14 +96,16 @@ describe('birth render token gate (audit #5)', () => {
     assert.strictEqual(b.error, 'CHARGE_REQUIRED');
   });
 
-  it('shares Chrome across renders and closes each request context', async (t) => {
+  it('serializes different renders and reuses only the exact paid output', async (t) => {
     let contexts = 0;
     let closed = 0;
+    let peakContexts = 0;
     const bytes = new Uint8Array(Buffer.from('%PDF-1.7\n'));
     const browser = {
       connected: true,
       async createBrowserContext() {
         contexts++;
+        peakContexts = Math.max(peakContexts, contexts - closed);
         return {
           async newPage() {
             return {
@@ -115,16 +121,20 @@ describe('birth render token gate (audit #5)', () => {
     };
     const launch = t.mock.method(puppeteer, 'launch', async () => browser);
     t.after(() => { browser.connected = false; });
-    const render = () => fetch(base + '/generate-pdf', {
+    const render = (nameEn, userId = 'u1') => fetch(base + '/generate-pdf', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         [ENGINE_SECRET_HEADER]: ENGINE_SECRET,
-        [RENDER_TOKEN_HEADER]: mintRenderToken('birth', 'u1', 'att-1')
+        [RENDER_TOKEN_HEADER]: mintRenderToken('birth', userId, 'att-1')
       },
-      body: '{}'
+      body: JSON.stringify({ nameEn })
     });
-    const responses = await Promise.all([render(), render()]);
+    const first = await render('First');
+    const cached = await render('First');
+    assert.match(cached.headers.get('server-timing'), /^cache;dur=/);
+    await cached.arrayBuffer();
+    const responses = [first, ...await Promise.all([render('Second'), render('First', 'u2')])];
     for (const response of responses) {
       assert.strictEqual(response.status, 200);
       assert.strictEqual(response.headers.get('content-type'), 'application/pdf');
@@ -132,7 +142,55 @@ describe('birth render token gate (audit #5)', () => {
       assert.deepStrictEqual(new Uint8Array(await response.arrayBuffer()), bytes);
     }
     assert.strictEqual(launch.mock.callCount(), 1);
-    assert.strictEqual(contexts, 2);
-    assert.strictEqual(closed, 2);
+    assert.strictEqual(contexts, 3);
+    assert.strictEqual(closed, 3);
+    assert.strictEqual(peakContexts, 1);
+  });
+
+  it('bounds waiting jobs and removes a disconnected request', async () => {
+    let finish;
+    const first = runPdfJob(null, () => new Promise(resolve => { finish = resolve; }));
+    const disconnected = new EventEmitter();
+    const discarded = assert.rejects(
+      runPdfJob(disconnected, () => assert.fail('a disconnected job must not render')),
+      { code: 'PDF_BUSY' }
+    );
+    const next = runPdfJob(null, async () => 'next');
+    await assert.rejects(runPdfJob(null, () => assert.fail('the queue is full')), { code: 'PDF_BUSY' });
+    disconnected.emit('close');
+    await discarded;
+    finish();
+    await first;
+    assert.strictEqual(await next, 'next');
+  });
+
+  it('keeps the shared slot until an engine PDF proxy finishes', async (t) => {
+    let upstreamStarted;
+    const started = new Promise(resolve => { upstreamStarted = resolve; });
+    let finishUpstream;
+    const upstream = http.createServer((req, res) => {
+      req.resume();
+      finishUpstream = () => res.end('PDF response');
+      upstreamStarted();
+    });
+    await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+    const gateway = http.createServer((req, res) => {
+      forwardEngineRequest({
+        hostname: '127.0.0.1', port: upstream.address().port,
+        path: req.url, method: req.method
+      }, null, res, '/generate-pdf');
+    });
+    await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
+    t.after(() => { gateway.close(); upstream.close(); });
+
+    const pdf = fetch('http://127.0.0.1:' + gateway.address().port + '/generate-pdf/', { method: 'POST' });
+    await started;
+    let nextRan = false;
+    const next = runPdfJob(null, async () => { nextRan = true; });
+    assert.strictEqual(nextRan, false);
+    finishUpstream();
+    assert.strictEqual(await (await pdf).text(), 'PDF response');
+    await next;
+    assert.strictEqual(nextRan, true);
   });
 });

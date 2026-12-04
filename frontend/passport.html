@@ -1360,7 +1360,7 @@ function renderField(f,write=true){
     var ABCref = window.ABC;
     if (!ABCref || !ABCref.api) return Promise.resolve({ ok: false, message: 'সেবার সাথে সংযোগ করা যাচ্ছে না — পেজটি রিফ্রেশ করে আবার চেষ্টা করুন।' });
     var qs = 'passport_no=' + encodeURIComponent(passportNo) + '&idempotency_key=' + encodeURIComponent(idem);
-    return ABCref.api('/passport/pdf?' + qs, { method: 'POST', body: html, headers: { 'Content-Type': 'text/html;charset=utf-8' }, timeout: 60000 }).then(function(r){
+    return ABCref.api('/passport/pdf?' + qs, { method: 'POST', body: html, headers: { 'Content-Type': 'text/html;charset=utf-8' }, timeout: 75000, retryNetwork: false }).then(function(r){
         if (!r.ok) {
           return r.json().catch(function(){ return {}; }).then(function(d){
             if (r.status === 413) return { ok: false, message: (d && d.message) ? String(d.message) : 'ছবি অনেক বড় — ছোট ছবি দিয়ে আবার চেষ্টা করুন।' };

@@ -8,7 +8,7 @@
  * standalone server, so /api/bdris-engine/* returned 503 on a fresh deploy.
  * node_modules are auto-installed on first run.
  */
-const http = require('http');
+const { forwardEngineRequest } = require('../shared/forward-engine-request');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -94,13 +94,7 @@ function getApp() {
       method: req.method,
       headers
     };
-    const proxy = http.request(opts, (pres) => {
-      res.writeHead(pres.statusCode, pres.headers);
-      pres.pipe(res);
-    });
-    proxy.on('error', () => res.status(503).json({ success: false, error: 'Engine unavailable' }));
-    if (bodyData) proxy.write(bodyData);
-    proxy.end();
+    return forwardEngineRequest(opts, bodyData, res, '/generate-pdf');
   };
 }
 

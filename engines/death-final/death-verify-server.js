@@ -22,8 +22,10 @@ let CE; try { CE = require('../shared/cert-engine-standalone.js'); } catch (_) {
 // so a direct localhost hit on :3104 cannot render free. Standalone
 // copies without engines/shared/ fail CLOSED, never open.
 let verifyRenderToken = null;
+let pdfWork;
 let RENDER_TOKEN_HEADER = 'x-engine-render-token';
 try {
+  pdfWork = require('../shared/pdf-work');
   ({ verifyRenderToken, RENDER_TOKEN_HEADER } = require('../shared/render-token'));
 } catch (_) { /* no shared module: renders fail closed below */ }
 function requireRenderToken(req, res) {
@@ -1133,25 +1135,31 @@ async function routePdf(req, res) {
     let tmpHtml = null, tmpPdf = null, prof = null;
     try {
         const d = await readJson(req);
-        const html = buildDeathCertificateHtml(toTemplateFields(d), await buildAssets(d));
-        const rnd = crypto.randomBytes(6).toString('hex');
-        tmpHtml = path.join(require('os').tmpdir(), `dcert_${rnd}.html`);
-        tmpPdf = path.join(require('os').tmpdir(), `dcert_${rnd}.pdf`);
-        prof = path.join(require('os').tmpdir(), `dcert_prof_${rnd}`);
-        await fs.promises.writeFile(tmpHtml, html, 'utf8');
-        await execChrome(CHROME, [
-            '--headless', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
-            '--no-pdf-header-footer',
-            '--user-data-dir=' + prof,
-            '--print-to-pdf=' + tmpPdf,
-            pathToFileURL(tmpHtml).href,
-        ], {
-            windowsHide: true,
-            timeout: 45000,
-            killSignal: 'SIGKILL',
-            maxBuffer: 1024 * 1024,
-        });
-        const buf = await fs.promises.readFile(tmpPdf);
+        const { owner, attempt } = pdfWork.renderTokenScope(req.headers[RENDER_TOKEN_HEADER]);
+        const key = pdfWork.pdfKey('death', owner, attempt, d);
+        let buf = pdfWork.getRecentPdf(key);
+        if (!buf) {
+            const html = buildDeathCertificateHtml(toTemplateFields(d), await buildAssets(d));
+            const rnd = crypto.randomBytes(6).toString('hex');
+            tmpHtml = path.join(require('os').tmpdir(), `dcert_${rnd}.html`);
+            tmpPdf = path.join(require('os').tmpdir(), `dcert_${rnd}.pdf`);
+            prof = path.join(require('os').tmpdir(), `dcert_prof_${rnd}`);
+            await fs.promises.writeFile(tmpHtml, html, 'utf8');
+            await execChrome(CHROME, [
+                '--headless', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
+                '--no-pdf-header-footer',
+                '--user-data-dir=' + prof,
+                '--print-to-pdf=' + tmpPdf,
+                pathToFileURL(tmpHtml).href,
+            ], {
+                windowsHide: true,
+                timeout: 45000,
+                killSignal: 'SIGKILL',
+                maxBuffer: 1024 * 1024,
+            });
+            buf = await fs.promises.readFile(tmpPdf);
+            pdfWork.rememberPdf(key, buf);
+        }
         res.writeHead(200, {
             'Content-Type': 'application/pdf',
             'Content-Disposition': `attachment; filename=Death_Certificate_${String(d.brn || '').trim() || 'output'}.pdf`,

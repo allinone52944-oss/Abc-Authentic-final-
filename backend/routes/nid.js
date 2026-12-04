@@ -7,6 +7,7 @@
 // POST /api/nid-engine/build    (JSON { jobId, fields })   → application/pdf (atomic wallet debit)
 // ============================================================
 const express = require('express');
+const { runPdfJob, sendPdfBusy } = require('../../engines/shared/pdf-work');
 const { requireAuth } = require('../auth');
 const { safeLog, uploadMiddleware, safeJsonArray } = require('../security');
 const db = require('../db');
@@ -149,7 +150,7 @@ router.post('/build', requireAuth, async (req, res) => {
       }
     }
 
-    const r = await nidAdapter.buildCard(jobId, fields, images, req.user.id);
+    const r = await runPdfJob(res, () => nidAdapter.buildCard(jobId, fields, images, req.user.id));
     if (!r.ok) {
       const status = r.error === 'JOB_NOT_FOUND' ? 404 : r.error === 'NOT_YOUR_JOB' ? 403 : 422;
       // A real build failure (not a stale/foreign job id): the
@@ -268,6 +269,7 @@ router.post('/build', requireAuth, async (req, res) => {
     res.setHeader('Content-Length', r.pdfBuffer.length);
     res.send(r.pdfBuffer);
   } catch (e) {
+    if (sendPdfBusy(res, e)) return;
     safeLog('[nid-engine] build route error:', e.message);
     // Admin-only alert: at this layer the charge state is not
     // certain enough to word a customer message — an operator

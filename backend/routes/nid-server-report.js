@@ -46,6 +46,7 @@
 // fallback flow and is never wired into it.
 // ============================================================
 const express = require('express');
+const { runPdfJob, sendPdfBusy } = require('../../engines/shared/pdf-work');
 const crypto = require('crypto');
 const { requireAuth } = require('../auth');
 const { safeLog, uploadMiddleware } = require('../security');
@@ -327,7 +328,7 @@ router.post('/pdf', requireAuth, async (req, res) => {
       }
       images = [{ name: 'photo.png', dataUrl: photo }];
     }
-    const built = await adapter.buildReports(jobId, fields, images, req.user.id);
+    const built = await runPdfJob(res, () => adapter.buildReports(jobId, fields, images, req.user.id));
     if (!built.ok) {
       const status = built.error === 'JOB_NOT_FOUND' ? 404 : built.error === 'NOT_YOUR_JOB' ? 403 : 422;
       if (status === 422) {
@@ -356,6 +357,7 @@ router.post('/pdf', requireAuth, async (req, res) => {
     res.set('Content-Length', String(buf.length));
     return res.send(buf);
   } catch (e) {
+    if (sendPdfBusy(res, e)) return;
     safeLog('[nid-server-report] pdf error:', e.message);
     return res.status(500).json({ error: 'PDF_FAILED', message: 'PDF তৈরি করা যায়নি — আবার চেষ্টা করুন।' });
   }

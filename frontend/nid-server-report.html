@@ -814,8 +814,8 @@ function reportEngineJob(engineId, refNo, name, blob, fname, idem){
     fd.append('name', name || '');
     fd.append('idempotency_key', idem || (engineId + '-' + (refNo || Date.now())));
     var token = sessionStorage.getItem('abc_access_token') || '';
-    fetch('/api/engine-jobs', { method: 'POST', headers: { 'Authorization': 'Bearer ' + token }, body: fd }).catch(function(){});
-  }catch(e){}
+    return fetch('/api/engine-jobs', { method: 'POST', headers: { 'Authorization': 'Bearer ' + token }, body: fd }).then(r=>r.ok,()=>false);
+  }catch(e){return Promise.resolve(false);}
 }
 
 async function download(kind){
@@ -827,32 +827,39 @@ async function download(kind){
   busy(btnId,true,'তৈরি হচ্ছে…');
   try{
     const { jobId, fields, photo, idem } = confirmed;
-    const qs = 'kind=' + kind + '&idempotency_key=' + encodeURIComponent(idem);
-    const r=await ABC.api(API + '/pdf?'+qs,{
-      method:'POST',
-      timeout:120000,
-      body:{ jobId, fields, photo }
-    });
-    if(!r.ok){
-      const j=await r.json().catch(()=>({}));
-      if (r.status === 402 || j.error === 'NOT_PAID' || j.error === 'INSUFFICIENT_BALANCE') {
-        throw new Error(j.message || 'আগে Create করে চার্জ সম্পন্ন করুন, তারপর PDF ডাউনলোড হবে।');
+    const files = confirmed.pdfFiles ||= {};
+    let file = files[kind];
+    if (!file) {
+      const qs = 'kind=' + kind + '&idempotency_key=' + encodeURIComponent(idem);
+      const r=await ABC.api(API + '/pdf?'+qs,{
+        method:'POST',
+        timeout:120000,
+        retryNetwork:false,
+        body:{ jobId, fields, photo }
+      });
+      if(!r.ok){
+        const j=await r.json().catch(()=>({}));
+        if (r.status === 402 || j.error === 'NOT_PAID' || j.error === 'INSUFFICIENT_BALANCE') {
+          throw new Error(j.message || 'আগে Create করে চার্জ সম্পন্ন করুন, তারপর PDF ডাউনলোড হবে।');
+        }
+        if (r.status === 403 || j.error === 'SERVICE_ACCESS_DISABLED') {
+          throw new Error(j.message || 'এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।');
+        }
+        if (j.error === 'INVALID_PHOTO') {
+          throw new Error(j.message || 'ছবিটি পড়া যায়নি — অন্য ছবি দিয়ে আবার চেষ্টা করুন।');
+        }
+        throw new Error(j.message || (j.error==='JOB_NOT_FOUND'?'সেশন শেষ — আবার আপলোড করুন।':'PDF তৈরি ব্যর্থ।'));
       }
-      if (r.status === 403 || j.error === 'SERVICE_ACCESS_DISABLED') {
-        throw new Error(j.message || 'এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।');
-      }
-      if (j.error === 'INVALID_PHOTO') {
-        throw new Error(j.message || 'ছবিটি পড়া যায়নি — অন্য ছবি দিয়ে আবার চেষ্টা করুন।');
-      }
-      throw new Error(j.message || (j.error==='JOB_NOT_FOUND'?'সেশন শেষ — আবার আপলোড করুন।':'PDF তৈরি ব্যর্থ।'));
+      const ct = r.headers.get('Content-Type') || '';
+      if(!ct.includes('application/pdf')) throw new Error('PDF পাওয়া যায়নি — আবার চেষ্টা করুন।');
+      const blob = await r.blob();
+      if (S.confirmed !== confirmed) return;
+      const disposition = r.headers.get('Content-Disposition') || '';
+      const m = /filename="([^"]+)"/i.exec(disposition);
+      file = {blob, fname:m ? m[1] : ('report-' + kind + '.pdf'), saved:false, saving:false};
+      files[kind] = file;
     }
-    const ct = r.headers.get('Content-Type') || '';
-    if(!ct.includes('application/pdf')) throw new Error('PDF পাওয়া যায়নি — আবার চেষ্টা করুন।');
-    const blob = await r.blob();
-    if (S.confirmed !== confirmed) return;
-    const disposition = r.headers.get('Content-Disposition') || '';
-    const m = /filename="([^"]+)"/i.exec(disposition);
-    const fname = m ? m[1] : ('report-' + kind + '.pdf');
+    const { blob, fname } = file;
     // Open the finished PDF in a new tab (inside the tap gesture,
     // so it is not popup-blocked) and fall back to forced download
     // only if the viewer was blocked.
@@ -873,7 +880,13 @@ async function download(kind){
     frame.hidden = false;
     const nid = String((fields['National ID'] || '')).trim();
     const name = String((fields['Name(Bangla)'] || fields['Name(English)'] || '')).trim();
-    reportEngineJob('nid-server-report', nid, name, blob, fname, idem + '-' + kind);
+    if (!file.saved && !file.saving) {
+      file.saving = true;
+      reportEngineJob('nid-server-report', nid, name, blob, fname, idem + '-' + kind).then(saved => {
+        file.saved = saved;
+        file.saving = false;
+      });
+    }
     S.downloaded[kind] = true;
     globalThis.ServiceSuccess?.show(frame.parentElement, { action:'ফাইল দেখুন' });
     // Both files downloaded -> the next Create is a fresh paid one.

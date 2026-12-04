@@ -23,6 +23,7 @@
  */
 
 const express = require('express');
+const { runPdfJob, sendPdfBusy } = require('../../engines/shared/pdf-work');
 const { requireAuth } = require('../auth');
 const db = require('../db');
 const { safeLog, uploadMiddleware, safeJsonArray } = require('../security');
@@ -166,7 +167,7 @@ router.post('/build', requireAuth, async (req, res) => {
       }
     }
 
-    const built = await adapter.buildCard(jobId, fields, images, req.user.id);
+    const built = await runPdfJob(res, () => adapter.buildCard(jobId, fields, images, req.user.id));
     if (!built.ok) {
       const status = built.error === 'JOB_NOT_FOUND' ? 404 : built.error === 'NOT_YOUR_JOB' ? 403 : 422;
       // A real build failure (not a stale/foreign job id): the
@@ -286,6 +287,7 @@ router.post('/build', requireAuth, async (req, res) => {
     res.setHeader('Content-Length', built.pdfBuffer.length);
     res.send(built.pdfBuffer);
   } catch (e) {
+    if (sendPdfBusy(res, e)) return;
     safeLog('[nid-smart-card] build route error:', e.message);
     // Admin-only alert: at this layer the charge state is not
     // certain enough to word a customer message — an operator

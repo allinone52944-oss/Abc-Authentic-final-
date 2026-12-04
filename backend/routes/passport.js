@@ -58,6 +58,7 @@ const db = require('../db');
 const serviceCredits = require('../lib/serviceCredits');
 const { renderPassportPdf } = require('../lib/passportPdf');
 const { isCompletePdf } = require('../lib/pdfResponse');
+const { runPdfJob, sendPdfBusy, pdfKey, getRecentPdf, rememberPdf } = require('../../engines/shared/pdf-work');
 const wa = require('../utils/whatsapp');
 const push = require('../utils/push');
 const { alertMissingPrice } = require('../lib/missingPriceAlert');
@@ -266,9 +267,17 @@ router.post('/pdf',
       }
       let pdf;
       try {
-        pdf = await renderPassportPdf(html);
-        if (!isCompletePdf(pdf)) throw new Error('Incomplete PDF data');
+        const key = pdfKey(ENGINE_ID, req.user.id, [idem, passportNo], html);
+        pdf = getRecentPdf(key) || await runPdfJob(res, async () => {
+          const cached = getRecentPdf(key);
+          if (cached) return cached;
+          const output = await renderPassportPdf(html);
+          if (!isCompletePdf(output)) throw new Error('Incomplete PDF data');
+          rememberPdf(key, output);
+          return output;
+        });
       } catch (e) {
+        if (sendPdfBusy(res, e)) return;
         safeLog('[passport] pdf render error:', e.message);
         return res.status(500).json({ error: 'PDF_FAILED', message: 'PDF তৈরি করা যায়নি — আবার চেষ্টা করুন।' });
       }

@@ -353,7 +353,7 @@ async function loadPrice(){
     if (el) el.textContent = 'সেবা চার্জ লোড করা যায়নি';
   }
 }
-const S={sessionId:null,brn:'',dob:'',record:null,pdfBlob:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false};
+const S={sessionId:null,brn:'',dob:'',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false};
 const recordFields=[
   ['office1','অফিসের নাম'],['office2','অফিসের ঠিকানা'],
   ['brn','জন্ম নিবন্ধন নম্বর'],['nameBn','নাম (বাংলা)'],['nameEn','নাম (ইংরেজি)'],
@@ -611,6 +611,7 @@ async function step2(){
     receivedRecord=true;
     S.verifyUnconfirmed=false;
     S.record=j.data;
+    S.pdf=null;
     fillRecordFields(S.record);
     closeCaptcha();
     showOk('যাচাই করা তথ্য পাওয়া গেছে। সেবা চার্জ কাটা হয়েছে।');hideFailReceipt();
@@ -668,25 +669,45 @@ function reportEngineJob(engineId, refNo, name, blob, fname){
     fd.append('name', name||'');
     fd.append('idempotency_key', engineId+'-'+(S.sessionId||refNo||Date.now()));
     const token=sessionStorage.getItem('abc_access_token')||'';
-    fetch('/api/engine-jobs',{method:'POST',headers:{'Authorization':'Bearer '+token},body:fd}).catch(()=>{});
-  }catch(e){}
+    return fetch('/api/engine-jobs',{method:'POST',headers:{'Authorization':'Bearer '+token},body:fd}).then(r=>r.ok,()=>false);
+  }catch(e){return Promise.resolve(false);}
 }
 async function dlPdf(){
+  if(!S.record||document.getElementById('b4').disabled)return;
   busy('b4',true,'PDF তৈরি হচ্ছে…');
   try{
-    const r=await ABC.api(API+'/generate-pdf',{method:'POST',body:Object.assign({},S.record,{idempotency_key:S.attemptKey}),timeout:60000});
-    if(r.status===402){let m='চার্জ সম্পন্ন হয়নি — আবার যাচাই করুন।';try{const ej=await r.json();m=ej.message||ej.error||m;}catch(e2){}throw new Error(m);}
-    if(!r.ok)throw new Error('PDF তৈরি ব্যর্থ');
-    const blob=await r.blob();
+    const body=Object.assign({},S.record,{idempotency_key:S.attemptKey});
+    const key=JSON.stringify(body);
+    let pdf=S.pdf;
+    if(!pdf||pdf.key!==key){
+      const r=await ABC.api(API+'/generate-pdf',{method:'POST',body,timeout:75000,retryNetwork:false});
+      if(!r.ok){
+        const error=await r.json().catch(()=>({}));
+        if(error.error==='PDF_BUSY'){showErr(error.message);return;}
+        throw new Error(error.message||(r.status===402?'চার্জ সম্পন্ন হয়নি — আবার যাচাই করুন।':'PDF তৈরি ব্যর্থ।'));
+      }
+      if(!(r.headers.get('content-type')||'').includes('application/pdf'))throw new Error('PDF পাওয়া যায়নি।');
+      pdf={key,blob:await r.blob(),saved:false,saving:false};
+      S.pdf=pdf;
+    }
+    const filename='Certificate_'+S.brn+'.pdf';
     const a=document.createElement('a');
-    a.href=URL.createObjectURL(blob);
-    a.download='Certificate_'+S.brn+'.pdf';
+    const url=URL.createObjectURL(pdf.blob);
+    a.href=url;
+    a.download=filename;
     document.body.appendChild(a);a.click();a.remove();
-    reportEngineJob('birth-final', S.brn, (S.record&&(S.record.nameEn||S.record.nameBn))||'', blob, 'Certificate_'+S.brn+'.pdf');
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    if(!pdf.saved&&!pdf.saving){
+      pdf.saving=true;
+      reportEngineJob('birth-final',S.brn,S.record.nameEn||S.record.nameBn||'',pdf.blob,filename).then(saved=>{
+        pdf.saved=saved;
+        pdf.saving=false;
+      });
+    }
     showOk('PDF ডাউনলোড শুরু হয়েছে ✓');
-    globalThis.ServiceSuccess?.show(document.getElementById('w4'), { message:'আপনার PDF তৈরি হয়েছে।' });
-  }catch(e){showErr(e.message||'PDF ব্যর্থ।');reportEngineFailure('birth-final', S.brn, 'সনদ তৈরি ব্যর্থ');}
-  busy('b4',false);
+    globalThis.ServiceSuccess?.show(document.getElementById('w4'), {message:'আপনার PDF তৈরি হয়েছে।'});
+  }catch(e){showErr(e.message||'PDF ব্যর্থ।');reportEngineFailure('birth-final',S.brn,'সনদ তৈরি ব্যর্থ');}
+  finally{busy('b4',false);}
 }
 renderRecordFields();
 syncVerificationControls();
