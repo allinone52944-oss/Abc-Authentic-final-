@@ -263,6 +263,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
           const raw = prev.rows[0].data;
           prevData = typeof raw === 'string' ? JSON.parse(raw) : (raw || {});
         } catch (e) { prevData = {}; }
+        let chargeUncertain = false;
         let replayMsg = 'যাচাই সফল হয়নি — কোনো টাকা কাটা হয়নি।';
         if (prevData.charge_failed_after_gateway) {
           replayMsg = 'গেটওয়েতে যাচাই সফল হয়েছিল, কিন্তু ওয়ালেট চার্জ কাটা যায়নি — এই QR এখন ব্যবহৃত, নতুন QR দিয়ে চেষ্টা করুন বা সাপোর্টে জানান।';
@@ -271,14 +272,16 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
           // the retry replays this instead of re-entering the
           // gateway. The message says the gateway failed (not that
           // the photo mismatched) and points at a fresh attempt.
-          replayMsg = 'যাচাই সার্ভারে সমস্যা হয়েছিল — কোনো টাকা কাটা হয়নি। নতুন করে চেষ্টা করুন।';
+          chargeUncertain = prevData.charge_uncertain === true;
+          replayMsg = chargeUncertain ? 'যাচাই সার্ভারে সমস্যা হয়েছিল। চার্জের অবস্থা নিশ্চিত করা যায়নি।'
+            : 'যাচাই সার্ভারে সমস্যা হয়েছিল — কোনো টাকা কাটা হয়নি। নতুন করে চেষ্টা করুন।';
         } else if (prevData.reason) {
           replayMsg = 'যাচাই সফল হয়নি: ' + failureReasonBn(prevData.reason) + ' — কোনো টাকা কাটা হয়নি।';
         }
         return res.status(422).json({
           error: 'NOT_VERIFIED', verified: false, duplicate: true,
           message: replayMsg,
-          charged: 0,
+          charged: chargeUncertain ? null : 0,
           orderId: prev.rows[0].id,
           receipt: receiptUrl,
         });
@@ -384,28 +387,34 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       // Bug-hunt F1 — record the failed outcome too, so a
       // same-key retry replays it instead of re-entering the
       // gateway with a released hold behind it.
-      if (held) await releaseHoldBestEffort(req.user.id, serviceId, ref);
+      const released = !held || await releaseHoldBestEffort(req.user.id, serviceId, ref);
       const orderId = await recordFailedOrder(req.user.id, serviceId, idem, {
         subject_ref: subjectRef || null, verified: false, gateway_error: true,
+        charge_uncertain: !released,
         reason: String(e.message || '').slice(0, 200), gateway_charged: 0,
       });
       safeLog('[qr-verify] gateway error for user', req.user.id, ':', e.message);
       return res.status(502).json({
         error: 'GATEWAY_ERROR',
-        message: 'যাচাই সার্ভারে সমস্যা হয়েছে — কোনো টাকা কাটা হয়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+        charged: released ? 0 : null,
+        message: released ? 'যাচাই সার্ভার সাময়িকভাবে সাড়া দিচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।'
+          : 'যাচাই সার্ভারে সমস্যা হয়েছে। টাকা ফেরতের অবস্থা নিশ্চিত করা যায়নি।',
         orderId,
       });
     }
     if (!result.ok) {
-      if (held) await releaseHoldBestEffort(req.user.id, serviceId, ref);
+      const released = !held || await releaseHoldBestEffort(req.user.id, serviceId, ref);
       const orderId = await recordFailedOrder(req.user.id, serviceId, idem, {
         subject_ref: subjectRef || null, verified: false, gateway_error: true,
+        charge_uncertain: !released,
         reason: String(result.error || '').slice(0, 200), gateway_charged: 0,
       });
       safeLog('[qr-verify] gateway error for user', req.user.id, ':', result.error);
       return res.status(502).json({
         error: 'GATEWAY_ERROR',
-        message: 'যাচাই সার্ভারে সমস্যা হয়েছে — কোনো টাকা কাটা হয়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+        charged: released ? 0 : null,
+        message: released ? 'যাচাই সার্ভার সাময়িকভাবে সাড়া দিচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।'
+          : 'যাচাই সার্ভারে সমস্যা হয়েছে। টাকা ফেরতের অবস্থা নিশ্চিত করা যায়নি।',
         orderId,
       });
     }
@@ -583,11 +592,13 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       // No order row: release the hold, so the failure is
       // money-neutral too (audit #9) — the old code left the
       // charge in place with a 500 and nothing in History.
-      if (held) await releaseHoldBestEffort(req.user.id, serviceId, ref);
-      safeLog('[qr-verify] ORDER RECORD FAILED after charge (user', req.user.id, 'ref', ref, ') — hold released, no order row');
+      const released = !held || await releaseHoldBestEffort(req.user.id, serviceId, ref);
+      safeLog('[qr-verify] ORDER RECORD FAILED after charge (user', req.user.id, 'ref', ref, ') — hold release confirmed:', released);
       return res.status(500).json({
         error: 'ORDER_RECORD_FAILED',
-        message: 'রেকর্ড তৈরি হয়নি — টাকা ফেরত দেওয়া হয়েছে। আবার চেষ্টা করুন, আর সমস্যা থাকলে সাপোর্টে জানান।',
+        charged: released ? 0 : null,
+        message: released ? 'রেকর্ড তৈরি হয়নি। এই চেষ্টায় কোনো চার্জ নেই।'
+          : 'রেকর্ড তৈরি হয়নি। টাকা ফেরতের অবস্থা নিশ্চিত করা যায়নি।',
       });
     }
 

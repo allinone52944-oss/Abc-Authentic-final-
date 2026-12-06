@@ -259,7 +259,7 @@ describe('POST /api/qr-verify/verify — gateway outcomes', () => {
     ]));
     adapter.verify.mockResolvedValue({ ok: false, error: 'GATEWAY_UNREACHABLE: timeout' });
     const r = await postVerify(request(app())).expect(502);
-    expect(r.body.error).toBe('GATEWAY_ERROR');
+    expect(r.body).toMatchObject({ error: 'GATEWAY_ERROR', charged: 0 });
     expect(r.body.orderId).toBe('oT1');
     // Bug-hunt F1 — the failed outcome is recorded, so a retry
     // replays it instead of re-entering the gateway with a
@@ -289,7 +289,7 @@ describe('POST /api/qr-verify/verify — gateway outcomes', () => {
     ]));
     adapter.verify.mockRejectedValue(new Error('connect timeout'));
     const r = await postVerify(request(app()), { idem: 'idem-throw' }).expect(502);
-    expect(r.body.error).toBe('GATEWAY_ERROR');
+    expect(r.body).toMatchObject({ error: 'GATEWAY_ERROR', charged: 0 });
     expect(r.body.orderId).toBe('oT2');
     expect(failedData).toMatchObject({ verified: false, gateway_error: true });
     expect(ledger.state.movements.reduce((s, m) => s + m.amount, 0)).toBe(0);
