@@ -374,6 +374,8 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       }
     }
 
+    // Return a dependency failure without an edge-generated 502 page
+    // replacing the wallet outcome JSON.
     let result;
     try {
       result = await adapter.verify({
@@ -394,7 +396,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
         reason: String(e.message || '').slice(0, 200), gateway_charged: 0,
       });
       safeLog('[qr-verify] gateway error for user', req.user.id, ':', e.message);
-      return res.status(502).json({
+      return res.status(424).json({
         error: 'GATEWAY_ERROR',
         charged: released ? 0 : null,
         message: released ? 'যাচাই সার্ভার সাময়িকভাবে সাড়া দিচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।'
@@ -410,7 +412,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
         reason: String(result.error || '').slice(0, 200), gateway_charged: 0,
       });
       safeLog('[qr-verify] gateway error for user', req.user.id, ':', result.error);
-      return res.status(502).json({
+      return res.status(424).json({
         error: 'GATEWAY_ERROR',
         charged: released ? 0 : null,
         message: released ? 'যাচাই সার্ভার সাময়িকভাবে সাড়া দিচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।'

@@ -251,14 +251,14 @@ describe('POST /api/qr-verify/verify — guards before any gateway call', () => 
 });
 
 describe('POST /api/qr-verify/verify — gateway outcomes', () => {
-  test('gateway error (ok:false) → 502 + failed order recorded, same-key retry replays it (no second gateway call)', async () => {
+  test('gateway error (ok:false) → 424 + failed order recorded, same-key retry replays it (no second gateway call)', async () => {
     const ledger = holdLedger({ ref: 'qr-verify-idem-1', price: 50 });
     let failedData = null;
     db.__routeQuery(holdRoutes(ledger, [
       ['INSERT INTO orders', (text, params) => { failedData = JSON.parse(params[2]); return { rows: [{ id: 'oT1' }] }; }],
     ]));
     adapter.verify.mockResolvedValue({ ok: false, error: 'GATEWAY_UNREACHABLE: timeout' });
-    const r = await postVerify(request(app())).expect(502);
+    const r = await postVerify(request(app())).expect(424);
     expect(r.body).toMatchObject({ error: 'GATEWAY_ERROR', charged: 0 });
     expect(r.body.orderId).toBe('oT1');
     // Bug-hunt F1 — the failed outcome is recorded, so a retry
@@ -281,14 +281,14 @@ describe('POST /api/qr-verify/verify — gateway outcomes', () => {
     expect(adapter.verify).toHaveBeenCalledTimes(1);
   });
 
-  test('gateway transport throw → 502 + failed order recorded, same-key retry replays it', async () => {
+  test('gateway transport throw → 424 + failed order recorded, same-key retry replays it', async () => {
     const ledger = holdLedger({ ref: 'qr-verify-idem-throw', price: 50 });
     let failedData = null;
     db.__routeQuery(holdRoutes(ledger, [
       ['INSERT INTO orders', (text, params) => { failedData = JSON.parse(params[2]); return { rows: [{ id: 'oT2' }] }; }],
     ]));
     adapter.verify.mockRejectedValue(new Error('connect timeout'));
-    const r = await postVerify(request(app()), { idem: 'idem-throw' }).expect(502);
+    const r = await postVerify(request(app()), { idem: 'idem-throw' }).expect(424);
     expect(r.body).toMatchObject({ error: 'GATEWAY_ERROR', charged: 0 });
     expect(r.body.orderId).toBe('oT2');
     expect(failedData).toMatchObject({ verified: false, gateway_error: true });
