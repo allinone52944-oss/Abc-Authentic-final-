@@ -1,8 +1,22 @@
 <!DOCTYPE html>
-<html lang="bn">
+<html lang="bn" data-dashboard-auth="pending">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>
+  try {
+    if (!sessionStorage.getItem('abc_access_token') && !localStorage.getItem('abc_refresh_token')) {
+      location.replace('/login.html?next=' + encodeURIComponent(location.pathname + location.search));
+    }
+  } catch (error) {
+    // Leave session verification to the account request if storage is unavailable.
+  }
+</script>
+<style>
+  html[data-dashboard-auth] body > :not(#dashboardAuthStatus) { display: none !important; }
+  #dashboardAuthStatus { max-width: 32rem; margin: 2rem auto; padding: 1rem; }
+  #dashboardAuthStatus[hidden] { display: none !important; }
+</style>
 <link rel="manifest" href="/manifest.json">
 <link rel="stylesheet" href="/fonts/hind-siliguri.css?v=1">
 <link rel="stylesheet" href="/css/premium.css?v=20261110-1">
@@ -1034,6 +1048,11 @@
 <script src="/js/sidebar-nav.js?v=20261202-3" defer></script>
 </head>
 <body class="has-tabbar flagship-dashboard">
+<div id="dashboardAuthStatus" class="dashboard-load-status" role="status">
+  <p id="dashboardAuthMessage">লগইন যাচাই হচ্ছে…</p>
+  <button id="dashboardAuthRetry" type="button" onclick="init()" hidden>আবার চেষ্টা করুন</button>
+  <noscript><a href="/login.html">লগইন পেজে যান</a></noscript>
+</div>
 
 <!-- ==========================================================
      DESKTOP LAYOUT
@@ -1087,7 +1106,6 @@
       </div>
     </div>
 
-    <div class="dashboard-load-status" hidden></div>
 
     <!-- Banner Strip (Desktop) -->
     <div class="bn-strip" id="bnStrip" style="display:none;"></div>
@@ -1268,7 +1286,6 @@
     </div>
   </div>
 
-  <div class="dashboard-load-status" hidden></div>
 
   <!-- Mobile wallet -->
   <div class="m-bal">
@@ -1692,41 +1709,31 @@ let dashboardLoading = false;
 async function init() {
   if (dashboardLoading) return;
   dashboardLoading = true;
-  const statusBoxes = document.querySelectorAll('.dashboard-load-status');
-  for (const box of statusBoxes) {
-    const retry = box.querySelector('button');
-    if (retry) {
-      retry.disabled = true;
-      retry.textContent = 'চেষ্টা চলছে…';
-    }
-  }
+  const authStatus = document.getElementById('dashboardAuthStatus');
+  const authMessage = document.getElementById('dashboardAuthMessage');
+  const retry = document.getElementById('dashboardAuthRetry');
+  authMessage.textContent = 'লগইন যাচাই হচ্ছে…';
+  retry.hidden = true;
 
   let user;
   try {
     const r = await ABC.api('/auth/me');
     if (r.status === 401) {
-      location.href = '/login.html?next=' + encodeURIComponent(location.pathname + location.search);
+      location.replace('/login.html?next=' + encodeURIComponent(location.pathname + location.search));
       return;
     }
     if (!r.ok) throw new Error('Dashboard account unavailable');
     ({ user } = await r.json());
     if (!user) throw new Error('Dashboard account missing');
   } catch (_) {
-    for (const box of statusBoxes) {
-      const retry = box.querySelector('button');
-      if (retry) {
-        retry.disabled = false;
-        retry.textContent = 'আবার চেষ্টা করুন';
-      } else {
-        box.innerHTML = '<p role="alert">ড্যাশবোর্ড লোড করা যায়নি।</p><button type="button" onclick="init()">আবার চেষ্টা করুন</button>';
-      }
-      box.hidden = false;
-    }
+    authMessage.textContent = 'লগইন যাচাই করা যায়নি।';
+    retry.hidden = false;
     return;
   } finally {
     dashboardLoading = false;
   }
-  for (const box of statusBoxes) box.hidden = true;
+  authStatus.hidden = true;
+  document.documentElement.removeAttribute('data-dashboard-auth');
   window._user = user;
   _userBal = user.balance || 0;
 
