@@ -78,6 +78,7 @@ function mockQueries({ services = serviceFixture(), balance = 100, acquired = tr
         status: order.status,
         price: order.price,
         paid_failure: order.data.auto_nid_paid_failure === true,
+        pdf_failed: order.data.auto_nid_pdf_failed === true,
         charge_uncertain: Boolean(order.data.auto_nid_uncertain_subject),
         uncertain_subject: order.data.auto_nid_uncertain_subject || order.data.auto_nid_paid_subject,
         user: order.user,
@@ -169,24 +170,33 @@ test('an ambiguous provider timeout records a zero-cost attempt and blocks a fre
   expect(readOrderInsert(inserts()[0])).toMatchObject({ price: 0, status: 'failed', documents: [] });
 });
 
-test('confirmed Premium debit with a broken PDF blocks another lookup for the same subject', async () => {
-  buildAutoNidReportPdf.mockRejectedValueOnce(new Error('PDF renderer failed'));
-  await postLookup(premiumLookup).expect(422);
-  const result = await postLookup({
-    idempotencyKey: '911dc623-2361-4100-b24e-e845e9d5f1dd',
-  }).expect(409);
-  expect(result.body).toEqual({ error: 'PREVIOUS_PAID_REPORT_FAILURE', orderId });
+test.each(products)('%s blocks another lookup without charging when both PDF attempts fail', async (type, _, price) => {
+  buildAutoNidReportPdf.mockRejectedValueOnce(new Error('PDF renderer failed'))
+    .mockResolvedValueOnce(pdf.subarray(0, pdf.length - 30));
+  const input = { type, price, acceptPremiumChargeOnLookup: type === 'premium' };
+  const failure = { error: 'PDF_GENERATION_FAILED', orderId };
+  await postLookup(input).expect(424, failure);
+  await postLookup(input).expect(424, failure);
+  await postLookup({ idempotencyKey: '911dc623-2361-4100-b24e-e845e9d5f1dd' }).expect(409, failure);
   expect(lookupBdxNid).toHaveBeenCalledTimes(1);
-  expect(payForService).toHaveBeenCalledTimes(1);
+  expect(buildAutoNidReportPdf).toHaveBeenCalledTimes(2);
+  expect(payForService).not.toHaveBeenCalled();
+  expect(inserts()).toHaveLength(1);
+  expect(readOrderInsert(inserts()[0])).toMatchObject({ status: 'failed', price: 0, documents: [] });
 });
 
-test('a truncated renderer result never becomes a completed report or download link', async () => {
+test.each(products)('%s recovers a broken PDF from the same record and charges once', async (type, _, price, label) => {
   buildAutoNidReportPdf.mockResolvedValueOnce(pdf.subarray(0, pdf.length - 30));
-  const result = await postLookup(premiumLookup).expect(422);
-  expect(result.body.error).toBe('PREMIUM_CHARGED_NO_REPORT');
-  expect(result.body.downloadUrl).toBeUndefined();
-  expect(inserts()).toHaveLength(1);
-  expect(readOrderInsert(inserts()[0])).toMatchObject({ status: 'failed', documents: [] });
+  const input = { type, price, acceptPremiumChargeOnLookup: type === 'premium' };
+  const result = await postLookup(input).expect(200);
+  await postLookup(input).expect(200, result.body);
+  expect(result.body.downloadUrl).toBeTruthy();
+  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
+  expect(buildAutoNidReportPdf).toHaveBeenCalledTimes(2);
+  expect(buildAutoNidReportPdf).toHaveBeenNthCalledWith(2, { type, label, record: syntheticRecord, useBasicLayout: true });
+  expect(payForService).toHaveBeenCalledTimes(1);
+  expect(payForService).toHaveBeenCalledWith(db.__client, expect.objectContaining({ amount: price }));
+  expect(decryptReport(storageKey(), orderId, inserts()[1][1][3])).toEqual(pdf);
 });
 
 test.each(products)('%s generates one private report and pays only its quoted price', async (type, _, price, label) => {
@@ -364,52 +374,18 @@ test.each([
   expect(inserts()).toEqual([]);
 });
 
-test.each(['record_not_found', 'provider_unavailable'])('confirmed provider debit with %s pays once, stays private and replays without a PDF', async (code) => {
-  lookupBdxNid.mockRejectedValueOnce(Object.assign(new Error('Mock sensitive details'), { code, providerCharged: true }));
-  const first = await postLookup(premiumLookup).expect(422, {
-    error: 'PREMIUM_CHARGED_NO_REPORT', orderId, chargedAmount: 85,
-  });
-  await postLookup(premiumLookup).expect(422, first.body);
-  await postLookup({ ...premiumLookup, dob: '2000-02-28' }).expect(409, { error: 'IDEMPOTENCY_CONFLICT' });
+test.each(products)('%s does not charge when provider debits without returning verified data', async (type, _, price) => {
+  lookupBdxNid.mockRejectedValueOnce(Object.assign(new Error('Mock provider error'), {
+    code: 'provider_unavailable', providerCharged: true,
+  }));
+  const input = { type, price, acceptPremiumChargeOnLookup: type === 'premium' };
+  await postLookup(input).expect(424, { error: 'PROVIDER_RESPONSE_UNCONFIRMED', orderId });
+  await postLookup(input).expect(409, { error: 'PROVIDER_CHARGE_UNCERTAIN', orderId });
   expect(lookupBdxNid).toHaveBeenCalledTimes(1);
   expect(buildAutoNidReportPdf).not.toHaveBeenCalled();
-  expect(payForService).toHaveBeenCalledTimes(1);
-  expect(payForService).toHaveBeenCalledWith(db.__client, expect.objectContaining({ amount: 85, serviceId: 'service-premium' }));
-  const orderInserts = inserts();
-  expect(orderInserts).toHaveLength(1);
-  expect(readOrderInsert(orderInserts[0])).toEqual({
-    user: userId, service: 'service-premium', status: 'failed', price: 85,
-    key: 'nid-auto-server-copy:' + idempotencyKey,
-    documents: [],
-    data: {
-      auto_nid_type: 'premium',
-      auto_nid_paid_failure: true,
-      auto_nid_paid_subject: fingerprint(storageKey(), userId, {
-        ...lookup, type: 'uncertain-provider-debit', price: 0,
-      }),
-      auto_nid_request_hash: fingerprint(storageKey(), userId, { ...lookup, ...premiumLookup }),
-    },
-  });
-});
-
-test('PDF generation failure after verified Premium data remains a single paid failed order', async () => {
-  buildAutoNidReportPdf.mockRejectedValueOnce(new Error('Mock PDF failure'));
-  const first = await postLookup(premiumLookup).expect(422, {
-    error: 'PREMIUM_CHARGED_NO_REPORT', orderId, chargedAmount: 85,
-  });
-  await postLookup(premiumLookup).expect(422, first.body);
-  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
-  expect(buildAutoNidReportPdf).toHaveBeenCalledTimes(1);
-  expect(payForService).toHaveBeenCalledTimes(1);
-  expect(inserts()).toHaveLength(1);
-  expect(readOrderInsert(inserts()[0])).toMatchObject({ status: 'failed', price: 85, documents: [] });
-});
-
-test('PDF generation failure creates no delivery and charges nothing', async () => {
-  buildAutoNidReportPdf.mockRejectedValueOnce(new Error('Mock PDF failure'));
-  await postLookup().expect(500, { error: 'LOOKUP_FAILED' });
   expect(payForService).not.toHaveBeenCalled();
-  expect(inserts()).toEqual([]);
+  expect(inserts()).toHaveLength(1);
+  expect(readOrderInsert(inserts()[0])).toMatchObject({ status: 'failed', price: 0, documents: [] });
 });
 
 test('same lookup replays after closure, while a different request with the same key conflicts', async () => {

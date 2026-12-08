@@ -8,6 +8,7 @@ const { availableFor, payForService } = require('../lib/serviceCredits');
 const { lookupBdxNid } = require('../lib/bdxNidClient');
 const { buildAutoNidReportPdf } = require('../lib/autoNidReportPdf');
 const { isCompletePdf } = require('../lib/pdfResponse');
+const { PDFDocument } = require('pdf-lib');
 const { storageKey, fingerprint, encryptReport } = require('../lib/autoNidReportStore');
 const { products, engineIds } = require('../lib/autoNidProducts');
 const telegramNotify = require('../lib/telegramNotify'); // group notifications (2026-11-28)
@@ -125,39 +126,48 @@ const paidFailure = (orderId, price, refunded = false) => ({
   },
 });
 
-async function settlePurchase(client, userId, lookup, option, { hash, key, pdf, addressLimited, subjectHash }) {
+async function settlePurchase(client, userId, lookup, option, { hash, key, pdf, addressLimited }) {
   const filename = 'nid-' + lookup.type + '-report.pdf';
-  const documents = pdf
-    ? [{ type: 'delivery', filename, originalname: filename, uploaded_by: 'admin', storage: 'auto-nid-report' }]
-    : [];
+  const documents = [{ type: 'delivery', filename, originalname: filename, uploaded_by: 'admin', storage: 'auto-nid-report' }];
   const data = { auto_nid_type: lookup.type };
-  if (addressLimited && pdf) data.auto_nid_address_limited = true;
-  if (!pdf) {
-    data.auto_nid_paid_failure = true;
-    data.auto_nid_request_hash = hash;
-    data.auto_nid_paid_subject = subjectHash;
-  }
+  if (addressLimited) data.auto_nid_address_limited = true;
   const { rows: [order] } = await client.query(
     `INSERT INTO orders (user_id, service_id, status, data, price, idempotency_key, documents)
        VALUES ($1, $2, $7, $3, $4, $5, $6) RETURNING id`,
-    [userId, option.serviceId, JSON.stringify(data), option.price, lookup.key, JSON.stringify(documents),
-      pdf ? 'completed' : 'failed']
+    [userId, option.serviceId, JSON.stringify(data), option.price, lookup.key, JSON.stringify(documents), 'completed']
   );
-  if (pdf) {
-    await client.query(
-      'INSERT INTO auto_nid_reports (order_id, request_hash, filename, encrypted_pdf) VALUES ($1, $2, $3, $4)',
-      [order.id, hash, filename, encryptReport(key, order.id, pdf)]
-    );
-  }
+  await client.query(
+    'INSERT INTO auto_nid_reports (order_id, request_hash, filename, encrypted_pdf) VALUES ($1, $2, $3, $4)',
+    [order.id, hash, filename, encryptReport(key, order.id, pdf)]
+  );
   await payForService(client, {
     userId, serviceId: option.serviceId, amount: option.price, ref: 'order-' + lookup.key + '-' + userId,
   });
-  // Fresh charge only: the replay branch in deliver() returns
-  // accepted()/paidFailure() directly, with no fresh flag, so the
-  // handler never re-notifies.
-  const out = pdf ? accepted(order.id, filename, addressLimited) : paidFailure(order.id, option.price);
+  const out = accepted(order.id, filename, addressLimited);
   out.fresh = true;
   return out;
+}
+
+async function recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, error) {
+  const { rows: [order] } = await client.query(
+    `INSERT INTO orders (user_id, service_id, status, data, price, idempotency_key, documents)
+       VALUES ($1, $2, $7, $3, $4, $5, $6) RETURNING id`,
+    [userId, option.serviceId, JSON.stringify({
+      auto_nid_type: lookup.type,
+      auto_nid_request_hash: hash,
+      auto_nid_uncertain_subject: subjectHash,
+      ...(error === 'PDF_GENERATION_FAILED' ? { auto_nid_pdf_failed: true } : {}),
+    }), 0, lookup.key, '[]', 'failed']
+  );
+  return { status: 424, body: { error, orderId: order.id } };
+}
+
+async function renderReport(input) {
+  const pdf = await buildAutoNidReportPdf(input);
+  if (!isCompletePdf(pdf)) throw new Error('Incomplete report PDF');
+  const document = await PDFDocument.load(pdf);
+  if (document.getPageCount() === 0) throw new Error('Empty report PDF');
+  return pdf;
 }
 
 async function deliver(client, userId, lookup, apiKey, key) {
@@ -173,6 +183,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
     `SELECT o.id, o.status, o.price, r.filename,
             COALESCE(r.request_hash::text, o.data->>'auto_nid_request_hash') AS request_hash,
             o.data->>'auto_nid_paid_failure' = 'true' AS paid_failure,
+            o.data->>'auto_nid_pdf_failed' = 'true' AS pdf_failed,
             o.data->>'auto_nid_uncertain_subject' IS NOT NULL AS charge_uncertain,
             o.data->>'auto_nid_address_limited' = 'true' AS address_limited
        FROM orders o
@@ -182,6 +193,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
   if (prior.rows.length) {
     const row = prior.rows[0];
     if (row.request_hash !== hash) return reject(409, 'IDEMPOTENCY_CONFLICT');
+    if (row.pdf_failed) return { status: 424, body: { error: 'PDF_GENERATION_FAILED', orderId: row.id } };
     if (row.charge_uncertain) return uncertainLookup(row.id);
     if (row.paid_failure) return paidFailure(row.id, row.price, row.status === 'refunded');
     if (['completed', 'delivered', 'refunded'].includes(row.status)) {
@@ -192,7 +204,8 @@ async function deliver(client, userId, lookup, apiKey, key) {
   }
 
   const unresolved = await client.query(
-    `SELECT id, data->>'auto_nid_paid_failure' = 'true' AS paid_failure
+    `SELECT id, data->>'auto_nid_paid_failure' = 'true' AS paid_failure,
+            data->>'auto_nid_pdf_failed' = 'true' AS pdf_failed
       FROM orders WHERE user_id = $1 AND status IN ('failed', 'refunded')
         AND COALESCE(data->>'auto_nid_uncertain_subject', data->>'auto_nid_paid_subject') = $2
         AND created_at >= NOW() - INTERVAL '24 hours'
@@ -200,6 +213,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
   );
   if (unresolved.rows.length) {
     const row = unresolved.rows[0];
+    if (row.pdf_failed) return { status: 409, body: { error: 'PDF_GENERATION_FAILED', orderId: row.id } };
     if (row.paid_failure) {
       return { status: 409, body: { error: 'PREVIOUS_PAID_REPORT_FAILURE', orderId: row.id } };
     }
@@ -208,8 +222,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
 
   const premium = lookup.type === 'premium';
   if (premium && !lookup.acceptedPremiumTerms) return reject(409, 'PREMIUM_TERMS_CHANGED');
-  // Premium can incur an upstream fee without a PDF, so lock both service
-  // rows in the same read that accepts the reviewed price and availability.
+  // Premium locks the quoted service and wallet before the upstream request.
   const selectOption = async () => (await loadOptions(client, userId, Boolean(apiKey), premium))
     .find(option => option.type === lookup.type);
   const option = await selectOption();
@@ -225,31 +238,24 @@ async function deliver(client, userId, lookup, apiKey, key) {
   try {
     record = await lookupBdxNid({ type: lookup.type, nid: lookup.nid, dob: lookup.dob, apiKey });
   } catch (err) {
-    if (err.code === 'provider_unavailable' && err.reason && err.providerCharged === undefined) {
-      // Only a fingerprint is retained. An ambiguous upstream debit never debits the wallet.
-      const { rows: [order] } = await client.query(
-        `INSERT INTO orders (user_id, service_id, status, data, price, idempotency_key, documents)
-           VALUES ($1, $2, $7, $3, $4, $5, $6) RETURNING id`,
-        [userId, option.serviceId, JSON.stringify({
-          auto_nid_type: lookup.type,
-          auto_nid_request_hash: hash,
-          auto_nid_uncertain_subject: subjectHash,
-        }), 0, lookup.key, '[]', 'failed']
-      );
-      return { status: 424, body: { error: 'PROVIDER_RESPONSE_UNCONFIRMED', orderId: order.id } };
+    if (err.providerCharged === true ||
+        (err.code === 'provider_unavailable' && err.reason && err.providerCharged === undefined)) {
+      return recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, 'PROVIDER_RESPONSE_UNCONFIRMED');
     }
-    if (!premium || err.providerCharged !== true) throw err;
-    return settlePurchase(client, userId, lookup, option, { hash, key, subjectHash });
+    throw err;
   }
 
   let pdf;
   try {
-    pdf = await buildAutoNidReportPdf({ type: lookup.type, label: option.label, record });
-    if (!isCompletePdf(pdf)) throw new Error('Incomplete report PDF');
+    pdf = await renderReport({ type: lookup.type, label: option.label, record });
   } catch (err) {
-    if (!premium) throw err;
-    safeLog('[nid-auto-server-copy] premium PDF creation failed after verification');
-    return settlePurchase(client, userId, lookup, option, { hash, key, subjectHash });
+    safeLog('[nid-auto-server-copy] primary PDF creation failed after verification', lookup.type);
+    try {
+      pdf = await renderReport({ type: lookup.type, label: option.label, record, useBasicLayout: true });
+    } catch (fallbackError) {
+      safeLog('[nid-auto-server-copy] fallback PDF creation failed after verification', lookup.type);
+      return recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, 'PDF_GENERATION_FAILED');
+    }
   }
   if (!premium) {
     const latestOption = await selectOption();
@@ -271,7 +277,6 @@ router.post('/lookup', async (req, res) => {
     // Telegram: fresh charge only (replays carry no fresh flag).
     if (result.fresh && result.body && result.body.orderId) {
       if (result.status === 200) telegramNidCopyNotify(req.user.id, lookup.type, lookup.price, result.body.orderId, 'success').catch(() => {});
-      else if (result.status === 422) telegramNidCopyNotify(req.user.id, lookup.type, lookup.price, result.body.orderId, 'paid-failure').catch(() => {});
     }
     return res.status(result.status).json(result.body);
   } catch (e) {

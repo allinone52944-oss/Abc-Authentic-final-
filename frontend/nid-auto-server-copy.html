@@ -112,7 +112,7 @@
               </label>
             </fieldset>
 
-            <p class="ansc-premium-terms" id="premiumTerms" hidden>মিল থাকা তথ্য এলে বা তথ্যদাতা ফি কাটলে দেখানো চার্জ কাটবে, PDF না এলেও। ঠিকানা আংশিক হতে পারে।</p>
+            <p class="ansc-premium-terms" id="premiumTerms" hidden>যাচাইকৃত তথ্যের PDF তৈরি ও সেভ হলে একবার সেবা ফি কাটবে। ঠিকানা আংশিক হতে পারে।</p>
             <div class="ansc-action">
               <p id="total" role="status"><span id="selectedPriceLabel">সেবা চার্জ</span> <strong id="selectedPrice">—</strong></p>
               <button class="btn btn-primary" id="lookup" type="submit" disabled>সার্ভার কপি তৈরি করুন</button>
@@ -174,8 +174,9 @@
         RECORD_NOT_FOUND: 'এই NID নম্বর ও জন্ম তারিখে কোনো তথ্য পাওয়া যায়নি।',
         PREMIUM_TERMS_CHANGED: 'Premium-এর চার্জের নিয়ম বদলেছে। পেজটি রিলোড করে নতুন নিয়ম দেখুন।',
         PROVIDER_UNAVAILABLE: 'তথ্যের উৎস থেকে যাচাইযোগ্য জবাব পাওয়া যায়নি। টাকা কাটা দেখলে একই অনুরোধ আবার পাঠানোর আগে সাপোর্টে জানান।',
-        PROVIDER_RESPONSE_UNCONFIRMED: 'এই নতুন অনুরোধে যাচাই সেবা ব্যবহারযোগ্য উত্তর দেয়নি। PDF তৈরি হয়নি। সাইটের ওয়ালেট থেকে টাকা কাটা হয়নি। API-তে চার্জের ফল নিশ্চিত না হওয়ায় একই তথ্য ২৪ ঘণ্টার মধ্যে আবার পাঠানো যাবে না।',
-        PROVIDER_CHARGE_UNCERTAIN: 'যাচাই সেবার চার্জ নিশ্চিত করা যায়নি। সাইটের ওয়ালেট থেকে টাকা কাটা হয়নি। এই তথ্য দিয়ে নতুন অনুরোধ ২৪ ঘণ্টার জন্য বন্ধ আছে। API-তে টাকা কাটা দেখলে সাপোর্টে জানান।',
+        PROVIDER_RESPONSE_UNCONFIRMED: 'যাচাই সেবা থেকে ব্যবহারযোগ্য তথ্য পাওয়া যায়নি। সাইটের ওয়ালেট থেকে টাকা কাটা হয়নি। একই তথ্য দিয়ে নতুন অনুরোধ ২৪ ঘণ্টার জন্য বন্ধ আছে।',
+        PROVIDER_CHARGE_UNCERTAIN: 'আগের অনুরোধে PDF তৈরি হয়নি। সাইটের ওয়ালেট থেকে টাকা কাটা হয়নি। একই তথ্য দিয়ে নতুন অনুরোধ ২৪ ঘণ্টার জন্য বন্ধ আছে।',
+        PDF_GENERATION_FAILED: 'তথ্য যাচাই হয়েছে, তবে PDF তৈরি করা যায়নি। সাইটের ওয়ালেট থেকে টাকা কাটা হয়নি।',
         PREVIOUS_PAID_REPORT_FAILURE: 'এই তথ্য দিয়ে আগের পেইড চেষ্টায় রিপোর্ট তৈরি হয়নি। আবার চার্জ এড়াতে ২৪ ঘণ্টার মধ্যে নতুন অনুরোধ বন্ধ আছে। সাপোর্টে জানান।',
         REPORT_UNAVAILABLE: 'আগের অর্ডারের PDF পাওয়া যাচ্ছে না। নতুন অনুরোধ দেওয়ার আগে সাপোর্টে জানান।',
         INVALID_INPUT: 'NID নম্বর, জন্ম তারিখ ও অনুমতির তথ্য মিলিয়ে আবার চেষ্টা করুন।',
@@ -384,8 +385,11 @@
               await loadOptions();
               return;
             }
-            showMessage('error', Object.hasOwn(errorMessages, result?.error)
-              ? errorMessages[result.error] : ABC.httpErrBn(response.status, 'সার্ভার কপি তৈরি'));
+            const message = Object.hasOwn(errorMessages, result?.error)
+              ? errorMessages[result.error] : ABC.httpErrBn(response.status, 'সার্ভার কপি তৈরি');
+            const supportReference = result?.error === 'PDF_GENERATION_FAILED' && /^[a-z0-9-]+$/i.test(result.orderId || '')
+              ? ' সাপোর্টের জন্য অনুরোধ নম্বর ' + result.orderId : '';
+            showMessage('error', message + supportReference);
             if (result?.error === 'PRICE_CHANGED' || result?.error === 'SERVICE_UNAVAILABLE') {
               attempt = null;
               await loadOptions();

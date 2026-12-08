@@ -44,6 +44,8 @@ describe('BD-X NID adapter', () => {
 
   test.each([
     { success: false, status: 'success', data: identity },
+    { success: 'false', status: 'success', data: identity },
+    { success: true, status: null, data: identity },
     { success: true, http_status: 400, data: identity },
     { success: true, data: identity, response: null },
   ])('rejects a contradictory direct Backup result %#', async data => {
@@ -57,6 +59,29 @@ describe('BD-X NID adapter', () => {
     const fetchImpl = jest.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, data: identity })));
     await expect(lookupBdxNid({ ...input, type: 'premium' }, fetchImpl))
       .rejects.toMatchObject({ code: 'provider_unavailable', reason: 'invalid_envelope' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['backup', 'half'])('%s accepts an unwrapped matching record and rejects a different identity', async type => {
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(identity)))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...identity, nationalId: '0000000001' })));
+    await expect(lookupBdxNid({ ...input, type }, fetchImpl)).resolves.toMatchObject({
+      nationalId: input.nid, dateOfBirth: input.dob,
+    });
+    await expect(lookupBdxNid({ ...input, type }, fetchImpl))
+      .rejects.toMatchObject({ code: 'provider_unavailable', reason: 'identity_not_matched' });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  test('matches an explicitly returned legacy NID and retains the current NID for the report', async () => {
+    const oldNid = '0000000000123';
+    const fetchImpl = jest.fn().mockResolvedValue(reply({ status: 'success', data: {
+      ...identity, oldNid, presentAddress: { upazila: 'Sample Upazila' },
+    } }));
+    await expect(lookupBdxNid({ ...input, nid: oldNid }, fetchImpl)).resolves.toMatchObject({
+      nationalId: input.nid, presentAddress: 'Sample Upazila',
+    });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 

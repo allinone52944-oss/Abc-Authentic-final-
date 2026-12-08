@@ -206,8 +206,8 @@ function drawServerCopyReport(doc, record, qr) {
       0, 747, { width: doc.page.width, align: 'center' });
 }
 
-function buildAutoNidReportPdf({ type, label, record }) {
-  return buildVerificationPdf({ type, label, record });
+function buildAutoNidReportPdf({ type, label, record, useBasicLayout = false }) {
+  return buildVerificationPdf({ type, label, record, useBasicLayout });
 }
 
 function buildAutoTinReportPdf(record) {
@@ -216,12 +216,13 @@ function buildAutoTinReportPdf(record) {
   return buildTinCertificatePdf(record);
 }
 
-async function buildVerificationPdf({ type, label, record }) {
+async function buildVerificationPdf({ type, label, record, useBasicLayout }) {
   const tin = type === 'tin';
   const title = tin ? 'TIN তথ্য যাচাই প্রতিবেদন' : 'এনআইডি তথ্য যাচাই প্রতিবেদন';
   // The premium server copy carries a QR (name ⇋ PIN ⇋ DOB), generated here
   // so the draw step stays synchronous.
-  const qr = type === 'premium' ? await makeServerCopyQr(record) : null;
+  const usePremiumLayout = type === 'premium' && !useBasicLayout;
+  const qr = usePremiumLayout ? await makeServerCopyQr(record) : null;
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
@@ -235,10 +236,9 @@ async function buildVerificationPdf({ type, label, record }) {
     // Both bundled Hind Siliguri faces cover Bengali and Latin in mixed text.
     doc.registerFont('hind', path.join(FONT_DIR, 'ijwTs5juQtsyLLR5jN4cxBEofJs.ttf'));
     doc.registerFont('hind-bold', path.join(FONT_DIR, 'ijwOs5juQtsyLLR5jN4cxBEoRCf_4uE.ttf'));
-    // Liberation Serif is metrically identical to the template's Times New Roman.
-    doc.registerFont('serif', path.join(FONT_DIR, 'LiberationSerif-Regular.ttf'));
-    doc.registerFont('serif-bold', path.join(FONT_DIR, 'LiberationSerif-Bold.ttf'));
-    if (type === 'premium') {
+    if (usePremiumLayout) {
+      doc.registerFont('serif', path.join(FONT_DIR, 'LiberationSerif-Regular.ttf'));
+      doc.registerFont('serif-bold', path.join(FONT_DIR, 'LiberationSerif-Bold.ttf'));
       drawServerCopyReport(doc, record, qr);
       doc.end();
       return;
@@ -325,6 +325,13 @@ async function buildVerificationPdf({ type, label, record }) {
       ['পিতার নাম', record.fatherName],
       ['মাতার নাম', record.motherName],
       ['লিঙ্গ', record.gender],
+      ...(useBasicLayout && type === 'premium' ? [
+        ['পূর্ববর্তী পরিচয়পত্র নম্বর', record.oldNid],
+        ['ভোটার এলাকা', record.voterArea],
+        ['জন্মস্থান', record.birthPlace],
+        ['ধর্ম', record.religion],
+        ['পেশা', record.profession],
+      ] : []),
     ]).filter(([, value]) => value);
     const addresses = [
       ['বর্তমান ঠিকানা', record.presentAddress],

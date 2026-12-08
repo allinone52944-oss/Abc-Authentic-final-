@@ -86,7 +86,7 @@ function normalizeAddress(value) {
   if (addressLine) return addressLine;
   return [
     value.homeOrHoldingNo, value.villageOrRoad, value.unionOrWard,
-    value.upozila, value.district, value.division,
+    cleanText(value.upazila) || value.upozila, value.district, value.division,
   ].map(part => cleanText(part)).filter(Boolean).join(', ').slice(0, 600);
 }
 
@@ -214,10 +214,14 @@ function normalizeResult(payload, { type, nid, dob }) {
   if (!recordObject(data) || (data !== response && status !== 'success')) throw providerError(undefined, 'invalid_record_format');
   const nationalId = normalizeId(data.nationalId);
   const pin = normalizeId(data.pin);
+  const oldNid = normalizeId(data.oldNid);
   const dateOfBirth = normalizeDob(data.dateOfBirth);
   const nameBn = cleanText(data.nameBn) || cleanText(data.name);
   const nameEn = cleanText(data.nameEn);
-  if ((nationalId !== nid && pin !== nid) || dateOfBirth !== dob) throw providerError(undefined, 'identity_not_matched');
+  const matchesLegacyId = nid.length === 13 && oldNid === nid;
+  if ((nationalId !== nid && pin !== nid && !matchesLegacyId) || dateOfBirth !== dob) {
+    throw providerError(undefined, 'identity_not_matched');
+  }
   if (!nameBn && !nameEn) throw providerError(undefined, 'missing_name');
 
   const result = {
@@ -225,7 +229,7 @@ function normalizeResult(payload, { type, nid, dob }) {
     nameEn,
     fatherName: cleanText(data.fatherName) || cleanText(data.father),
     motherName: cleanText(data.motherName) || cleanText(data.mother),
-    nationalId,
+    nationalId: nationalId || pin || oldNid,
     pin,
     dateOfBirth,
     gender: cleanText(data.gender, 40),
@@ -233,7 +237,7 @@ function normalizeResult(payload, { type, nid, dob }) {
   if (type === 'premium') {
     result.presentAddress = normalizeFullAddress(data.presentAddress);
     result.permanentAddress = normalizeFullAddress(data.permanentAddress);
-    result.oldNid = normalizeId(data.oldNid);
+    result.oldNid = oldNid;
     result.voterArea = availableText(data.voterArea);
     result.birthPlace = availableText(data.birthPlace);
     result.religion = availableText(data.religion);
@@ -273,15 +277,20 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
 
   try {
     if (!response.ok && (response.status !== 404 || payload?.http_status !== 404)) throw providerError(undefined, 'provider_http_error');
-    // Some providers return the success object directly. Only Backup/Half may
-    // accept it, and only with an explicit success marker and matching identity.
+    // Backup/Half can return a direct success object or an unwrapped record.
+    // An unwrapped record still has to pass the name, identity and DOB checks.
     // Keep the original envelope for deciding provider charges and fallbacks.
+    const unwrappedRecord = recordObject(payload) &&
+      !['status', 'success', 'code', 'error', 'data'].some(field => Object.hasOwn(payload, field)) &&
+      (Object.hasOwn(payload, 'nationalId') || Object.hasOwn(payload, 'pin') || Object.hasOwn(payload, 'oldNid')) &&
+      Object.hasOwn(payload, 'dateOfBirth');
     const directSuccess = type !== 'premium' && response.status === 200 &&
       recordObject(payload) && !Object.hasOwn(payload, 'response') &&
       (!Object.hasOwn(payload, 'http_status') || payload.http_status === 200) &&
-      (typeof payload.status === 'string'
-        ? cleanText(payload.status).toLowerCase() === 'success' && payload.success !== false
-        : payload.success === true);
+      (Object.hasOwn(payload, 'status')
+        ? cleanText(payload.status).toLowerCase() === 'success' &&
+          (!Object.hasOwn(payload, 'success') || payload.success === true)
+        : payload.success === true || unwrappedRecord);
     const envelope = directSuccess
       ? { http_status: 200, response: { ...payload, status: 'success' } }
       : payload;
@@ -303,6 +312,9 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
       error.shape = [
         'http=' + response.status, 'body=' + kind(payload),
         'response=' + kind(payload?.response), 'data=' + kind(payload?.data),
+        'status=' + kind(payload?.status), 'success_flag=' + (typeof payload?.success === 'boolean' ? 'present' : 'missing'),
+        'identity_fields=' + (recordObject(payload) &&
+          ['nationalId', 'pin', 'oldNid', 'dateOfBirth'].some(field => Object.hasOwn(payload, field)) ? 'present' : 'missing'),
         'debit_flag=' + (typeof payload?.charged === 'boolean' ? 'present' : 'missing'),
       ].join(' ');
     }
