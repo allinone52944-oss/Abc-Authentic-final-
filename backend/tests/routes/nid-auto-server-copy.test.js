@@ -57,7 +57,7 @@ function readOrderInsert([, [user, service, data, price, key, documents, status]
   return { user, service, status, data: JSON.parse(data), price, key, documents: JSON.parse(documents) };
 }
 
-function mockQueries({ services = serviceFixture(), balance = 100, acquired = true } = {}) {
+function mockQueries({ services = serviceFixture(), balance = 100, acquired = true, reportIsRecent = true } = {}) {
   const orders = new Map();
   let insertedOrder;
   db.__routeQuery([
@@ -66,6 +66,11 @@ function mockQueries({ services = serviceFixture(), balance = 100, acquired = tr
       const row = orders.get(user + ':' + key);
       return { rows: row ? [row] : [] };
     }],
+    ["AND o.created_at >= NOW() - INTERVAL '10 minutes'", (_, [user, hash]) => ({
+      rows: reportIsRecent ? [...orders.values()].filter(row =>
+        row.user === user && row.request_hash === hash && row.status === 'completed' && row.filename
+      ) : [],
+    })],
     ['AND COALESCE(data->>\'auto_nid_uncertain_subject\'', (_, [user, subject]) => ({
       rows: [...orders.values()].filter(row => row.user === user && row.uncertain_subject === subject),
     })],
@@ -397,6 +402,24 @@ test('same lookup replays after closure, while a different request with the same
   expect(lookupBdxNid).toHaveBeenCalledTimes(1);
   expect(buildAutoNidReportPdf).toHaveBeenCalledTimes(1);
   expect(payForService).toHaveBeenCalledTimes(1);
+});
+
+test.each(products)('%s recovers a recently paid report after a reload changes the request key', async (type, _, price) => {
+  const input = { type, price, acceptPremiumChargeOnLookup: type === 'premium' };
+  const first = await postLookup(input).expect(200);
+  await postLookup({ ...input, idempotencyKey: '911dc623-2361-4100-b24e-e845e9d5f1dd' }).expect(200, first.body);
+  expect(inserts()).toHaveLength(2);
+  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
+  expect(buildAutoNidReportPdf).toHaveBeenCalledTimes(1);
+  expect(payForService).toHaveBeenCalledTimes(1);
+});
+
+test('an older matching report does not replace a new request', async () => {
+  mockQueries({ reportIsRecent: false });
+  await postLookup().expect(200);
+  await postLookup({ idempotencyKey: '911dc623-2361-4100-b24e-e845e9d5f1dd' }).expect(200);
+  expect(lookupBdxNid).toHaveBeenCalledTimes(2);
+  expect(payForService).toHaveBeenCalledTimes(2);
 });
 
 test('private report downloads require the owning account and the matching document', async () => {

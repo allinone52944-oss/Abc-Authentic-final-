@@ -203,6 +203,19 @@ async function deliver(client, userId, lookup, apiKey, key) {
     return reject(409, 'SERVICE_UNAVAILABLE');
   }
 
+  // A reload can lose the browser's request key after the report was committed.
+  const { rows: [recent] } = await client.query(
+    `SELECT o.id, r.filename, o.data->>'auto_nid_address_limited' = 'true' AS address_limited
+       FROM orders o
+       JOIN auto_nid_reports r ON r.order_id = o.id
+      WHERE o.user_id = $1 AND r.request_hash = $2
+        AND o.status IN ('completed', 'delivered')
+        AND o.created_at >= NOW() - INTERVAL '10 minutes'
+      ORDER BY o.created_at DESC
+      LIMIT 1`, [userId, hash]
+  );
+  if (recent) return accepted(recent.id, recent.filename, recent.address_limited);
+
   const unresolved = await client.query(
     `SELECT id, data->>'auto_nid_paid_failure' = 'true' AS paid_failure,
             data->>'auto_nid_pdf_failed' = 'true' AS pdf_failed
