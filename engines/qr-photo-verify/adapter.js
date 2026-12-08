@@ -65,6 +65,7 @@ async function verify({ apiKey, photo, qr, url }) {
     qr.name || 'qr.png');
 
   let res;
+  let text;
   try {
     res = await fetch(endpoint, {
       method: 'POST',
@@ -72,25 +73,31 @@ async function verify({ apiKey, photo, qr, url }) {
       body: form,
       signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
     });
+    text = await res.text();
   } catch (err) {
-    return { ok: false, error: 'GATEWAY_UNREACHABLE: ' + err.message };
+    return {
+      ok: false,
+      error: res ? 'GATEWAY_RESPONSE_INTERRUPTED' : 'GATEWAY_UNREACHABLE',
+      upstreamStatus: res?.status,
+    };
   }
 
-  const text = await res.text();
   let body = null;
   try { body = JSON.parse(text); } catch { /* non-JSON */ }
 
   if (!body || typeof body !== 'object') {
-    return { ok: false, error: 'GATEWAY_BAD_RESPONSE (HTTP ' + res.status + ')' };
+    return { ok: false, error: 'GATEWAY_BAD_RESPONSE (HTTP ' + res.status + ')', upstreamStatus: res.status };
   }
-  if (!res.ok) {
-    const msg = body.message || body.error || ('HTTP ' + res.status);
-    return { ok: false, error: String(msg).slice(0, 300) };
+  const verified = isVerified(body);
+  const message = String(body.message || body.error || '').slice(0, 300);
+  const unavailable = !verified && /service temporarily unavailable/i.test(message);
+  if (!res.ok || unavailable) {
+    return { ok: false, error: message || ('HTTP ' + res.status), upstreamStatus: res.status };
   }
   return {
     ok: true,
-    verified: isVerified(body),
-    message: String(body.message || (isVerified(body) ? 'Verification completed successfully' : 'Verification failed')).slice(0, 300),
+    verified,
+    message: message || (verified ? 'Verification completed successfully' : 'Verification failed'),
     charged: numOrNull(body.charged),
     remainingBalance: numOrNull(body.remaining_balance),
     body,

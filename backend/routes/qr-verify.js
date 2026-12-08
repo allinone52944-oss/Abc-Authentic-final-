@@ -411,7 +411,8 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
         charge_uncertain: !released,
         reason: String(result.error || '').slice(0, 200), gateway_charged: 0,
       });
-      safeLog('[qr-verify] gateway error for user', req.user.id, ':', result.error);
+      safeLog('[qr-verify] gateway error for user', req.user.id, ':', result.error,
+        'upstream_http=' + (result.upstreamStatus || 'unknown'));
       return res.status(424).json({
         error: 'GATEWAY_ERROR',
         charged: released ? 0 : null,
