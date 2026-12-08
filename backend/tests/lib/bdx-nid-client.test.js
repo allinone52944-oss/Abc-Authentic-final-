@@ -196,12 +196,12 @@ describe('BD-X NID adapter', () => {
     const fetchImpl = jest.fn((_url, { signal }) => new Promise((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       setTimeout(() => resolve(reply({ status: 'success', data: identity }, 200, 200,
-        { charged: true, amount: 24 })), 20_000);
+        { charged: true, amount: 24 })), 45_000);
     }));
     try {
       const result = lookupBdxNid({ ...input, type: 'premium' }, fetchImpl);
       const delivery = expect(result).resolves.toMatchObject({ nationalId: identity.nationalId });
-      await jest.advanceTimersByTimeAsync(20_000);
+      await jest.advanceTimersByTimeAsync(45_000);
       await delivery;
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     } finally {
@@ -214,7 +214,7 @@ describe('BD-X NID adapter', () => {
     const lookup = new AbortController();
     const media = new AbortController();
     const timeout = jest.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
-      if (ms === 30_000) return lookup.signal;
+      if (ms === 65_000) return lookup.signal;
       if (ms === 8_000) return media.signal;
       throw new Error('Unexpected timeout');
     });

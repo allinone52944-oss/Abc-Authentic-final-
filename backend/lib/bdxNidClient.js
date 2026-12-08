@@ -8,8 +8,9 @@ const PATHS = new Map([
 ]);
 const PREMIUM_FALLBACK_PATH = '/api-portal/api/sv-copy.php';
 // A paid lookup can respond more slowly than a cached one. Keep the shared
-// lookup budget plus the portrait fetch below the client's 50-second budget.
+// lookup budget plus the portrait fetch below the browser request budget.
 const REQUEST_TIMEOUT_MS = 30_000;
+const PREMIUM_TIMEOUT_MS = 65_000;
 const PORTRAIT_TIMEOUT_MS = 8_000;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_PORTRAIT_BYTES = 1024 * 1024;
@@ -303,7 +304,7 @@ async function lookupBdxNid(input, fetchImpl = globalThis.fetch) {
   }
 
   const startedAt = Date.now();
-  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const signal = AbortSignal.timeout(type === 'premium' ? PREMIUM_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
   try {
     try {
       return await lookupEndpoint(path, input, fetchImpl, signal);

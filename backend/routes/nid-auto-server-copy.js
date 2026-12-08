@@ -105,6 +105,10 @@ router.get('/options', async (req, res) => {
 });
 
 const reject = (status, error) => ({ status, body: { error } });
+const uncertainLookup = orderId => ({
+  status: 409,
+  body: { error: 'PROVIDER_CHARGE_UNCERTAIN', orderId },
+});
 const accepted = (orderId, filename, addressLimited) => ({
   status: 200,
   body: {
@@ -162,10 +166,12 @@ async function deliver(client, userId, lookup, apiKey, key) {
   );
   if (!lock.rows[0]?.acquired) return reject(409, 'LOOKUP_BUSY');
   const hash = fingerprint(key, userId, lookup);
+  const subjectHash = fingerprint(key, userId, { ...lookup, type: 'uncertain-provider-debit', price: 0 });
   const prior = await client.query(
     `SELECT o.id, o.status, o.price, r.filename,
             COALESCE(r.request_hash::text, o.data->>'auto_nid_request_hash') AS request_hash,
             o.data->>'auto_nid_paid_failure' = 'true' AS paid_failure,
+            o.data->>'auto_nid_uncertain_subject' IS NOT NULL AS charge_uncertain,
             o.data->>'auto_nid_address_limited' = 'true' AS address_limited
        FROM orders o
        LEFT JOIN auto_nid_reports r ON r.order_id = o.id
@@ -174,11 +180,21 @@ async function deliver(client, userId, lookup, apiKey, key) {
   if (prior.rows.length) {
     const row = prior.rows[0];
     if (row.request_hash !== hash) return reject(409, 'IDEMPOTENCY_CONFLICT');
+    if (row.charge_uncertain) return uncertainLookup(row.id);
     if (row.paid_failure) return paidFailure(row.id, row.price, row.status === 'refunded');
     return ['completed', 'delivered', 'refunded'].includes(row.status)
       ? accepted(row.id, row.filename, row.address_limited)
       : reject(409, 'SERVICE_UNAVAILABLE');
   }
+
+  const unresolved = await client.query(
+    `SELECT id FROM orders
+      WHERE user_id = $1 AND status = 'failed'
+        AND data->>'auto_nid_uncertain_subject' = $2
+        AND created_at >= NOW() - INTERVAL '24 hours'
+      ORDER BY created_at DESC LIMIT 1`, [userId, subjectHash]
+  );
+  if (unresolved.rows.length) return uncertainLookup(unresolved.rows[0].id);
 
   const premium = lookup.type === 'premium';
   if (premium && !lookup.acceptedPremiumTerms) return reject(409, 'PREMIUM_TERMS_CHANGED');
@@ -199,6 +215,19 @@ async function deliver(client, userId, lookup, apiKey, key) {
   try {
     record = await lookupBdxNid({ type: lookup.type, nid: lookup.nid, dob: lookup.dob, apiKey });
   } catch (err) {
+    if (err.code === 'provider_unavailable' && err.reason && err.providerCharged === undefined) {
+      // Only a fingerprint is retained. An ambiguous upstream debit never debits the wallet.
+      const { rows: [order] } = await client.query(
+        `INSERT INTO orders (user_id, service_id, status, data, price, idempotency_key, documents)
+           VALUES ($1, $2, $7, $3, $4, $5, $6) RETURNING id`,
+        [userId, option.serviceId, JSON.stringify({
+          auto_nid_type: lookup.type,
+          auto_nid_request_hash: hash,
+          auto_nid_uncertain_subject: subjectHash,
+        }), 0, lookup.key, '[]', 'failed']
+      );
+      return uncertainLookup(order.id);
+    }
     if (!premium || err.providerCharged !== true) throw err;
     return settlePurchase(client, userId, lookup, option, { hash, key });
   }
@@ -236,7 +265,7 @@ router.post('/lookup', async (req, res) => {
     return res.status(result.status).json(result.body);
   } catch (e) {
     if (e.code === 'record_not_found') return res.status(422).json({ error: 'RECORD_NOT_FOUND' });
-    if (e.code === 'provider_unavailable') return res.status(502).json({ error: 'PROVIDER_UNAVAILABLE' });
+    if (e.code === 'provider_unavailable') return res.status(424).json({ error: 'PROVIDER_UNAVAILABLE' });
     if (e.message === 'INSUFFICIENT_BALANCE') return res.status(402).json({ error: 'INSUFFICIENT_BALANCE' });
     safeLog('[nid-auto-server-copy] purchase failed');
     return res.status(500).json({ error: 'LOOKUP_FAILED' });

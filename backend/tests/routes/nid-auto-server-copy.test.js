@@ -65,6 +65,9 @@ function mockQueries({ services = serviceFixture(), balance = 100, acquired = tr
       const row = orders.get(user + ':' + key);
       return { rows: row ? [row] : [] };
     }],
+    ['AND data->>\'auto_nid_uncertain_subject\'', (_, [user, subject]) => ({
+      rows: [...orders.values()].filter(row => row.user === user && row.uncertain_subject === subject),
+    })],
     ['FROM services s', typeof services === 'function' ? services : { rows: services }],
     ['SELECT balance FROM users', { rows: [{ balance }] }],
     ['INSERT INTO orders', (sql, params) => {
@@ -74,6 +77,9 @@ function mockQueries({ services = serviceFixture(), balance = 100, acquired = tr
         status: order.status,
         price: order.price,
         paid_failure: order.data.auto_nid_paid_failure === true,
+        charge_uncertain: Boolean(order.data.auto_nid_uncertain_subject),
+        uncertain_subject: order.data.auto_nid_uncertain_subject,
+        user: order.user,
         request_hash: order.data.auto_nid_request_hash || null,
         address_limited: order.data.auto_nid_address_limited === true,
         filename: null,
@@ -131,6 +137,22 @@ test('all three products quote separately without exposing internal service IDs'
   });
   expect(lookupBdxNid).not.toHaveBeenCalled();
   expect(payForService).not.toHaveBeenCalled();
+});
+
+test('an ambiguous provider timeout records a zero-cost attempt and blocks a fresh key or tier', async () => {
+  lookupBdxNid.mockRejectedValueOnce(Object.assign(new Error('Provider timed out'), {
+    code: 'provider_unavailable', reason: 'timeout',
+  }));
+  const first = await postLookup(premiumLookup).expect(409);
+  expect(first.body).toEqual({ error: 'PROVIDER_CHARGE_UNCERTAIN', orderId });
+  const retry = await postLookup(premiumLookup).expect(409);
+  expect(retry.body).toEqual(first.body);
+  const changedTier = await postLookup({ idempotencyKey: '911dc623-2361-4100-b24e-e845e9d5f1dd' }).expect(409);
+  expect(changedTier.body).toEqual(first.body);
+  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
+  expect(payForService).not.toHaveBeenCalled();
+  expect(inserts()).toHaveLength(1);
+  expect(readOrderInsert(inserts()[0])).toMatchObject({ price: 0, status: 'failed', documents: [] });
 });
 
 test.each(products)('%s generates one private report and pays only its quoted price', async (type, _, price, label) => {
@@ -218,7 +240,7 @@ test('a price change during lookup never charges the new amount or creates an or
 
 test.each([
   ['record_not_found', 422, 'RECORD_NOT_FOUND'],
-  ['provider_unavailable', 502, 'PROVIDER_UNAVAILABLE'],
+  ['provider_unavailable', 424, 'PROVIDER_UNAVAILABLE'],
 ])('provider outcome %s never creates an order or charges the user', async (code, status, error) => {
   lookupBdxNid.mockRejectedValueOnce(Object.assign(new Error('Mock details must remain private'), { code }));
   await postLookup().expect(status, { error });
@@ -282,7 +304,7 @@ test('Premium locks quoted service and covered funds before calling the provider
 
 test.each([
   ['record_not_found', 422, 'RECORD_NOT_FOUND'],
-  ['provider_unavailable', 502, 'PROVIDER_UNAVAILABLE'],
+  ['provider_unavailable', 424, 'PROVIDER_UNAVAILABLE'],
 ])('unconfirmed Premium provider outcome %s cannot charge or create an order', async (code, status, error) => {
   lookupBdxNid.mockRejectedValueOnce(Object.assign(new Error('Mock failure'), { code }));
   await postLookup(premiumLookup).expect(status, { error });
