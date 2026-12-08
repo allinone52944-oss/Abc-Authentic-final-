@@ -2148,7 +2148,8 @@ if (logoutBtn) {
       await ABC.api('/auth/logout', { method: 'POST', body: { refresh_token: rt } });
     } catch (e) {}
     ABC.clearTokens();
-    location.href = '/login.html';
+    document.documentElement.setAttribute('data-dashboard-auth', 'pending');
+    location.replace('/login.html');
   };
 }
 
@@ -2178,6 +2179,17 @@ async function showNotices() {
     ABC.showPageMsg('নোটিশ লোড করা যায়নি — আবার চেষ্টা করুন।', 'err');
   }
 }
+
+// Hide account content before the browser freezes this page. A restored
+// dashboard must use the current session rather than its old in-memory tokens.
+window.addEventListener('pagehide', (event) => {
+  if (!event.persisted) return;
+  document.getElementById('dashboardAuthStatus').hidden = false;
+  document.documentElement.setAttribute('data-dashboard-auth', 'pending');
+});
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) location.reload();
+});
 
 init();
 </script>
