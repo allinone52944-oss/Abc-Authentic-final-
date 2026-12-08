@@ -10,6 +10,7 @@ jest.mock('../../lib/autoNidReportPdf', () => ({ buildAutoNidReportPdf: jest.fn(
 
 const express = require('express');
 const request = require('supertest');
+const PDFDocument = require('pdfkit');
 const { requireAuth, signAccess } = require('../../auth');
 const db = require('../../db');
 const { availableFor, payForService } = require('../../lib/serviceCredits');
@@ -30,7 +31,7 @@ const idempotencyKey = '911dc623-2361-4100-b24e-e845e9d5f1dc';
 const storageSecret = '2e'.repeat(32);
 const apiKey = 'mock-provider-token';
 const route = '/api/nid-auto-server-copy';
-const pdf = Buffer.from('%PDF-1.4\n% Synthetic test report\n%%EOF');
+let pdf;
 const syntheticRecord = { nameBn: 'নমুনা', nationalId: '0000000000', dateOfBirth: '2000-02-29' };
 const lookup = { type: 'backup', nid: syntheticRecord.nationalId, dob: syntheticRecord.dateOfBirth, authorized: true, price: 45, idempotencyKey };
 const premiumLookup = { type: 'premium', price: 85, acceptPremiumChargeOnLookup: true };
@@ -65,7 +66,7 @@ function mockQueries({ services = serviceFixture(), balance = 100, acquired = tr
       const row = orders.get(user + ':' + key);
       return { rows: row ? [row] : [] };
     }],
-    ['AND data->>\'auto_nid_uncertain_subject\'', (_, [user, subject]) => ({
+    ['AND COALESCE(data->>\'auto_nid_uncertain_subject\'', (_, [user, subject]) => ({
       rows: [...orders.values()].filter(row => row.user === user && row.uncertain_subject === subject),
     })],
     ['FROM services s', typeof services === 'function' ? services : { rows: services }],
@@ -78,7 +79,7 @@ function mockQueries({ services = serviceFixture(), balance = 100, acquired = tr
         price: order.price,
         paid_failure: order.data.auto_nid_paid_failure === true,
         charge_uncertain: Boolean(order.data.auto_nid_uncertain_subject),
-        uncertain_subject: order.data.auto_nid_uncertain_subject,
+        uncertain_subject: order.data.auto_nid_uncertain_subject || order.data.auto_nid_paid_subject,
         user: order.user,
         request_hash: order.data.auto_nid_request_hash || null,
         address_limited: order.data.auto_nid_address_limited === true,
@@ -109,6 +110,18 @@ function inserts() {
 
 const originalApiKey = process.env.BDX_NID_API_KEY;
 const originalStorageKey = process.env.BDX_NID_STORAGE_KEY;
+beforeAll(async () => {
+  pdf = await new Promise((resolve, reject) => {
+    const doc = new PDFDocument();
+    const chunks = [];
+    doc.on('data', chunk => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+    doc.text('Synthetic verification report');
+    doc.end();
+  });
+});
+
 beforeEach(() => {
   process.env.BDX_NID_API_KEY = apiKey;
   process.env.BDX_NID_STORAGE_KEY = storageSecret;
@@ -143,16 +156,37 @@ test('an ambiguous provider timeout records a zero-cost attempt and blocks a fre
   lookupBdxNid.mockRejectedValueOnce(Object.assign(new Error('Provider timed out'), {
     code: 'provider_unavailable', reason: 'timeout',
   }));
-  const first = await postLookup(premiumLookup).expect(409);
-  expect(first.body).toEqual({ error: 'PROVIDER_CHARGE_UNCERTAIN', orderId });
+  const first = await postLookup(premiumLookup).expect(424);
+  expect(first.body).toEqual({ error: 'PROVIDER_RESPONSE_UNCONFIRMED', orderId });
+  const blocked = { error: 'PROVIDER_CHARGE_UNCERTAIN', orderId };
   const retry = await postLookup(premiumLookup).expect(409);
-  expect(retry.body).toEqual(first.body);
+  expect(retry.body).toEqual(blocked);
   const changedTier = await postLookup({ idempotencyKey: '911dc623-2361-4100-b24e-e845e9d5f1dd' }).expect(409);
-  expect(changedTier.body).toEqual(first.body);
+  expect(changedTier.body).toEqual(blocked);
   expect(lookupBdxNid).toHaveBeenCalledTimes(1);
   expect(payForService).not.toHaveBeenCalled();
   expect(inserts()).toHaveLength(1);
   expect(readOrderInsert(inserts()[0])).toMatchObject({ price: 0, status: 'failed', documents: [] });
+});
+
+test('confirmed Premium debit with a broken PDF blocks another lookup for the same subject', async () => {
+  buildAutoNidReportPdf.mockRejectedValueOnce(new Error('PDF renderer failed'));
+  await postLookup(premiumLookup).expect(422);
+  const result = await postLookup({
+    idempotencyKey: '911dc623-2361-4100-b24e-e845e9d5f1dd',
+  }).expect(409);
+  expect(result.body).toEqual({ error: 'PREVIOUS_PAID_REPORT_FAILURE', orderId });
+  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
+  expect(payForService).toHaveBeenCalledTimes(1);
+});
+
+test('a truncated renderer result never becomes a completed report or download link', async () => {
+  buildAutoNidReportPdf.mockResolvedValueOnce(pdf.subarray(0, pdf.length - 30));
+  const result = await postLookup(premiumLookup).expect(422);
+  expect(result.body.error).toBe('PREMIUM_CHARGED_NO_REPORT');
+  expect(result.body.downloadUrl).toBeUndefined();
+  expect(inserts()).toHaveLength(1);
+  expect(readOrderInsert(inserts()[0])).toMatchObject({ status: 'failed', documents: [] });
 });
 
 test.each(products)('%s generates one private report and pays only its quoted price', async (type, _, price, label) => {
@@ -184,6 +218,23 @@ test.each(products)('%s generates one private report and pays only its quoted pr
     userId, serviceId: 'service-' + type, amount: price,
     ref: 'order-nid-auto-server-copy:' + idempotencyKey + '-' + userId,
   });
+  const saved = readOrderInsert(orderInsert);
+  db.__routeQuery([
+    ['SELECT status, documents FROM orders', (_, params) => {
+      expect(params).toEqual([orderId, userId]);
+      return { rows: [{ status: saved.status, documents: saved.documents }] };
+    }],
+    ['SELECT r.encrypted_pdf', (_, params) => {
+      expect(params).toEqual([orderId, userId, filename]);
+      return { rows: [{ encrypted_pdf: reportParams[3] }] };
+    }],
+  ]);
+  const downloaded = await withUser(request(app).get(result.body.downloadUrl))
+    .expect('Content-Type', 'application/pdf')
+    .expect(200);
+  expect(downloaded.body).toEqual(pdf);
+  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
+  expect(payForService).toHaveBeenCalledTimes(1);
 });
 
 test('unconfigured and unauthorized accounts cannot start paid lookups', async () => {
@@ -333,6 +384,9 @@ test.each(['record_not_found', 'provider_unavailable'])('confirmed provider debi
     data: {
       auto_nid_type: 'premium',
       auto_nid_paid_failure: true,
+      auto_nid_paid_subject: fingerprint(storageKey(), userId, {
+        ...lookup, type: 'uncertain-provider-debit', price: 0,
+      }),
       auto_nid_request_hash: fingerprint(storageKey(), userId, { ...lookup, ...premiumLookup }),
     },
   });

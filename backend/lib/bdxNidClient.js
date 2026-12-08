@@ -273,8 +273,20 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
 
   try {
     if (!response.ok && (response.status !== 404 || payload?.http_status !== 404)) throw providerError(undefined, 'provider_http_error');
-    const record = normalizeResult(payload, { type, nid, dob });
-    const { response: result } = payload;
+    // Some providers return the success object directly. Only Backup/Half may
+    // accept it, and only with an explicit success marker and matching identity.
+    // Keep the original envelope for deciding provider charges and fallbacks.
+    const directSuccess = type !== 'premium' && response.status === 200 &&
+      recordObject(payload) && !Object.hasOwn(payload, 'response') &&
+      (!Object.hasOwn(payload, 'http_status') || payload.http_status === 200) &&
+      (typeof payload.status === 'string'
+        ? cleanText(payload.status).toLowerCase() === 'success' && payload.success !== false
+        : payload.success === true);
+    const envelope = directSuccess
+      ? { http_status: 200, response: { ...payload, status: 'success' } }
+      : payload;
+    const record = normalizeResult(envelope, { type, nid, dob });
+    const { response: result } = envelope;
     const data = result.data ?? result;
     // A verified result can arrive at the end of the lookup budget.
     const photo = [data.photo, result.photo].find(value => typeof value === 'string' && value.trim());
@@ -285,6 +297,15 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
     return record;
   } catch (e) {
     const error = providerError(e.code === 'record_not_found' ? 'record_not_found' : undefined, e.reason);
+    if (e.reason === 'invalid_envelope') {
+      // Fixed type names and flags only. Never log any provider field values.
+      const kind = value => value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+      error.shape = [
+        'http=' + response.status, 'body=' + kind(payload),
+        'response=' + kind(payload?.response), 'data=' + kind(payload?.data),
+        'debit_flag=' + (typeof payload?.charged === 'boolean' ? 'present' : 'missing'),
+      ].join(' ');
+    }
     if (type === 'premium') {
       const charged = providerDebitStatus(payload);
       if (charged === true || (charged === false && error.code === 'record_not_found' && isEmptyRecordResponse(payload.response))) {
@@ -316,7 +337,8 @@ async function lookupBdxNid(input, fetchImpl = globalThis.fetch) {
   } catch (e) {
     if (e.code === 'provider_unavailable') {
       safeLog('[nid-auto-server-copy] provider lookup failed', type, e.reason || 'unclassified',
-        e.providerCharged === true ? 'debit_confirmed' : 'debit_unknown', 'elapsed_ms=' + (Date.now() - startedAt));
+        e.providerCharged === true ? 'debit_confirmed' : 'debit_unknown',
+        'elapsed_ms=' + (Date.now() - startedAt), ...(e.shape ? [e.shape] : []));
     }
     throw e;
   }

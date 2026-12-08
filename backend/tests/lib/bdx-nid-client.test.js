@@ -29,6 +29,37 @@ describe('BD-X NID adapter', () => {
     expect(opts).toMatchObject({ method: 'GET', redirect: 'error', signal: expect.any(AbortSignal) });
   });
 
+  test.each(['backup', 'half'])('%s accepts a direct success object only for the matching identity', async type => {
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: identity })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: 'success', data: { ...identity, dateOfBirth: '1901-02-04' },
+      })));
+    await expect(lookupBdxNid({ ...input, type }, fetchImpl))
+      .resolves.toMatchObject({ nationalId: identity.nationalId, dateOfBirth: identity.dateOfBirth });
+    await expect(lookupBdxNid({ ...input, type }, fetchImpl))
+      .rejects.toMatchObject({ code: 'provider_unavailable', reason: 'identity_not_matched' });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([
+    { success: false, status: 'success', data: identity },
+    { success: true, http_status: 400, data: identity },
+    { success: true, data: identity, response: null },
+  ])('rejects a contradictory direct Backup result %#', async data => {
+    const fetchImpl = jest.fn().mockResolvedValue(new Response(JSON.stringify(data)));
+    await expect(lookupBdxNid(input, fetchImpl))
+      .rejects.toMatchObject({ code: 'provider_unavailable', reason: 'invalid_envelope' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  test('a direct success does not broaden the Premium response contract', async () => {
+    const fetchImpl = jest.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, data: identity })));
+    await expect(lookupBdxNid({ ...input, type: 'premium' }, fetchImpl))
+      .rejects.toMatchObject({ code: 'provider_unavailable', reason: 'invalid_envelope' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   test('enriches the Premium address line with useful structured fields and keeps both addresses separate', async () => {
     const fetchImpl = jest.fn().mockResolvedValue(reply({ status: 'success', data: {
       ...identity,

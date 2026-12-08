@@ -7,6 +7,7 @@ const { serviceAcceptsNewWork } = require('../lib/serviceAvailability');
 const { availableFor, payForService } = require('../lib/serviceCredits');
 const { lookupBdxNid } = require('../lib/bdxNidClient');
 const { buildAutoNidReportPdf } = require('../lib/autoNidReportPdf');
+const { isCompletePdf } = require('../lib/pdfResponse');
 const { storageKey, fingerprint, encryptReport } = require('../lib/autoNidReportStore');
 const { products, engineIds } = require('../lib/autoNidProducts');
 const telegramNotify = require('../lib/telegramNotify'); // group notifications (2026-11-28)
@@ -124,7 +125,7 @@ const paidFailure = (orderId, price, refunded = false) => ({
   },
 });
 
-async function settlePurchase(client, userId, lookup, option, { hash, key, pdf, addressLimited }) {
+async function settlePurchase(client, userId, lookup, option, { hash, key, pdf, addressLimited, subjectHash }) {
   const filename = 'nid-' + lookup.type + '-report.pdf';
   const documents = pdf
     ? [{ type: 'delivery', filename, originalname: filename, uploaded_by: 'admin', storage: 'auto-nid-report' }]
@@ -134,6 +135,7 @@ async function settlePurchase(client, userId, lookup, option, { hash, key, pdf, 
   if (!pdf) {
     data.auto_nid_paid_failure = true;
     data.auto_nid_request_hash = hash;
+    data.auto_nid_paid_subject = subjectHash;
   }
   const { rows: [order] } = await client.query(
     `INSERT INTO orders (user_id, service_id, status, data, price, idempotency_key, documents)
@@ -182,19 +184,27 @@ async function deliver(client, userId, lookup, apiKey, key) {
     if (row.request_hash !== hash) return reject(409, 'IDEMPOTENCY_CONFLICT');
     if (row.charge_uncertain) return uncertainLookup(row.id);
     if (row.paid_failure) return paidFailure(row.id, row.price, row.status === 'refunded');
-    return ['completed', 'delivered', 'refunded'].includes(row.status)
-      ? accepted(row.id, row.filename, row.address_limited)
-      : reject(409, 'SERVICE_UNAVAILABLE');
+    if (['completed', 'delivered', 'refunded'].includes(row.status)) {
+      return row.filename ? accepted(row.id, row.filename, row.address_limited)
+        : { status: 409, body: { error: 'REPORT_UNAVAILABLE', orderId: row.id } };
+    }
+    return reject(409, 'SERVICE_UNAVAILABLE');
   }
 
   const unresolved = await client.query(
-    `SELECT id FROM orders
-      WHERE user_id = $1 AND status = 'failed'
-        AND data->>'auto_nid_uncertain_subject' = $2
+    `SELECT id, data->>'auto_nid_paid_failure' = 'true' AS paid_failure
+      FROM orders WHERE user_id = $1 AND status IN ('failed', 'refunded')
+        AND COALESCE(data->>'auto_nid_uncertain_subject', data->>'auto_nid_paid_subject') = $2
         AND created_at >= NOW() - INTERVAL '24 hours'
       ORDER BY created_at DESC LIMIT 1`, [userId, subjectHash]
   );
-  if (unresolved.rows.length) return uncertainLookup(unresolved.rows[0].id);
+  if (unresolved.rows.length) {
+    const row = unresolved.rows[0];
+    if (row.paid_failure) {
+      return { status: 409, body: { error: 'PREVIOUS_PAID_REPORT_FAILURE', orderId: row.id } };
+    }
+    return uncertainLookup(row.id);
+  }
 
   const premium = lookup.type === 'premium';
   if (premium && !lookup.acceptedPremiumTerms) return reject(409, 'PREMIUM_TERMS_CHANGED');
@@ -226,19 +236,20 @@ async function deliver(client, userId, lookup, apiKey, key) {
           auto_nid_uncertain_subject: subjectHash,
         }), 0, lookup.key, '[]', 'failed']
       );
-      return uncertainLookup(order.id);
+      return { status: 424, body: { error: 'PROVIDER_RESPONSE_UNCONFIRMED', orderId: order.id } };
     }
     if (!premium || err.providerCharged !== true) throw err;
-    return settlePurchase(client, userId, lookup, option, { hash, key });
+    return settlePurchase(client, userId, lookup, option, { hash, key, subjectHash });
   }
 
   let pdf;
   try {
     pdf = await buildAutoNidReportPdf({ type: lookup.type, label: option.label, record });
+    if (!isCompletePdf(pdf)) throw new Error('Incomplete report PDF');
   } catch (err) {
     if (!premium) throw err;
     safeLog('[nid-auto-server-copy] premium PDF creation failed after verification');
-    return settlePurchase(client, userId, lookup, option, { hash, key });
+    return settlePurchase(client, userId, lookup, option, { hash, key, subjectHash });
   }
   if (!premium) {
     const latestOption = await selectOption();
