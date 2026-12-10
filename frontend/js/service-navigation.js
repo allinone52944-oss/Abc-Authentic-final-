@@ -357,14 +357,15 @@
         retry.remove();
         if (entrySlot) entrySlot.replaceChildren(panel);
         workspace.classList.remove('directory-service-paused');
-        mountHistory(workspace, service.id);
-        links.append(engineLink('আমার কাজ ↓', '#serviceWorkHistory'));
+        // Birth registration already renders its own submitted applications
+        // and uses its original Form-1 download flow from that list.
+        if (service.engine_id !== 'bdris-apply') {
+          mountHistory(workspace, service.id);
+          links.append(engineLink('আমার কাজ ↓', '#serviceWorkHistory'));
+        }
         // Open the existing form view. The native create action stays user-initiated.
         if (service.engine_id === 'passport' || service.engine_id === 'epassport') {
           document.getElementById('start-passport-button')?.click();
-        }
-        if (service.engine_id === 'bdris-apply') {
-          document.getElementById('mAuto')?.click();
         }
       } catch (_) {
         status.textContent = 'সেবা লোড হয়নি। সংযোগ দেখে আবার চেষ্টা করুন।';
