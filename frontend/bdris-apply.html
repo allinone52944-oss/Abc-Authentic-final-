@@ -1410,6 +1410,8 @@ function addrBookFill(id, names, want) {
 }
 function addrBookWire(d) {
   d = d || {};
+  const bookRoot = $('ab_division');
+  let branch = 0;
   const divs = GEO_DATA ? Object.keys(GEO_DATA) : [];
   addrBookFill('ab_division', divs, d.division);
   const onDiv = () => {
@@ -1425,8 +1427,10 @@ function addrBookWire(d) {
     addrBookFill('ab_paurasavaUnion', []);
   };
   const onUp = async (want) => {
+    const request = branch;
     const dv = $('ab_division').value, ds = $('ab_district').value, up = $('ab_cityCorpUpazila').value;
     const zb = $('ab_zone_box'); if (zb) zb.style.display = 'none';
+    addrBookFill('ab_paurasavaUnion', []);
     let arr = [];
     try {
       const u = GEO_DATA[dv][ds][up];
@@ -1445,6 +1449,7 @@ function addrBookWire(d) {
     // and the failure is shown — never a silent empty list.
     if (dv && ds && up) {
       const res = await fetchAddrOpts('zone', { division: dv, district: ds, upazila: up, zone: '' }, 40000, 'birth');
+      if (request !== branch || $('ab_division') !== bookRoot) return;
       const names = (res.options || []).map(o => (typeof o === 'string' ? o : (o.name || o.id || ''))).map(s => String(s).trim()).filter(Boolean);
       if (names.length) { addrBookFill('ab_paurasavaUnion', names, want); return; }
       addrBookFill('ab_paurasavaUnion', []);
@@ -1476,12 +1481,12 @@ function addrBookWire(d) {
     if (!(dv && ds && up && un)) { $('ab_ward').innerHTML = '<option value="">--- আগে ইউনিয়ন / অঞ্চল নির্বাচন করুন ---</option>'; return; }
     $('ab_ward').innerHTML = '<option value="">ওয়ার্ড আসছে…</option>';
     const res = await fetchAddrOpts('ward', { division: dv, district: ds, upazila: up, zone: un }, 40000, 'birth');
-    if (my !== wardSeq) return; // a newer choice replaced this request
+    if (my !== wardSeq || $('ab_division') !== bookRoot) return;
     const names = (res.options || []).map(o => (typeof o === 'string' ? o : (o.name || o.id || ''))).map(x => String(x).trim()).filter(Boolean);
     if (names.length) { addrBookFill('ab_ward', names, want); return; }
     wardText(want, 'ওয়ার্ডের তালিকা আসেনি — ওয়ার্ড ঘরে লিখে দিন');
   };
-  const clearWard = () => { wardSeq++; wardSelect(); $('ab_ward').innerHTML = '<option value="">--- আগে ইউনিয়ন / অঞ্চল নির্বাচন করুন ---</option>'; };
+  const clearWard = () => { branch++; wardSeq++; wardSelect(); $('ab_ward').innerHTML = '<option value="">--- আগে ইউনিয়ন / অঞ্চল নির্বাচন করুন ---</option>'; };
   $('ab_division').onchange = () => { onDiv(); clearWard(); };
   $('ab_district').onchange = () => { onDis(); clearWard(); };
   $('ab_cityCorpUpazila').onchange = () => { clearWard(); onUp(); };
@@ -1491,6 +1496,7 @@ function addrBookWire(d) {
     if (d.division && setSelByText('ab_division', d.division)) { onDiv(); }
     if (d.district && setSelByText('ab_district', d.district)) { onDis(); }
     if (d.cityCorpUpazila && setSelByText('ab_cityCorpUpazila', d.cityCorpUpazila)) { await onUp(d.paurasavaUnion); }
+    if (branch || $('ab_division') !== bookRoot) return;
     if (d.paurasavaUnion) setSelByText('ab_paurasavaUnion', d.paurasavaUnion);
     if ($('ab_paurasavaUnion').value) await onUnion(d.ward);
     else if (d.ward) wardText(d.ward);
@@ -1499,24 +1505,18 @@ function addrBookWire(d) {
 function readAddrFields(prefix, prev) {
   const o = {};
   A_KEYS.forEach(([k]) => {
-    const e = $(prefix + '_' + k);
-    let v = '';
-    if (e) {
-      v = e.tagName === 'SELECT'
-        ? (e.value && e.selectedOptions && e.selectedOptions[0] ? e.selectedOptions[0].text : '')
-        : String(e.value || '').trim();
-      // Phase 1: engine-এর value-first selection-এর জন্য option id-ও
-      // পাঠাই (নাম শুধু পাঠালে বানান ভ্যারিয়েন্টে মেলে না)।
-      if (e.tagName === 'SELECT') {
-        if (e.value && !e.selectedOptions?.[0]?.dataset?.savedAddress) o[k + 'Id'] = e.value;
-        else if (!e.value && prev && prev[k + 'Id']) o[k + 'Id'] = prev[k + 'Id'];
-      }
-    }
-    // পিছনে-এসে দ্রুত “পরবর্তী” চাপলে cascade এখনো ফেরত আসেনি — খালি DOM পুরনো ভালো মান মুছবে না
-    if (!v && prev && prev[k]) v = String(prev[k] || '');
-    o[k] = v;
+    collectAddressField(o, k, prefix + '_' + k, prev);
   });
   return o;
+}
+function collectAddressField(out, key, id, previous) {
+  const field = $(id);
+  const option = field?.tagName === 'SELECT' && field.value ? field.selectedOptions[0] : null;
+  const useSaved = !field || (field.tagName === 'SELECT' && !field.value &&
+    (GEO_STATE[id] === 'loading' || GEO_STATE[id] === 'error'));
+  out[key] = useSaved ? String(previous?.[key] || '') : option?.text || String(field?.value || '').trim();
+  if (option && !option.dataset?.savedAddress) out[key + 'Id'] = option.value;
+  else if (useSaved && previous?.[key + 'Id']) out[key + 'Id'] = previous[key + 'Id'];
 }
 
 /* ═══════════ home view ═══════════ */
@@ -2841,12 +2841,14 @@ function setSelByText(id, text) {
   // never carry those words, so no false match there. Within one
   // zone/ward list the number is unique.
   const bnDigits = (s) => String(s || '').replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
-  const digitsOf = (s) => { const m = bnDigits(s).match(/\d+/g); return m ? m.join('-') : ''; };
-  const zoneWard = (s) => /অঞ্চল|zone|ওয়ার্ড|ward/i.test(s);
-  if (zoneWard(want)) {
+  const digitsOf = (s) => { const m = bnDigits(s).match(/\d+/g); return m ? m.map(n => n.replace(/^0+(?=\d)/, '')).join('-') : ''; };
+  const zoneWard = (s) => /অঞ্চল|zone|ওযার্ড|ward/i.test(s.replace(/[\u09BC]/g, '').replace(/য়/g, 'য'));
+  const numericWard = /(?:^|_)ward$/i.test(id) && /^\d+$/.test(bnDigits(want));
+  if (zoneWard(want) || numericWard) {
     const wD = digitsOf(want);
     if (wD) {
-      const opt2 = Array.from(node.options).find(o => zoneWard(o.text) && digitsOf(o.text) === wD);
+      const opt2 = uniqueOpt(o => (zoneWard(o.text) || (numericWard && /^\d+$/.test(bnDigits(o.text.trim())))) &&
+        digitsOf(o.text) === wD);
       if (opt2) { node.value = opt2.value; return true; }
     }
   }
@@ -2865,6 +2867,7 @@ function degradeToText(id, label, value) {
    - warmFromData deterministic rebuild করে — এক level fail হলেও পরেরটা চলে
    - setGeoState() একমাত্র state transition point */
 const GEO_LOADS = new WeakMap();
+const addressRestoreRuns = new WeakMap();
 const GEO_STATE = {}; // k -> 'idle'|'loading'|'loaded'|'empty'|'error'
 function setGeoState(k, Ls, state) {
   Ls = Ls || GEO_LEVELS;
@@ -2950,7 +2953,10 @@ async function geoLoad(k, Ls, data, wantOv) {
         const zoneErr = addrRes.error || 'error';
         showBanner('err', /SESSION_EXPIRED/.test(zoneErr)
           ? 'সেশন শেষ হয়ে গেছে — আবার লগইন করে সেশন refresh করুন, তারপর উপরের ঘরটা আবার বাছুন (SESSION_EXPIRED)'
-          : 'অঞ্চলের তালিকা আসেনি (' + esc(zoneErr) + ') — উপরের ঘরটা আবার বাছুন');
+          : L.lbl + ' তালিকা আসেনি (' + esc(zoneErr) + ')', () => {
+            hideBanner();
+            geoLoad(k, Ls, data, wantOv).catch(warmFailNote);
+          }, 'আবার চেষ্টা করুন');
         return;
       }
       // zone-এর জন্য WardInCityCorp থেকে এলে fromAlt সেট করো (label-এর জন্য)
@@ -3007,9 +3013,11 @@ async function geoMirror(k, Ls) {
   const L = levelOf(k, Ls); if (!L || !L.childSite) return;
   const node = $(L.ui); if (!node || node.tagName !== 'SELECT' || !node.value) return;
   const label = node.selectedOptions[0].text;
+  const selectedId = node.value;
   // চলমান ধাপ শেষ হওয়া পর্যন্ত অপেক্ষা (রিয়েল-টাইম লকস্টেপ — সাইটে হাত তখনই)
   const t0 = Date.now();
   while (S._opBusy && Date.now() - t0 < 30000) await new Promise(r => setTimeout(r, 700));
+  if ($(L.ui) !== node || node.value !== selectedId || node.selectedOptions[0]?.text !== label) return;
   // সাইটের নিজের option-value-ও পাঠাই — লেবেল-মেলানো ব্যর্থ হলেও নির্বাচন নিশ্চিত
   const site = (L._alt && L.altSite) ? L.altSite : L.site;
   // 2026-10-17: city corp-এর zone WardInCityCorp-এ আসে, PaurasavaOrUnion-এ নয়।
@@ -3021,7 +3029,7 @@ async function geoMirror(k, Ls) {
     const wc = nextL && nextL.altSite;
     if (wc && !String(childSite).includes('WardInCityCorp')) childSite = childSite + ', ' + wc;
   }
-  await mirrorSelect(site, label, childSite, node.value);
+  await mirrorSelect(site, label, childSite, selectedId);
 }
 async function geoChanged(k, Ls, data) {
   Ls = Ls || GEO_LEVELS; data = data || (S.d.s1 = S.d.s1 || {});
@@ -3042,6 +3050,7 @@ async function geoChanged(k, Ls, data) {
     }
     return;
   }
+  addressRestoreRuns.delete($(Ls[0].ui));
   data[k] = label;
   // STALE-ID FIX (2026-11-13): a parent change cleared descendant labels
   // but kept their old option IDs, and the collectors re-sent them.
@@ -3089,7 +3098,12 @@ async function warmFromData() {
   // warm আবার চলে, তাই সর্বশেষ render-এর select-গুলো সবসময় ভরে।
   if (_warmRunning) { _warmQueued = true; return; }
   _warmRunning = true;
+  const root = $('g_country');
+  const run = {};
+  if (root) addressRestoreRuns.set(root, run);
+  const current = () => !!root && $('g_country') === root && addressRestoreRuns.get(root) === run;
   try {
+  if (!current()) return;
   const data = S.d.s1 = S.d.s1 || {};
   if (!data.country) data.country = 'বাংলাদেশ';
   /* Static fill: division সাথে সাথে load করো (country-এর জন্য অপেক্ষা নয়)।
@@ -3097,16 +3111,17 @@ async function warmFromData() {
   const divFillP = (async () => {
     try {
       await loadGeoData();
+      if (!current()) return;
       const divNode = document.getElementById('g_div');
-      if (divNode && divNode.tagName === 'SELECT' && divNode.options.length <= 1) {
+      if (current() && divNode && divNode.tagName === 'SELECT' && divNode.options.length <= 1) {
         await geoLoad('division', GEO_LEVELS, data);
       }
       // Phase 1: silent swallow নয় — division আসলেই খালি থাকলে
       // banner দেখাও, যাতে ব্যবহারকারী বুঝে আবার চেষ্টা করতে পারে।
-      if (divNode && divNode.tagName === 'SELECT' && divNode.options.length <= 1) {
+      if (current() && divNode && divNode.tagName === 'SELECT' && divNode.options.length <= 1) {
         showBanner('err', 'বিভাগের তালিকা আসেনি — উপরের ঘরটা আবার বাছলে চেষ্টা হবে');
       }
-    } catch (e) { showBanner('err', 'বিভাগের তালিকা লোডে সমস্যা — উপরের ঘরটা আবার বাছলে চেষ্টা হবে'); }
+    } catch (e) { if (current()) showBanner('err', 'বিভাগের তালিকা লোডে সমস্যা — উপরের ঘরটা আবার বাছলে চেষ্টা হবে'); }
   })();
   try {
     const withTimeout = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
@@ -3117,6 +3132,7 @@ async function warmFromData() {
     /* Deterministic rebuild: প্রতিটি level চেষ্টা করো, fail হলে error state-এ
        রেখে পরের level-এ যাও (আগের break-এ বাকিগুলো চিরতরে আটকে থাকত) */
     for (const L of GEO_LEVELS) {
+      if (!current()) return;
       const want = data[L.k];
       const node = $(L.ui);
       if (!node) { setGeoState(L.k, GEO_LEVELS, 'error'); continue; }
@@ -3135,6 +3151,7 @@ async function warmFromData() {
           // PERMANENT FIX: zone/ward-এর জন্য 30s (engine endpoint 25s + overhead)
           const tmo = (L.k === 'paurasavaUnion' || L.k === 'ward') ? 30000 : 12000;
           await withTimeout(geoLoad(L.k, GEO_LEVELS, data, want), tmo);
+          if (!current()) return;
           if (!setSelByText(L.ui, want)) {
             setGeoState(L.k, GEO_LEVELS, 'error');
             continue;
@@ -3155,7 +3172,7 @@ async function warmFromData() {
   } finally {
     // আটকে থাকা "লোড হচ্ছে…" dropdown গুলো placeholder-এ ফেরাও
     // (error হলেও চলবে — back navigation-এ আর চিরতরে আটকাবে না)
-    GEO_LEVELS.forEach(L => {
+    if (current()) GEO_LEVELS.forEach(L => {
       try {
         const n = $(L.ui);
         if (n && n.tagName === 'SELECT' && n.options.length === 1 && /লোড হচ্ছে/.test(n.options[0].text)) {
@@ -3177,7 +3194,7 @@ async function warmFromData() {
       });
       const bn = $('sysBanner');
       const sessionMsg = bn && /সেশন শেষ/.test(bn.textContent || '');
-      if (unfilled.length && !sessionMsg) {
+      if (current() && unfilled.length && !sessionMsg) {
         showBanner('err', 'ঠিকানার তালিকা আসেনি: ' + unfilled.map(L => L.lbl).join(', ') + ' — সংরক্ষিত মান বসানো যায়নি', () => { hideBanner(); warmFromData().catch(warmFailNote); }, 'আবার চেষ্টা করুন');
       }
     } catch (e) {}
@@ -3201,7 +3218,10 @@ async function addrWarm(prefix, rec) {
   const Ls = addrGeoLevels(prefix);
   const data = addrRec(prefix);
   const root = $(Ls[0].ui);
-  const current = () => $(Ls[0].ui) === root;
+  if (!root) return;
+  const run = {};
+  addressRestoreRuns.set(root, run);
+  const current = () => $(Ls[0].ui) === root && addressRestoreRuns.get(root) === run;
   await geoLoad(Ls[0].k, Ls, data, rec[Ls[0].k]);
   if (!current()) return;
   // Match the saved labels to official options when the cascade responds.
@@ -3209,6 +3229,7 @@ async function addrWarm(prefix, rec) {
   const missed = [];
   let parentMissed = false;
   for (const L of Ls) {
+    if (!current()) return;
     const want = String(rec[L.k] || data[L.k] || '').trim();
     if (!want) { break; }
     const node = $(L.ui); if (!node) break;
@@ -3226,6 +3247,7 @@ async function addrWarm(prefix, rec) {
     try { await geoMirror(L.k, Ls); } catch (e) {}
     await loadP;
   }
+  if (!current()) return;
   for (const L of missed.slice()) {
     const want = String(rec[L.k] || '').trim();
     const node = $(L.ui);
@@ -3315,17 +3337,7 @@ function renderStep2() {
 function collectStep2() {
   const prev = S.d.s1 || {};
   const g = {};
-  GEO_LEVELS.forEach(L => {
-    const n = $(L.ui);
-    let v = n ? (n.tagName === 'SELECT' ? (n.value ? n.selectedOptions[0].text : '') : String(n.value || '').trim()) : '';
-    // পিছনে-এসে দ্রুত “পরবর্তী” চাপলে ঠিকানার ড্রপডাউন তখনো সাইট থেকে ফেরত আসেনি —
-    // খালি DOM আগের ভালো মান মুছে না ফেলে (নইলে সাইটে অসম্পূর্ণ তথ্য গিয়ে ধাপ আটকে যায়)
-    if (!v) v = String(prev[L.k] || '');
-    g[L.k] = v;
-    // Phase 1: engine-এর value-first selection-এর জন্য option id-ও রাখো।
-    if (n && n.tagName === 'SELECT' && n.value) g[L.k + 'Id'] = n.value;
-    else if (prev[L.k + 'Id']) g[L.k + 'Id'] = prev[L.k + 'Id'];
-  });
+  GEO_LEVELS.forEach(L => collectAddressField(g, L.k, L.ui, prev));
   S.d.s1 = {
     firstNameBn: ($('s1_f_bn').value || '').trim(),
     lastNameBn: ($('s1_l_bn').value || '').trim(),
@@ -3476,10 +3488,11 @@ function collectStep4() {
 }
 function fillPrefixFrom(prefix, rec) {
   rec = rec || {};
-  Object.assign(addrRec(prefix), rec);
+  S.d.s2b = S.d.s2b || {};
+  S.d.s2b[prefix === 'sp' ? 'perm' : 'pres'] = { ...rec };
   A_KEYS.forEach(([k]) => {
     const e = $(prefix + '_' + k); if (!e) return;
-    if (e.tagName === 'SELECT') { if (rec[k]) setSelByText(prefix + '_' + k, rec[k]); }
+    if (e.tagName === 'SELECT') { e.value = ''; if (rec[k]) setSelByText(prefix + '_' + k, rec[k]); }
     else e.value = rec[k] || '';
     e.classList.remove('bad');
   });

@@ -428,6 +428,38 @@ describe('login redirect must not destroy the back entry (2026-10-25)', () => {
 });
 
 describe('zone/ward failure visibility (2026-10-25 zone fix)', () => {
+  test('restores padded city zones and bare union wards from official-style options', () => {
+    const fields = Object.fromEntries(['g', 'sp', 'rp', 'ab'].flatMap(prefix => [
+      [prefix + '_ward', { tagName: 'SELECT', options: [{ value: '4', text: 'ওয়ার্ড নং - ৪' }, { value: '71', text: 'ওয়ার্ড - ৭১' }] }],
+      [prefix + '_zone', { tagName: 'SELECT', options: [{ value: '7', text: 'অঞ্চল - ৭' }] }],
+    ]));
+    const read = name => html.slice(html.indexOf('function ' + name), html.indexOf('\n}', html.indexOf('function ' + name)) + 2);
+    const ctx = { $: id => fields[id] };
+    vm.runInNewContext(read('setSelByText'), ctx);
+    for (const prefix of ['g', 'sp', 'rp', 'ab']) {
+      expect(ctx.setSelByText(prefix + '_zone', 'Zone-07')).toBe(true);
+      expect(ctx.setSelByText(prefix + '_ward', '৭১')).toBe(true);
+      expect(fields[prefix + '_ward'].value).toBe('71');
+      expect(ctx.setSelByText(prefix + '_ward', '০৪')).toBe(true);
+      expect(fields[prefix + '_ward'].value).toBe('4');
+    }
+  });
+
+  test('preserves a loading address but never restores a field the user cleared', () => {
+    const fields = { sp_ward: { tagName: 'SELECT', value: '' }, sp_houseBn: { tagName: 'INPUT', value: '' } };
+    const ctx = { $: id => fields[id], GEO_STATE: { sp_ward: 'loading' } };
+    const start = html.indexOf('function collectAddressField');
+    vm.runInNewContext(html.slice(start, html.indexOf('\n}', start) + 2), ctx);
+    const previous = { ward: '৭১', wardId: 'old-id', houseBn: 'old text' };
+    const loading = {};
+    ctx.collectAddressField(loading, 'ward', 'sp_ward', previous);
+    expect(loading).toEqual({ ward: '৭১', wardId: 'old-id' });
+    ctx.GEO_STATE.sp_ward = 'idle';
+    const cleared = {};
+    ctx.collectAddressField(cleared, 'ward', 'sp_ward', previous);
+    ctx.collectAddressField(cleared, 'houseBn', 'sp_houseBn', previous);
+    expect(cleared).toEqual({ ward: '', houseBn: '' });
+  });
   test('reuses successful address options per form and retries a failed lookup', async () => {
     const emit = jest.fn()
       .mockImplementationOnce((event, query, reply) => reply({ options: [{ id: '1', name: 'Sample' }] }))
@@ -465,7 +497,8 @@ describe('zone/ward failure visibility (2026-10-25 zone fix)', () => {
     // the original "list did not arrive" wording. Both are error
     // banners on the kept select, never a degrade to text.
     expect(m[1]).toMatch(/showBanner\('err', \/SESSION_EXPIRED\/\.test\(zoneErr\)/);
-    expect(m[1]).toMatch(/অঞ্চলের তালিকা আসেনি \(/);
+    expect(m[1]).toContain("L.lbl + ' তালিকা আসেনি ('");
+    expect(m[1]).toContain('geoLoad(k, Ls, data, wantOv).catch(warmFailNote)');
     expect(m[1]).toMatch(/setGeoState\(k, Ls, 'error'\)/);
     // The degradeToText call must not be on the zone/ward empty path:
     // geoLoad's only remaining degradeToText is for other levels, after the zone/ward early return.
