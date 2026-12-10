@@ -14,6 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('node:vm');
 
 const HTML_PATH = path.join(__dirname, '..', '..', '..', 'frontend', 'bdris-apply.html');
 
@@ -427,6 +428,24 @@ describe('login redirect must not destroy the back entry (2026-10-25)', () => {
 });
 
 describe('zone/ward failure visibility (2026-10-25 zone fix)', () => {
+  test('reuses successful address options per form and retries a failed lookup', async () => {
+    const emit = jest.fn()
+      .mockImplementationOnce((event, query, reply) => reply({ options: [{ id: '1', name: 'Sample' }] }))
+      .mockImplementationOnce((event, query, reply) => reply({ ok: false, error: 'busy' }))
+      .mockImplementationOnce((event, query, reply) => reply({ options: [{ id: '2', name: 'Sample' }] }));
+    const code = html.slice(html.indexOf('const addressOptionsCache'), html.indexOf('function mirrorSelect'));
+    const context = { setTimeout, clearTimeout, socket: { emit } };
+    vm.runInNewContext(code, context);
+    const lookup = context.fetchAddrOpts;
+    const parents = { division: 'Sample', district: 'Sample' };
+    const first = lookup('ward', parents, 100, 'birth');
+    expect(lookup('ward', { district: 'Sample', division: 'Sample' }, 100, 'birth')).toBe(first);
+    expect((await first).options[0].id).toBe('1');
+    expect((await lookup('ward', parents, 100, 'birth')).options[0].id).toBe('1');
+    expect((await lookup('ward', parents, 100, 'perm')).error).toBe('busy');
+    expect((await lookup('ward', parents, 100, 'perm')).options[0].id).toBe('2');
+    expect(emit).toHaveBeenCalledTimes(3);
+  });
   test('fetchAddrOpts returns {options, error} instead of collapsing failures to []', () => {
     expect(html).toMatch(/function fetchAddrOpts\(level, parents, tmo, form\)/);
     expect(html).toMatch(/res\(\{ options: \[\], error: 'timeout' \}\)/);

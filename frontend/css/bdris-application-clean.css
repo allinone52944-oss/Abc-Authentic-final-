@@ -88,7 +88,8 @@
   .page-bdris-apply .mode-card.compact .mt { font-size: 15px; line-height: 1.35; }
   .page-bdris-apply .mode-card.compact .ms { line-height: 1.45; }
   .page-bdris-apply .wrap > main.card { padding: 0; }
-  .page-bdris-apply .stepper { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .page-bdris-apply .stepper:not(.hidden) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .page-bdris-apply .topbar .hacts .btn { min-height: 44px; }
   .page-bdris-apply :is(.row2,.row3) { grid-template-columns: minmax(0,1fr); gap: 0; }
   .page-bdris-apply .hero :is(.htitle,.gold) { font-size: 24px; }
   .page-bdris-apply .hacts { width: 100%; }

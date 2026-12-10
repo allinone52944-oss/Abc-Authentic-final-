@@ -432,7 +432,7 @@ input.bad, select.bad{border-color:var(--status-danger); box-shadow:0 0 0 3px rg
 <link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
 <script src="/js/service-navigation.js?v=20261202-3" defer></script>
 <script src="/js/engine-feedback.js?v=20261118-3" defer></script>
-<link rel="stylesheet" href="/css/bdris-application-clean.css?v=20261125-2">
+<link rel="stylesheet" href="/css/bdris-application-clean.css?v=20261210-1">
 <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
   <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
   <script src="/js/service-success.js?v=20261201-1" defer></script>
@@ -2196,7 +2196,6 @@ function goStep(n) {
   // auto-fire against changed data. A fresh deliberate submit
   // after return is the only path.
   S._pendingSubmit = null;
-  window.scrollTo({ top: 0, behavior: 'smooth' });
   if (n === 1) renderStep1();
   else if (n === 2) renderStep2();
   else if (n === 3) renderStep3();
@@ -2204,6 +2203,7 @@ function goStep(n) {
   else if (n === 5) renderStep5();
   else renderStep6();
   renderStepper(n - 1);
+  window.scrollTo({ top: 0, behavior: 'instant' });
 }
 function draftPayload(uiStep) {
   return {
@@ -2765,11 +2765,17 @@ function fetchOpts(selector, tmo) {
 // 40000ms, deliberately LONGER than the backend executor's 30000ms,
 // so the backend's own timeout/error reaches the frontend instead of
 // the frontend giving up first at 25000ms (the old race).
+const addressOptionsCache = new Map();
 function fetchAddrOpts(level, parents, tmo, form) {
-  return new Promise((res) => {
+  const addressForm = form || 'birth';
+  const key = JSON.stringify([addressForm, level, Object.entries(parents || {}).sort()]);
+  const current = addressOptionsCache.get(key);
+  if (current && current.expires > Date.now()) return current.promise;
+  const entry = { expires: Infinity, promise: null };
+  entry.promise = new Promise((res) => {
     let done = false;
     const t = setTimeout(() => { if (!done) { done = true; res({ options: [], error: 'timeout' }); } }, tmo || 40000);
-    socket.emit('GET_ADDRESS_OPTIONS', { level, parents, form: form || 'birth' }, (r) => {
+    socket.emit('GET_ADDRESS_OPTIONS', { level, parents, form: addressForm }, (r) => {
       if (!done) { done = true; clearTimeout(t);
         if (Array.isArray(r)) res({ options: r, error: null });
         else if (r && Array.isArray(r.options)) res({ options: r.options, error: null });
@@ -2777,7 +2783,17 @@ function fetchAddrOpts(level, parents, tmo, form) {
         else res({ options: [], error: 'bad-response' });
       }
     });
+  }).then(result => {
+    if (!result.error && result.options.length) entry.expires = Date.now() + 60000;
+    else if (addressOptionsCache.get(key) === entry) addressOptionsCache.delete(key);
+    return result;
+  }, error => {
+    if (addressOptionsCache.get(key) === entry) addressOptionsCache.delete(key);
+    throw error;
   });
+  if (addressOptionsCache.size >= 32) addressOptionsCache.delete(addressOptionsCache.keys().next().value);
+  addressOptionsCache.set(key, entry);
+  return entry.promise;
 }
 function mirrorSelect(sel, label, childSel, value) {
   return new Promise((res) => {
@@ -3242,18 +3258,18 @@ async function addrWarm(prefix, rec) {
 function renderStep2() {
   setView('flow');
   const s1 = S.d.s1 || {};
-  const selBox = (id, lbl) => '<div class="fld"><label id="' + id + '_lbl">' + esc(lbl) + ' <b>*</b></label>' +
+  const selBox = (id, lbl) => '<div class="fld"><label for="' + id + '" id="' + id + '_lbl">' + esc(lbl) + ' <b>*</b></label>' +
     '<select id="' + id + '">' + (id === 'g_country'
       ? (FB.country || ['বাংলাদেশ']).map(c => '<option value="' + esc(c) + '"' + (c === (s1.country || 'বাংলাদেশ') ? ' selected' : '') + '>' + esc(c) + '</option>').join('')
       : '<option value="">লোড হচ্ছে…</option>') + '</select></div>';
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">২</span> নিবন্ধনাধীন ব্যক্তির পরিচিতি</div>' +
-    '<p class="hint">নাম এক অংশের হলে শেষ অংশ খালি রাখুন — বাকিটা স্বয়ংক্রিয়ভাবে সামলে নেওয়া হবে।</p></div>' +
+    '<p class="hint" id="singleNameHint">এক অংশের নাম হলে প্রথম ঘরে লিখুন। শেষ অংশ খালি রাখতে পারেন।</p></div>' +
     '<div class="row2">' +
       '<div class="fld"><label for="s1_f_bn">নামের প্রথম অংশ (বাংলা) <b>*</b></label><input type="text" id="s1_f_bn" value="' + esc(s1.firstNameBn || '') + '"></div>' +
-      '<div class="fld"><label for="s1_l_bn">নামের শেষ অংশ (বাংলা)</label><input type="text" id="s1_l_bn" value="' + esc(s1.lastNameBn || '') + '"></div>' +
+      '<div class="fld"><label for="s1_l_bn">নামের শেষ অংশ (বাংলা)</label><input type="text" id="s1_l_bn" aria-describedby="singleNameHint" value="' + esc(s1.lastNameBn || '') + '"></div>' +
       '<div class="fld"><label for="s1_f_en">First Name (English) <b>*</b></label><input type="text" id="s1_f_en" value="' + esc(s1.firstNameEn || '') + '"></div>' +
-      '<div class="fld"><label for="s1_l_en">Last Name (English)</label><input type="text" id="s1_l_en" value="' + esc(s1.lastNameEn || '') + '"></div>' +
+      '<div class="fld"><label for="s1_l_en">Last Name (English)</label><input type="text" id="s1_l_en" aria-describedby="singleNameHint" value="' + esc(s1.lastNameEn || '') + '"></div>' +
       dobFieldHtml('s1_dob', 'জন্ম তারিখ (খ্রিঃ)', s1.dob, true) +
       '<div class="fld"><label for="s1_child">পিতা ও মাতার কততম সন্তান <b>*</b></label><select id="s1_child">' +
         FB.thChild.map(t => '<option' + (s1.thChild === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></div>' +
