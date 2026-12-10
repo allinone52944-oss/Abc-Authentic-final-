@@ -35,6 +35,18 @@ test('home button learns the server has no stored copy yet',async()=>{
  const x=setup({ok:false,status:404,body:{error:'FILE_MISSING'}});
  expect(await x.c.downloadOriginal('stored','123456789')).toBe('missing');expect(x.links.length).toBe(0);
 });
+test('a stored entitled copy opens directly without a charge request', async () => {
+ const x = setup(undefined, false);
+ expect(await x.c.downloadOriginal('stored', '123456789', { checkStoredEntitlement: true })).toBe(true);
+ expect(x.calls).toEqual([['/api/bdris-apply/applications/123456789/original-link', 'POST', { Authorization: 'Bearer fixture-session' }]]);
+ expect(x.links).toHaveLength(1);
+});
+test('an unpaid stored copy can proceed to the home charge flow without exposing a link', async () => {
+ const x = setup({ ok: false, status: 404, body: { error: 'PDF_NOT_AVAILABLE' } }, false);
+ expect(await x.c.downloadOriginal('stored', '123456789', { checkStoredEntitlement: true })).toBe('missing');
+ expect(x.calls).toHaveLength(1);
+ expect(x.links).toHaveLength(0);
+});
 test('a refused link never opens anything',async()=>{
  const x=setup({ok:false,status:403,body:{error:'X'}});
  expect(await x.c.downloadOriginal('/x.pdf','123456789')).toBe(false);expect(x.links.length).toBe(0);

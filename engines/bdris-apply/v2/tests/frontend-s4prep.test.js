@@ -39,6 +39,17 @@ function loadSigHelpers() {
   return ctx;
 }
 
+it('requires an explicit type for each attached document before resending', () => {
+  const docs = [{ docType: '40', base64: 'sample' }, { docType: '41', base64: 'sample' }];
+  const ctx = { S: { d: { docs } } };
+  vm.runInNewContext(extractFn('docsReadyForResend'), ctx);
+  assert.equal(ctx.docsReadyForResend(), true);
+  docs.push({ docType: '', base64: 'sample' });
+  assert.equal(ctx.docsReadyForResend(), false);
+  assert.match(extractFn('renderDocRows'), /<option value="">/);
+  assert.doesNotMatch(extractFn('bindDocumentPicker'), /doc\.docType\s*=/);
+});
+
 describe('frontend S4Prep: code-sent only after otpSent:true ack', () => {
   it('renderOtpCode takes a sent flag with a sending default', () => {
     assert.match(html, /function renderOtpCode\(sent\)/);

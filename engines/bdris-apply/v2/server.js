@@ -567,6 +567,7 @@ class BdrisEngineV2 {
           const nav = new BdrisNavigator(session.page);
           const handler = new StepHandler(nav, {
             emit: (ev, msg) => ctx.emit(ev, msg),
+            saveOriginalRecord: (ack, rec) => this.originalFetcher?.saveRec(ack, rec),
             userId: ctx.socket?.abcUser?.id || null,
             // D6: handlers were stateless across steps (new instance
             // per command, never passed singleName/applicantDob), so
@@ -742,17 +743,19 @@ class BdrisEngineV2 {
           const plan = buildPlaywrightFallbackPlan(data || {}, session);
           const handler = new StepHandler(nav, {
             emit: (ev, msg) => ctx.emit(ev, msg),
+            saveOriginalRecord: (ack, rec) => this.originalFetcher?.saveRec(ack, rec),
             userId,
             ...plan.handlerOptions,
           });
           const steps = plan.steps;
+          let result;
           for (const [method, stepParams] of steps) {
-            const r = await handler[method](stepParams);
-            if (!r || r.ok === false) {
-              return { ...r, ok: false, path: 'playwright', failedStep: method };
+            result = await handler[method](stepParams);
+            if (!result || result.ok === false) {
+              return { ...result, ok: false, path: 'playwright', failedStep: method };
             }
           }
-          return { ok: true, path: 'playwright', completed: true };
+          return { ...result, path: 'playwright' };
         } : null);
 
         // Session-seeded HTTP client (gate fix 2026-10-27): seed from
@@ -811,7 +814,7 @@ class BdrisEngineV2 {
           // later FETCH_ORIGINAL {ack} would die with NO_RECORD
           // (the v2 bug the legacy handler fixed). A pure-HTTP
           // success has no ackNum/originalRec, so nothing saves.
-          if (chainResult && chainResult.httpFallback && chainResult.originalRec && chainResult.ackNum) {
+          if (chainResult && chainResult.httpFallback && chainResult.originalRec && chainResult.ackNum && !chainResult.originalSaved) {
             try { if (this.originalFetcher) this.originalFetcher.saveRec(chainResult.ackNum, chainResult.originalRec); } catch { /* ঐচ্ছিক */ }
           }
           return chainResult;
@@ -1227,7 +1230,7 @@ class BdrisEngineV2 {
               // saved it (saveRec had zero production callers),
               // so every post-submit FETCH_ORIGINAL died with
               // NO_RECORD. Persist it here, mirroring v1.
-              if (result.originalRec && result.ackNum) {
+              if (result.originalRec && result.ackNum && !result.originalSaved) {
                 try { if (this.originalFetcher) this.originalFetcher.saveRec(result.ackNum, result.originalRec); } catch { /* ঐচ্ছিক */ }
               }
               socket.emit('BOT_STATUS', {

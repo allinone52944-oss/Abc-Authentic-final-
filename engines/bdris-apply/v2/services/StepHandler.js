@@ -604,91 +604,9 @@ async function fillDoubledLast(page, s1, which) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// Copy-PDF helpers — copied faithfully from v1
-// (engines/bdris-apply/server.js :: isValidPdf / escHtml / fmtBnDate /
-//  addrLine / buildCopyHtml)
-// ═══════════════════════════════════════════════════════════════
 function isValidPdf(buf) {
   if (!buf || buf.length < 1200) return false;
   return buf.slice(0, 5).toString('latin1') === '%PDF-';
-}
-function escHtml(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-function fmtBnDate(iso) {
-  if (!iso) return '';
-  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return String(iso);
-  const months = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
-    'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'];
-  const bn = { 0: '০', 1: '১', 2: '২', 3: '৩', 4: '৪', 5: '৫', 6: '৬', 7: '৭', 8: '৮', 9: '৯' };
-  const toBn = (x) => String(x).replace(/\d/g, (d) => bn[d]);
-  const y = toBn(m[1]), mo = months[parseInt(m[2], 10) - 1] || m[2], d = toBn(String(parseInt(m[3], 10)));
-  return `${d} ${mo}, ${y}`;
-}
-function addrLine(a) {
-  if (!a) return '';
-  return [a.houseBn, a.vilBn, a.postBn, a.paurasavaUnion, a.ward,
-    a.cityCorpUpazila, a.district, a.division].filter(Boolean).join(', ');
-}
-function buildCopyHtml(num, d) {
-  const s1 = d.s1 || {}, s2 = d.s2 || {}, s2b = d.s2b || {}, s3 = d.s3 || {}, s4 = d.s4prep || {};
-  const f = s2.father || {}, m = s2.mother || {};
-  const nameBn = [s1.firstNameBn, s1.lastNameBn].filter(Boolean).join(' ');
-  const nameEn = [s1.firstNameEn, s1.lastNameEn].filter(Boolean).join(' ');
-  const docs = (Array.isArray(s3.docs) ? s3.docs : []).map(x => x && x.name).filter(Boolean).join(', ');
-  const permAddr = s2b.permCopy ? addrLine(s1) : addrLine(s2b.perm);
-  const presAddr = s2b.presCopy ? permAddr : addrLine(s2b.pres);
-  const rows = [
-    ['আবেদনকারীর নাম (বাংলা)', nameBn],
-    ['Name (English)', nameEn],
-    ['জন্ম তারিখ', fmtBnDate(s1.dob)],
-    ['জন্মস্থান', addrLine(s1)],
-    ['পিতার নাম', f.nameBn || ''],
-    ['পিতার জন্ম নিবন্ধন নম্বর', f.brn || ''],
-    ['মাতার নাম', m.nameBn || ''],
-    ['মাতার জন্ম নিবন্ধন নম্বর', m.brn || ''],
-    ['স্থায়ী ঠিকানা', permAddr],
-    ['বর্তমান ঠিকানা', presAddr],
-    ['মোবাইল নম্বর', s4.phone || ''],
-    ['ইমেইল', s4.email || ''],
-    ['সংযুক্ত ডকুমেন্ট', docs],
-  ].filter(r => r[1]);
-  const trs = rows.map(r => `<tr><th>${escHtml(r[0])}</th><td>${escHtml(r[1])}</td></tr>`).join('');
-  return `<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8"><title>আবেদন কপি</title><style>
-    @page { size: A4; margin: 14mm; }
-    * { box-sizing: border-box; }
-    body { font-family: 'Nirmala UI','Noto Sans Bengali','Vrinda','SolaimanLipi',sans-serif; color: #14301f; margin: 0; }
-    .wrap { border: 2px solid #0a7d43; border-radius: 10px; overflow: hidden; }
-    .head { background: #0a7d43; color: #fff; text-align: center; padding: 14px 10px 12px; }
-    .head .bn { font-size: 21px; font-weight: 700; }
-    .head .sub { font-size: 15px; margin-top: 3px; }
-    .head .en { font-size: 11px; letter-spacing: 1.5px; opacity: .9; margin-top: 4px; }
-    .tag { text-align: center; font-size: 13px; font-weight: 700; color: #0a7d43; padding: 10px 0 2px; }
-    .num { margin: 8px 22px 4px; background: #f3faf5; border: 2px dashed #0a7d43; border-radius: 8px; text-align: center; padding: 10px; }
-    .num .lbl { font-size: 11px; color: #4a6b58; }
-    .num .val { font-size: 24px; font-weight: 800; letter-spacing: 2px; color: #0a5d33; margin-top: 2px; }
-    .ok { text-align: center; margin: 6px 0 2px; font-size: 12px; color: #0a7d43; font-weight: 600; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { border-top: 1px solid #d7e4dc; padding: 7px 12px; font-size: 12.5px; text-align: left; vertical-align: top; }
-    th { width: 38%; background: #f6faf7; color: #0a5d33; font-weight: 600; }
-    .foot { margin-top: 12px; display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: #55705f; padding: 0 4px; }
-    .stamp { border: 2px solid #c23b2e; color: #c23b2e; font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 6px; transform: rotate(-3deg); }
-  </style></head><body><div class="wrap">
-    <div class="head">
-      <div class="bn">গণপ্রজাতন্ত্রী বাংলাদেশ সরকার</div>
-      <div class="bn sub">জন্ম নিবন্ধন অনলাইন আবেদন — আবেদন কপি</div>
-      <div class="en">BDRIS — BIRTH REGISTRATION APPLICATION COPY</div>
-    </div>
-    <div class="tag">✔ আবেদন সফলভাবে জমা হয়েছে</div>
-    ${num ? `<div class="num"><div class="lbl">আবেদন নম্বর</div><div class="val">${escHtml(num)}</div></div>` : ''}
-    <div class="ok">অনলাইন জন্ম নিবন্ধন আবেদনের (bdris.gov.bd) কপি — ভবিষ্যতের জন্য সংরক্ষণ করুন</div>
-    <table>${trs}</table>
-    <div class="foot"><span>তৈরি: ${escHtml(new Date().toLocaleString('bn-BD'))}</span>
-      <span class="stamp">অনলাইন কপি</span></div>
-  </div></body></html>`;
 }
 // পাবলিক print-লুকআপে সাবমিট হওয়া হুবহু নাম/তারিখ/মোবাইল লাগে। cinno-সহ রূপ
 // প্রাইমারি, cinno-ছাড়া রূপ বিকল্প; ১-নাম কখনো ডাবল করা হয় না — এক-নাম রূপই থাকে।
@@ -728,6 +646,7 @@ class StepHandler {
     this.navigator = navigator; // BdrisNavigator instance
     this.page = navigator.page;
     this.emit = options.emit || (() => {});
+    this.saveOriginalRecord = options.saveOriginalRecord;
     // v1 appData equivalents — explicit, no globals
     this.applicantDob = options.applicantDob || null; // applicant DOB ISO (2013-rule)
     this.singleName = options.singleName || null;     // 1-name relax data
@@ -2969,11 +2888,17 @@ class StepHandler {
     const ackNum = extractAckNumber(ackText)
       .replace(/[\u09E6-\u09EF]/g, (c) => String(c.charCodeAt(0) - 0x09E6));
     const submissionProof = signApplication(this.userId, ackNum);
+    let originalRec = null;
+    let originalSaved = false;
+    try {
+      originalRec = buildOriginalRec(fd, ackNum);
+      if (originalRec) originalSaved = this.saveOriginalRecord?.(ackNum, originalRec) === true;
+    } catch { /* The final completion still has a chance to save the record. */ }
     this.emit('BOT_STATUS', {
       status: 'COMPLETED', message: '🎉 BDRIS আবেদন সফলভাবে জমা হয়েছে!',
       level: 'ok', ackId: ackText || 'BDRIS পোর্টালে সফলভাবে জমা হয়েছে.',
       ackNum, submissionProof,
-      screenshot: null, pdf: null, original: null,
+      screenshot: null, pdf: null, original: originalSaved ? { appId: ackNum } : null,
       attachmentsPending: true,
       brnNote: s4BrnNote || undefined,
     });
@@ -3020,31 +2945,9 @@ class StepHandler {
       }
     } catch (e) { console.warn('PDF capture:', e.message.slice(0, 80)); }
 
-    // যাচাই: ডাউনলোড আসল PDF কিনা — stub/ভাঙা ফাইল হলে বাদ
-    if (pdf) {
-      let ok = false;
-      try { ok = isValidPdf(Buffer.from(pdf.base64, 'base64')); } catch { ok = false; }
-      if (ok) {
-        if (ackNum) pdf.name = 'abedon-copy-' + ackNum + '.pdf';
-      } else {
-        this.progress('⚠️ সাইটের ডাউনলোড ফাইলটি অসম্পূর্ণ — নিজস্ব আবেদন কপি তৈরি করা হচ্ছে');
-        pdf = null;
-      }
-    }
-    // fallback: নিজস্ব অফিসিয়াল-স্টাইল "আবেদন কপি" PDF (A4)
-    if (!pdf) {
-      try {
-        this.progress('📄 আবেদন কপি (PDF) তৈরি হচ্ছে...');
-        const buf = await this._generateCopyPdf(ackNum, fd);
-        const nm = 'abedon-copy' + (ackNum ? '-' + ackNum : '') + '.pdf';
-        try {
-          const ddir = path.join(__dirname, 'downloads');
-          fs.mkdirSync(ddir, { recursive: true });
-          fs.writeFileSync(path.join(ddir, Date.now() + '-' + nm), buf);
-        } catch { /* সংরক্ষণ ঐচ্ছিক */ }
-        pdf = { name: nm, base64: buf.toString('base64') };
-        this.progress('✔ আবেদন কপি (PDF) তৈরি হয়েছে');
-      } catch (e) { console.warn('genCopyPdf:', e.message.slice(0, 100)); }
+    if (pdf && !isValidPdf(Buffer.from(pdf.base64, 'base64'))) {
+      this.progress('⚠️ সাইট থেকে সম্পূর্ণ PDF পাওয়া যায়নি');
+      pdf = null;
     }
 
     // ALL-BUGS (c): attachments for the already-shown banner —
@@ -3062,17 +2965,12 @@ class StepHandler {
       });
     }
 
-    // আসল PDF prefetch-এর জন্য rec — fetch subsystem (FETCH_ORIGINAL migration)
-    // এটিকে ব্যবহার করবে; v2 handler নিজে background fetcher চালায় না।
-    let originalRec = null;
-    try { originalRec = buildOriginalRec(fd, ackNum); } catch { /* ঐচ্ছিক */ }
-
     return {
       ok: true, completed: true, step: 7, blocked: false,
       message: '🎉 BDRIS আবেদন সফলভাবে জমা হয়েছে!',
       ackId: ackText, ackNum, submissionProof, screenshot,
       pdf: pdf ? { name: pdf.name, bytes: pdf.base64.length } : null,
-      originalRec,
+      originalRec, originalSaved,
       failed: [],
       brnNote: s4BrnNote || undefined,
     };
@@ -3081,17 +2979,6 @@ class StepHandler {
   // v1 private helpers — copied faithfully from engines/bdris-apply/server.js
   // (selectors, timing, workarounds unchanged)
   // ═══════════════════════════════════════════════════════════════
-
-  // v1 generateCopyPdf used a module-level browser context; v2 uses the
-  // current page's context (no globals).
-  async _generateCopyPdf(num, fd) {
-    const p = await this.page.context().newPage();
-    try {
-      await p.setContent(buildCopyHtml(num, fd), { waitUntil: 'load' });
-      await p.waitForTimeout(400);
-      return await p.pdf({ format: 'A4', printBackground: true });
-    } finally { await p.close().catch(() => {}); }
-  }
 
   // union selector-এ সবসময় প্রথম VISIBLE element (hidden ডুপ্লিকেট এড়াতে)
   async _waitVisible(selectors, timeout = 12000) {

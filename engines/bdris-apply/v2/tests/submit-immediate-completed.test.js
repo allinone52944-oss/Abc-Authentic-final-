@@ -55,6 +55,10 @@ test('COMPLETED emits before screenshot/PDF capture completes', async () => {
     };
     const h = new StepHandler({ page }, {
       emit: (ev, payload) => { events.push({ ev, payload }); },
+      saveOriginalRecord: (ack, record) => {
+        events.push({ ev: 'original-record-saved', ack, record });
+        return true;
+      },
       userId: 'u1',
     });
     h._ensureOtpStep = async () => ({ ok: true });
@@ -65,7 +69,9 @@ test('COMPLETED emits before screenshot/PDF capture completes', async () => {
     const tok = validChargeToken('u1', 'test-secret-all-bugs-c', 'imm-completed-1');
     let settled = false;
     const pending = h.submitS4({
-      otp: '123456', _chargeToken: tok, s1: {}, s2: {}, s2b: {}, s3: {}, s4prep: {},
+      otp: '123456', _chargeToken: tok,
+      s1: { firstNameEn: 'Sample', dob: '2000-03-04' },
+      s2: {}, s2b: {}, s3: {}, s4prep: { phone: '01000000000' },
     }).then(() => { settled = true; }, () => { settled = true; });
 
     // The banner event must arrive while capture is still hung.
@@ -74,6 +80,10 @@ test('COMPLETED emits before screenshot/PDF capture completes', async () => {
       (e) => e.ev === 'BOT_STATUS' && e.payload && e.payload.status === 'COMPLETED'
     );
     assert.ok(completed, 'COMPLETED must fire even while screenshot capture hangs');
+    const originalSaved = events.find(e => e.ev === 'original-record-saved');
+    assert.ok(originalSaved, 'the PDF lookup record must be saved before capture');
+    assert.ok(events.indexOf(originalSaved) < events.indexOf(completed));
+    assert.deepEqual(completed.payload.original, { appId: '123456789' });
     assert.equal(completed.payload.attachmentsPending, true);
     assert.match(String(completed.payload.ackId || ''), /123456789/);
     assert.equal(verifyApplication(completed.payload.submissionProof, 'u1', '123456789'), true);

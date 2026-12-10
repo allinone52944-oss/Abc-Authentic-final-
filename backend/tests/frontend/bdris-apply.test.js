@@ -519,8 +519,8 @@ describe('ALL-BUGS cycle (2026-10-30): OTP view, real errors, PDF path, step-1, 
     expect(html).toMatch(/এই নম্বরে আর কোড আসবে না, অন্য নম্বর ব্যবহার করুন/);
   });
 
-  test('(d) original-PDF button is the single driven state: progress-aware watchdog, real failure reason, once-only auto-download', () => {
-    expect(html).toMatch(/S\._origProgressAt = Date\.now\(\)/);
+  test('(d) original-PDF button waits for a connected fetch and shows actual failures', () => {
+    expect(html.includes('if (socket.connected && Date.now() < until) { _armOrigWatch(until); return; }')).toBe(true);
     expect(html).toMatch(/_armOrigWatch/);
     expect(html).toMatch(/আসল PDF আনা যায়নি/);
     expect(html).toMatch(/if \(!ORIG_AUTODLED\[ono\]\) \{ ORIG_AUTODLED\[ono\] = 1; downloadOriginal\(u, ono\); \}/);
@@ -1020,8 +1020,8 @@ describe('bdris-apply.html — 381–760px band (audit #59)', () => {
 
   test('the stepper wraps instead of hiding in a horizontal scroll', () => {
     const mq = html.slice(html.indexOf('@media (max-width:760px){'));
-    expect(mq).toContain('.stepper{flex-wrap:wrap; overflow-x:visible}');
-    expect(mq).toContain('.stp{flex:1 1 45%;');
+    expect(mq).toContain('.stepper:not(.hidden){display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); overflow-x:visible}');
+    expect(mq).toContain('.stp{min-width:0; white-space:normal}');
     expect(mq).not.toContain('.stp{flex:none; min-width:118px}');
     // the base stepper still scrolls on desktop widths where all six steps fit
     expect(html).toContain('.stepper{display:flex; gap:8px; margin-bottom:20px; overflow-x:auto;');
@@ -1093,7 +1093,8 @@ describe('audit #78 — DONE page: one driven path for the original PDF', () => 
     expect(html).toContain('S._origWantDl = canon;');
     expect(html).toContain('const wantDl = S._origWantDl != null');
     // The DONE background fetch never marks a download want.
-    const bgPdf = html.slice(html.indexOf('(function bgPdf()'), html.indexOf('S._origProgressAt = Date.now();'));
+    const start = html.indexOf('(function bgPdf()');
+    const bgPdf = html.slice(start, html.indexOf('  })();', start));
     expect(bgPdf).not.toContain('_origWantDl');
   });
 });

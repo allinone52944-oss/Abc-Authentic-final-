@@ -167,8 +167,8 @@ input::placeholder{color:var(--text-dim)}
 input:focus, select:focus, textarea:focus{border-color:var(--primary-700); box-shadow:0 0 0 3px rgba(37,99,235,.15)}
 input.bad, select.bad{border-color:var(--status-danger); box-shadow:0 0 0 3px rgba(251,113,133,.15); animation:shake .3s}
 @keyframes shake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
-.row2{display:grid; grid-template-columns:1fr 1fr; gap:12px}
-.row3{display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px}
+.row2{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px}
+.row3{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px}
 
 /* ── radio cards ── */
 .rcard{
@@ -361,24 +361,26 @@ input.bad, select.bad{border-color:var(--status-danger); box-shadow:0 0 0 3px rg
   .row2,.row3{grid-template-columns:1fr; gap:10px}
   .hacts{width:100%}
   .hacts .btn{flex:1}
-  .stepper{flex-wrap:wrap; overflow-x:visible}
-  .stp{flex:1 1 45%; min-width:0; white-space:normal}
+  .stepper:not(.hidden){display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); overflow-x:visible}
+  .stp{min-width:0; white-space:normal}
   /* Audit #60 — tap target: the preview 'ঠিক করুন' button. */
   .pvedit{min-height:36px; padding:9px 14px}
   .otpbox{width:41px; height:50px; font-size:20px}
-  .docrow{grid-template-columns:46px 1fr auto; }
-  .docrow .dtype{grid-column:2 / -1}
+  .docrow{grid-template-columns:44px minmax(0,1fr) auto}
+  .docrow .dtype{grid-column:1 / -1; grid-row:2; min-width:0}
+  .docrow [data-rm]{grid-column:3; grid-row:1; min-width:44px; min-height:44px}
   /* মোবাইল-সহজ: iOS-এর অটো-জুম বন্ধে ইনপুট ১৬px; প্রতিটি বাটন পুরো চওড়া ও বড় */
   input[type=text], input[type=tel], input[type=email], input[type=date], input[type=number], input:not([type]), select, textarea{font-size:16px}
   #btnRow .btn{width:100%; padding:13px 18px}
-  .pvrow{grid-template-columns:112px 1fr; font-size:13.5px}
+  .pvrow{grid-template-columns:minmax(0, 112px) minmax(0, 1fr); font-size:13.5px}
   .pvsec{margin:13px 0 2px}
 }
 @media (max-width:380px){
   .wrap{padding:12px 8px 46px}
-  .otpbox{width:34px; height:44px; font-size:18px; border-radius:10px}
+  .otpbox{width:clamp(25px, 10vw, 34px); min-width:0; padding-inline:0; height:44px; font-size:18px; border-radius:10px}
   .otpboxes{gap:6px}
-  /* Audit #59 — .row2/.row3 are already 1-column at ≤760px now. */
+  .pvsheet{padding-inline:10px}
+  .pvrow{grid-template-columns:1fr; gap:2px}
 }
 .wrap{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
 /* ── dashboard: স্ক্রল ছাড়া এক পর্দা ── */
@@ -890,12 +892,6 @@ function copyText(txt) {
     try { document.execCommand('copy'); done(); } catch { note('কপি করা যায়নি — নিজে লিখে নিন', 'warn'); }
     ta.remove();
   }
-}
-function dlBase64(name, b64, mime) {
-  const a = document.createElement('a');
-  a.href = 'data:' + (mime || 'application/pdf') + ';base64,' + b64;
-  a.download = name || 'bdris-application.pdf';
-  document.body.appendChild(a); a.click(); a.remove();
 }
 function b64Of(dataUrl) { const i = String(dataUrl || '').indexOf(','); return i >= 0 ? dataUrl.slice(i + 1) : ''; }
 
@@ -1538,9 +1534,12 @@ async function fetchHomeOriginal(b, ackNo) {
   const key = pdfChargeKey(ackNo);
   if (!key) { note('এই আবেদনের নম্বর সংরক্ষিত হয়নি — আসল PDF আনা যাবে না', 'warn'); return; }
   const canon = canonicalAck(ackNo);
-  b.disabled = true; b.textContent = '⏳ চার্জ হচ্ছে…';
+  b.disabled = true; b.textContent = '⏳ নামানো হচ্ছে…';
   let emitted = false;
   try {
+    const stored = await downloadOriginal('stored', canon, { checkStoredEntitlement: true });
+    if (stored !== 'missing') return;
+    b.textContent = '⏳ চার্জ হচ্ছে…';
     const token = await charge('pdf', key);
     if (!token) return;
     // Keep the paid token where downloadOriginal (B10 gate) finds it.
@@ -1597,7 +1596,6 @@ function renderHome() {
       '<div class="ds">নম্বর: ' + esc(a.no) + ' • ' + esc(fmtTime(a.at)) + '</div></div>' +
       '<div class="da">' +
       (!isSentinelAck(a.no) ? '<button class="btn small" data-copy="' + esc(a.no) + '">📋 নম্বর কপি</button>' : '') +
-      (a.pdfB64 ? '<button class="btn ghost small" data-pdf="' + esc(a.id) + '">⬇️ কপি</button>' : '') +
       (!isSentinelAck(a.no) ? '<button class="btn small" data-orig="' + esc(a.no) + '">⬇️ আসল PDF</button>' : '') +
       '<button class="btn danger small" data-ackdel="' + esc(a.id) + '">🗑️ মুছুন</button></div></div>').join('') + '</div>') : '';
   showBody(
@@ -1620,11 +1618,6 @@ function renderHome() {
   const isCurrentHome = () => home.isConnected && S.view === 'home' && historyKey('bdris_acks') === accountKey;
   $('mManual').onclick = () => startManual();
   els('[data-copy]').forEach(b => b.onclick = () => copyText(b.dataset.copy));
-  els('[data-pdf]').forEach(b => b.onclick = () => {
-    const rec = getAcks().find(x => x.id === b.dataset.pdf);
-    if (rec && rec.pdfB64) dlBase64(rec.pdfName || 'bdris-copy.pdf', rec.pdfB64);
-    else note('সংরক্ষিত কপি পাওয়া যায়নি', 'warn');
-  });
   els('[data-ackdel]').forEach(b => b.onclick = async () => {
     const rec = getAcks().find(x => x.id === b.dataset.ackdel);
     // MONEY/PDF (B7): if this card holds the ONLY PDF copy (a local
@@ -2385,7 +2378,8 @@ function docsMetaSig(payload) {
    is still started by the user's single banner click, not by the bot. */
 function docsReadyForResend() {
   const docs = S.d.docs || [];
-  return ['40', '41'].every(t => docs.some(d => String(d.docType) === t && d.base64));
+  return docs.every(d => ['40', '41'].includes(String(d.docType))) &&
+    ['40', '41'].every(t => docs.some(d => String(d.docType) === t && d.base64));
 }
 function documentsReturnAction() {
   hideBanner();
@@ -3616,7 +3610,8 @@ function fileToDoc(f) {
 }
 function docTypeStatus() {
   const docs = S.d.docs || [];
-  return { n: docs.length, has40: docs.some(d => d.docType === '40'), has41: docs.some(d => d.docType === '41') };
+  return { n: docs.length, has40: docs.some(d => d.docType === '40'), has41: docs.some(d => d.docType === '41'),
+    untyped: docs.some(d => !['40', '41'].includes(d.docType)) };
 }
 function renderDocRows() {
   const box = $('docRows'); if (!box) return;
@@ -3628,7 +3623,7 @@ function renderDocRows() {
     box.innerHTML = docs.map((d, i) => '<div class="docrow">' +
       (d.base64 ? '<img class="dthumb" data-full="' + i + '" src="data:' + esc(d.mimeType || 'image/jpeg') + ';base64,' + d.base64 + '" alt="">' : '<span class="dthumb" style="display:flex;align-items:center;justify-content:center;font-size:20px">🖼️</span>') +
       '<span class="dname">' + esc(d.name) + '</span>' +
-      '<select class="dtype" data-i="' + i + '" aria-label="কাগজের ধরন">' + DOC_TYPES.map(t =>
+      '<select class="dtype" data-i="' + i + '" aria-label="কাগজের ধরন"><option value="">কাগজের ধরন বেছে নিন</option>' + DOC_TYPES.map(t =>
         '<option value="' + t.v + '"' + (d.docType === t.v ? ' selected' : '') + '>ধরন ' + t.v + ' — ' + esc(t.t) + '</option>').join('') +
       '</select><button class="btn danger small" data-rm="' + i + '">✕</button></div>').join('');
     box.querySelectorAll('.dthumb[data-full]').forEach(im => im.onclick = () => {
@@ -3673,8 +3668,6 @@ function bindDocumentPicker(afterUpload) {
         const doc = await fileToDoc(file);
         if (!pickerIsCurrent()) return;
         if (!doc) { uploadWarning = true; note('“' + file.name + '” পড়া যায়নি — আবার চেষ্টা করুন', 'warn'); continue; }
-        const status = docTypeStatus();
-        doc.docType = !status.has40 ? '40' : (!status.has41 ? '41' : '40');
         form.docs.push(doc);
       }
       renderDocRows();
@@ -3732,6 +3725,7 @@ function submitStep5() {
   const st = docTypeStatus(), bad = [];
   if (!st.n) bad.push('কমপক্ষে ১টি কাগজের ছবি যোগ করুন');
   if (st.n && !(st.has40 && st.has41)) bad.push('দুই ধরনের কাগজ দরকার — ধরন ৪০ ও ধরন ৪১ দুটোই চিহ্নিত করুন');
+  else if (st.untyped) bad.push('যোগ করা প্রতিটি ছবির সঠিক ধরন বেছে নিন');
   // OTHERS-FILL (2026-11-01): অন্যান্য/অভিভাবক হলে ওই ব্যক্তির
   // তথ্য ছাড়া সাইট এগোতে দেবে না — এগোনোর আগেই এখানে থামা।
   syncOtherFromDom();
@@ -4883,19 +4877,14 @@ function showDone(d, restore) {
     // ALL-BUGS (d): ONE driven path for the original PDF — the
     // button itself is the state (preparing → ready → failed),
     // never a separate auto-download promise beside it. The
-    // watchdog only relabels to retry when NO progress event
-    // arrived for 120s (socket dead mid-fetch); while progress
-    // flows the job is alive and bounded by its own 5-min job
-    // timeout, so the watchdog re-arms instead of lying about a
-    // retry. A later real result still wins (sets _origDone).
-    S._origProgressAt = Date.now();
+    // Progress is emitted once per stage, so a quiet but connected
+    // fetch can still be running until the server's job timeout.
     const _armOrigWatch = (until) => {
       setTimeout(() => {
         const done = S._origDone && S._origDone[key];
         const still = $('akOrigPend');
         if (done || !still || S._origAutoDl !== key) return;
-        const fresh = Date.now() - (S._origProgressAt || 0) < 120000;
-        if (fresh && Date.now() < until) { _armOrigWatch(until); return; }
+        if (socket.connected && Date.now() < until) { _armOrigWatch(until); return; }
         still.disabled = false; still.style.opacity = '';
         still.textContent = '⬇️ আসল PDF আবার আনুন';
         still.onclick = () => { note('⏳ আসল কপি আনা হচ্ছে…', 'info'); socket.emit('FETCH_ORIGINAL', { ack: key }); };
@@ -4916,7 +4905,7 @@ function showDone(d, restore) {
    প্রস্তুত হলেই নেমে যায়) */
 const ORIG_READY = {};
 const ORIG_AUTODLED = {};
-async function downloadOriginal(url, no) {
+async function downloadOriginal(url, no, options) {
   const canon = canonicalAck(no);
   if (!canon || !url) { note('আবেদন নম্বর বা আসল PDF পাওয়া যায়নি', 'err'); return false; }
   S._pdfDownloading = S._pdfDownloading || {};
@@ -4926,17 +4915,19 @@ async function downloadOriginal(url, no) {
   const label = button && button.textContent;
   if (button) { button.disabled = true; button.textContent = 'আসল PDF নামানো হচ্ছে…'; }
   try {
+    const checkStoredEntitlement = options?.checkStoredEntitlement === true;
     // Preserve the original authenticated, idempotently paid download gate.
     const key = pdfChargeKey(canon);
     S._pdfTok = S._pdfTok || {};
     const receipt = S._pdfTok[key];
     let token = receipt && Date.now() - receipt.at < 25 * 60 * 1000 ? receipt.tok : null;
-    if (!token) {
+    if (!token && !checkStoredEntitlement) {
       token = await charge('pdf', key);
       if (!token) return false;
       S._pdfTok[key] = { tok: token, at: Date.now() };
     }
-    const headers = { 'Authorization': 'Bearer ' + getToken(), 'X-Charge-Token': token };
+    const headers = { 'Authorization': 'Bearer ' + getToken() };
+    if (token) headers['X-Charge-Token'] = token;
     const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined;
     // ONE-TAP (2026-11-13): a blob saved after long waits was silently
     // dropped by many phones/WebViews ("message shown, nothing
@@ -4948,7 +4939,8 @@ async function downloadOriginal(url, no) {
     let j = null; try { j = await r.json(); } catch (e) { j = null; }
     if (!r.ok || !j || !j.url) {
       const code = j && j.error;
-      if (url === 'stored' && (code === 'FILE_MISSING' || code === 'NOT_FOUND' || code === 'PDF_NOT_AVAILABLE')) return 'missing';
+      if (url === 'stored' && (code === 'FILE_MISSING' || code === 'PDF_NOT_AVAILABLE' ||
+          (!checkStoredEntitlement && code === 'NOT_FOUND'))) return 'missing';
       if (code === 'FILE_MISSING') { note('⚠️ আসল PDF সার্ভারে এখনো সংরক্ষণ হয়নি — একটু পরে আবার চাপুন', 'err'); return false; }
       note('⚠️ আসল PDF নামানো যায়নি — ' + (r.status === 401 ? 'আবার লগইন করুন' : r.status === 403 ? 'এই কপির অনুমতি নেই' : 'সার্ভার জবাব ' + r.status), 'err');
       return false;
@@ -5451,6 +5443,7 @@ function validateAuto() {
   const st = docTypeStatus();
   if (!st.n) bad.push('কমপক্ষে ১টি কাগজের ছবি যোগ করুন');
   else if (!(st.has40 && st.has41)) bad.push('দুই ধরনের কাগজ দরকার — ধরন ৪০ ও ৪১ দুটোই চিহ্নিত করুন');
+  else if (st.untyped) bad.push('যোগ করা প্রতিটি ছবির সঠিক ধরন বেছে নিন');
   if (!/^01\d{9}$/.test(S.d.phone)) { bad.push('মোবাইল নম্বর (১১ ডিজিট, 01 দিয়ে শুরু)'); mark('a_phone'); }
   if (S.d.email && !/^\S+@\S+\.\S+$/.test(S.d.email)) { bad.push('ইমেইল ঠিক নেই'); mark('a_email'); }
   return bad;
@@ -6323,7 +6316,6 @@ socket.on('BOT_STATUS', (d) => {
   // PREMIUM-PROGRESS (2026-10-28): ফেচের লাইভ ধাপ — DONE-এর pending
   // বোতামে ধাপের লেখা বসে (চুপচাপ ১ মিনিট নয়); বোতাম না থাকলে note।
   if (st === 'ORIGINAL_PDF_PROGRESS') {
-    S._origProgressAt = Date.now();
     // MONEY/PDF (C14): per-ack progress, so the home watchdog judges
     // its own fetch, not another fetch's progress.
     try { const k = String(d.ackId || '').replace(/\D/g, ''); if (k) { (S._origProgressByAck = S._origProgressByAck || {})[k] = Date.now(); } } catch {}
