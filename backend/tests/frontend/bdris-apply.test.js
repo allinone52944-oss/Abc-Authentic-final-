@@ -432,6 +432,7 @@ describe('zone/ward failure visibility (2026-10-25 zone fix)', () => {
     const fields = Object.fromEntries(['g', 'sp', 'rp', 'ab'].flatMap(prefix => [
       [prefix + '_ward', { tagName: 'SELECT', options: [{ value: '4', text: 'ওয়ার্ড নং - ৪' }, { value: '71', text: 'ওয়ার্ড - ৭১' }] }],
       [prefix + '_zone', { tagName: 'SELECT', options: [{ value: '7', text: 'অঞ্চল - ৭' }] }],
+      [prefix + '_union', { tagName: 'SELECT', options: [{ value: '1988', text: 'পি, এম, খালী' }] }],
     ]));
     const read = name => html.slice(html.indexOf('function ' + name), html.indexOf('\n}', html.indexOf('function ' + name)) + 2);
     const ctx = { $: id => fields[id] };
@@ -442,6 +443,8 @@ describe('zone/ward failure visibility (2026-10-25 zone fix)', () => {
       expect(fields[prefix + '_ward'].value).toBe('71');
       expect(ctx.setSelByText(prefix + '_ward', '০৪')).toBe(true);
       expect(fields[prefix + '_ward'].value).toBe('4');
+      expect(ctx.setSelByText(prefix + '_union', 'পিএমখালী')).toBe(true);
+      expect(fields[prefix + '_union'].value).toBe('1988');
     }
   });
 

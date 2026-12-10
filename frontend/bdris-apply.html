@@ -2821,6 +2821,8 @@ function setSelByText(id, text) {
   const norm = typeof geoNorm === 'function' ? geoNorm :
     (typeof bnNormJs === 'function' ? bnNormJs : (s => String(s || '').trim()));
   const wN = norm(want);
+  const compact = (s) => norm(s).replace(/[\s.,।\u2010-\u2015-]/g, '');
+  const compactWant = compact(want);
   // 2026-11-13: partial-name matches are accepted only when exactly one
   // real option matches; an ambiguous name (e.g. "ঢাকা" vs North/South
   // city corporation) is left unselected for the user instead of guessed.
@@ -2828,6 +2830,7 @@ function setSelByText(id, text) {
   const uniqueOpt = (fn) => { const m = options.filter(o => o.value && fn(o)); return m.length === 1 ? m[0] : null; };
   const opt = options.find(o => o.text.trim() === want) ||
     options.find(o => norm(o.text) === wN) ||
+    (compactWant && uniqueOpt(o => compact(o.text) === compactWant)) ||
     uniqueOpt(o => o.text.trim() && (norm(o.text).includes(wN) || wN.includes(norm(o.text.trim())))) ||
     uniqueOpt(o => o.text.trim() && (o.text.includes(want) || want.includes(o.text.trim())));
   if (opt) { node.value = opt.value; return true; }
