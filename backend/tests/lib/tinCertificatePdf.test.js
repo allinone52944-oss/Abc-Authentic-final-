@@ -4,7 +4,7 @@
 // Uses clearly fake data (never a real taxpayer's details) and asserts
 // the certificate structure, the QR payload format, and the date forms.
 
-const { PDFDocument } = require('pdf-lib');
+const { PDFDocument, decodePDFRawStream } = require('pdf-lib');
 const {
   buildTinCertificatePdf, qrPayload, parseDate, longDate, dmyDate,
 } = require('../../lib/tinCertificatePdf');
@@ -60,6 +60,9 @@ test('certificate is one A4 page and carries the certificate text', async () => 
   const { width, height } = doc.getPage(0).getSize();
   expect(Math.round(width)).toBe(595);
   expect(Math.round(height)).toBe(842);
-  // Text content is verified by rendering, not by raw bytes: pdfkit embeds
-  // subset fonts, so the literal strings do not appear in the raw stream.
+  const page = doc.getPage(0);
+  const commands = Buffer.from(decodePDFRawStream(page.node.Contents()).decode()).toString('ascii');
+  const watermarkDraw = commands.search(/334 0 0 -335 125 542 cm\s+\/I\d+ Do/);
+  expect(watermarkDraw).toBeGreaterThanOrEqual(0);
+  expect(commands.search(/^BT$/m)).toBeGreaterThan(watermarkDraw);
 });

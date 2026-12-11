@@ -137,6 +137,9 @@ async function buildTinCertificatePdf(record, now = new Date()) {
     // Top emblem, 60 x 59.3 at (270, 65.1).
     if (fs.existsSync(EMBLEM)) doc.image(EMBLEM, 270, 65.1, { width: 60, height: 59.3 });
 
+    // Paint the watermark before the TIN and body text so they stay visible.
+    if (fs.existsSync(WATERMARK)) doc.image(WATERMARK, 125, 207, { width: 334, height: 335 });
+
     // Titles, 13pt, centred. The sample centres on x=300 (a 600-wide
     // box), not on the 595-wide page centre, so use width 600 at x=0.
     doc.font('arial-bold').fontSize(13).fillColor('#000000');
@@ -150,9 +153,6 @@ async function buildTinCertificatePdf(record, now = new Date()) {
     const tinWidth = doc.widthOfString(tinLine);
     const tinX = 300 - tinWidth / 2;
     doc.lineWidth(0.87).moveTo(tinX, 230.9).lineTo(tinX + tinWidth, 230.9).stroke();
-
-    // Watermark emblem behind the body, 334 x 335 at (125, 207).
-    if (fs.existsSync(WATERMARK)) doc.image(WATERMARK, 125, 207, { width: 334, height: 335 });
 
     // Certify paragraph, 10pt. Values in bold, exactly as the sample words it.
     // The sample's lines are 15pt apart, so lineGap 3.5 on the 11.5pt default.
