@@ -259,6 +259,19 @@ input.bad, select.bad{border-color:var(--status-danger); box-shadow:0 0 0 3px rg
 .vbadge.warn{color:var(--status-warn); border-color:rgba(251,191,36,.4); background:rgba(251,191,36,.08)}
 .vbadge.wait{color:var(--text-muted); border-color:var(--bg-subtle); background:var(--bg-surface)}
 .vreason{font-size:12px; color:var(--status-warn); margin-top:4px; line-height:1.4; overflow-wrap:anywhere}
+.parent-conflict{
+  display:grid; grid-template-columns:36px minmax(0,1fr); align-items:start; gap:12px;
+  margin:0 0 16px; padding:clamp(12px,3vw,18px); scroll-margin-top:16px;
+  border:1px solid #f2d39a; border-inline-start:4px solid #b45309; border-radius:var(--r-lg);
+  background:#fffbeb; color:#78350f;
+}
+.parent-conflict .conflict-icon{
+  display:grid; place-items:center; width:36px; height:36px; border-radius:50%;
+  background:#fef3c7; color:#92400e; font-size:21px; font-weight:700; line-height:1;
+}
+.parent-conflict h3{font-size:clamp(16px,4vw,19px); line-height:1.4}
+.parent-conflict p{font-size:14px; margin-top:4px; line-height:1.55}
+.parent-conflict .btn{margin-top:10px}
 
 /* ── live note ── */
 .livenote{display:none; align-items:center; gap:10px; margin-top:16px; padding:12px 15px;
@@ -3426,7 +3439,7 @@ function submitStep2() {
 }
 
 /* ═══════════ step 3: পিতামাতা ═══════════ */
-function renderStep3() {
+function renderStep3(firstChildConflict = false) {
   setView('flow');
   const s2 = S.d.s2 || {}; const f = s2.father || {}, m = s2.mother || {};
   const brnExempt = isParentBrnExemptClient(S.d.s1.dob);
@@ -3453,8 +3466,20 @@ function renderStep3() {
       ? '<p class="hint">২০১৩-এর আগে জন্ম — পিতামাতার জন্ম নিবন্ধন নম্বর না থাকলেও এগোনো যাবে (নাম অবশ্যই লাগবে)।</p>'
       : '<p class="hint">পিতামাতা দুজনের ১৭ ডিজিটের জন্ম নিবন্ধন নম্বর ও জন্ম তারিখ দিন। দুজনের যাচাই সফল হলে পরের ধাপ খুলবে।</p>') +
     '</div>' +
+    (firstChildConflict
+      ? '<div class="parent-conflict" id="firstChildConflict" role="alert" tabindex="-1" aria-labelledby="firstChildTitle">' +
+        '<span class="conflict-icon" aria-hidden="true">!</span><div>' +
+        '<h3 id="firstChildTitle">মায়ের নামে প্রথম সন্তান আগে থেকেই নিবন্ধিত</h3>' +
+        '<p>BDRIS এই সন্তানক্রমে আবেদন এগোতে দিচ্ছে না। খসড়ার সন্তানক্রম ও নিবন্ধনের তথ্য মিলিয়ে দেখুন।</p>' +
+        '<button type="button" class="btn ghost small" id="reviewChildOrder">সন্তানক্রম দেখুন</button></div></div>'
+      : '') +
     person('father', f, vf, rf) + person('mother', m, vm, rm)
   );
+  if (firstChildConflict) $('reviewChildOrder').onclick = () => {
+    collectStep3();
+    goStep(2);
+    $('s1_child')?.focus();
+  };
   setBtns([
     { html: 'পরবর্তী →', fn: () => submitStep3() },
     { html: '💾 খসড়ায় রাখুন', cls: 'ghost', fn: () => { collectStep3(); saveDraft(3, (r) => { if (r && r.ok) note('✔ খসড়ায় রাখা হয়েছে', 'ok'); else note('⚠️ খসড়া সেভ হয়নি — সংযোগ ফিরলে আবার চাপুন', 'err'); }); } },
@@ -5974,6 +5999,20 @@ function manualStepAck(d) {
     // that have NOT passed keep their failure display.
     if (op && S._passedOps && S._passedOps[op]) { opAbort(); busy(false); return; }
     if (staleAck) { if (op) dropSent(op); return; } // পুরনো ধাপের ব্যর্থতা — মেরামত চলছে, নীরব থাকি
+    if (op === 'SUBMIT_S2' && d.code === 'BDRIS_FIRST_CHILD_EXISTS' && failed.length === 1 && S.cur === 3 && $('father_brn')) {
+      collectStep3();
+      dropSent(op);
+      opAbort();
+      busy(false);
+      hideBanner();
+      hideFail();
+      noteOff();
+      renderStep3(true);
+      const notice = $('firstChildConflict');
+      notice.focus({ preventScroll: true });
+      notice.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     if (op === 'SUBMIT_S3_DOCS' && S._docsReturnPending) S._docsReturnPending = false; // recovery chain aborted — do not chain on a later S3 ack
     // FAILQ-LOST-SEND FIX (2026-10-28): নিচের opAbort() সারি চুপচাপ
     // মুছে দিত — সারিতে বসা SUBMIT_S4_PREP (কখনো সাইট ছোঁয়নি)

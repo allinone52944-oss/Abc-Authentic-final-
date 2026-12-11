@@ -1324,6 +1324,7 @@ class StepHandler {
       return {
         ok: false, step: 3, blocked: true, reason: siteError,
         message: firstChildExists ? msg : msg + ' — ঘরটি পূরণ করে আবার চেষ্টা করুন।',
+        code: firstChildExists ? 'BDRIS_FIRST_CHILD_EXISTS' : undefined,
         failed: [...failed, { field: 'পরবর্তী (ধাপ ৩)', reason: siteError }], verifyStatus, verifyReason, brnNote,
       };
     }

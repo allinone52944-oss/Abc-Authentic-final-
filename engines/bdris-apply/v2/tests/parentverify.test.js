@@ -398,6 +398,7 @@ describe('parent verify: success path', () => {
     assert.deepStrictEqual(out.verifyStatus, { father: true, mother: true });
     assert.match(out.reason, /Mother already has a 1th Child/);
     assert.match(out.message, /প্রথম সন্তান আগে থেকেই নিবন্ধিত আছে/);
+    assert.strictEqual(out.code, 'BDRIS_FIRST_CHILD_EXISTS');
     assert.strictEqual(page.state.step, 'parents');
   });
 
