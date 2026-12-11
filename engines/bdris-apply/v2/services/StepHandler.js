@@ -3446,9 +3446,7 @@ class StepHandler {
   async _clickVerify(index, who, brnSel) {
     const idSel = index === 0 ? '#father-check' : (index === 1 ? '#mother-check' : null);
     const brnList = (Array.isArray(brnSel) ? brnSel : [brnSel]).filter(Boolean);
-    // One read of the region where the site shows verify results:
-    // { text (normalized, for pattern matching + stale comparison),
-    //   raw (for verbatim reason extraction) }.
+    // Read inline errors and the parent-specific success toast in one snapshot.
     const readNear = (how) => this.page.evaluate((a) => {
       const climb = (el, n) => { let c = el; for (let i = 0; i < n && c && c.parentElement; i++) c = c.parentElement; return c; };
       let brnInput = null;
@@ -3478,16 +3476,23 @@ class StepHandler {
         }
       }
       const raw = [...regions].map(candidate => candidate.innerText || '').join('\n');
-      return { text: raw.replace(/\s+/g, ' ').trim(), raw };
+      // The current BDRIS page appends its success toast to the body,
+      // outside both parent fields. Only accept the exact parent's heading.
+      const successToasts = [...document.querySelectorAll(
+        '.jq-toast-wrap .jq-toast-single.jq-icon-success .jq-toast-heading'
+      )].filter(heading => heading.getClientRects().length
+        && heading.textContent.trim() === a.successHeading).length;
+      return { text: raw.replace(/\s+/g, ' ').trim(), raw, successToasts };
     }, {
       brnList,
+      successHeading: index === 0 ? 'Father record found' : 'Mother record found',
       kind: how.kind,
       sel: how.sel || null,
       idx: how.idx || 0,
       otherBrnSelector: index === 0
         ? '#motherBrn, input[name="personInfoForBirth.mother.ubrn"]'
         : '#fatherBrn, input[name="personInfoForBirth.father.ubrn"]',
-    }).catch(() => ({ text: '', raw: '' }));
+    }).catch(() => ({ text: '', raw: '', successToasts: null }));
     // The failing line, verbatim from the site's own text (capped).
     const extractReason = (raw, fallback) => {
       const lines = String(raw || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
@@ -3564,10 +3569,17 @@ class StepHandler {
     let sawProgress = false;
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
-      await this.page.waitForTimeout(500);
       const cur = await readNear(how);
+      if (before.successToasts !== null && cur.successToasts > before.successToasts) {
+        this.progress(`✔ ${who}-এর BRN যাচাই সফল`);
+        return { verified: true, reason: null, missing: false };
+      }
       const t = cur.text;
-      if (/যাচাই হচ্ছে|যাচাই চলছে/.test(t)) { sawProgress = true; continue; }
+      if (/যাচাই হচ্ছে|যাচাই চলছে/.test(t)) {
+        sawProgress = true;
+        await this.page.waitForTimeout(250);
+        continue;
+      }
       const failedTxt = /no birth record|not found|not verified|verification failed|পাওয়া যায়নি|যাচাই হয়নি/i.test(t);
       const okTxt = !failedTxt && !/নয়নি/.test(t)
         && /যাচাই সফল|সফলভাবে যাচাই|যাচাই সম্পন্ন|verified|সফল/i.test(t);
@@ -3584,6 +3596,7 @@ class StepHandler {
           return { verified: false, reason, missing: false };
         }
       }
+      await this.page.waitForTimeout(250);
     }
     const reason = `${who}-এর BRN যাচাইয়ের ফলাফল সময়মতো পাওয়া যায়নি — আবার চেষ্টা করুন`;
     this.progress(`⚠ ${reason}`);

@@ -65,6 +65,7 @@ function makeVerifyPage(opts = {}) {
     dropValueFills: Object.assign({}, opts.dropValueFills || {}),
     realWaits: !!opts.realWaits,
     verifyClicks: { father: 0, mother: 0 },
+    toastHeadings: [...(opts.existingToasts || [])],
   };
 
   // Per-parent verify region: innerText is a getter implementing the
@@ -74,7 +75,7 @@ function makeVerifyPage(opts = {}) {
     Object.defineProperty(region, 'innerText', {
       get() {
         const ph = region._phase;
-        if (!ph) return '';
+        if (!ph || ph.outcome === 'toast-success') return '';
         if (ph.outcome === 'timeout') return 'যাচাই হচ্ছে…';
         if (ph.step === 0) { ph.step = 1; return 'যাচাই হচ্ছে…'; }
         if (ph.outcome === 'success') return 'যাচাই সফল';
@@ -154,6 +155,9 @@ function makeVerifyPage(opts = {}) {
       const q = state.verifySeq[parent] || ['success'];
       const outcome = q.length ? q.shift() : 'success';
       region._phase = { step: 0, outcome };
+      if (outcome === 'toast-success') {
+        state.toastHeadings.push(parent === 'father' ? 'Father record found' : 'Mother record found');
+      }
     };
     const mkBtn = (text) => ({
       innerText: text,
@@ -226,6 +230,9 @@ function makeVerifyPage(opts = {}) {
     },
     querySelectorAll: (sel) => {
       const s = String(sel);
+      if (s.includes('.jq-toast-heading')) {
+        return state.toastHeadings.map(textContent => ({ textContent, getClientRects: () => [{}] }));
+      }
       if (s.includes('text-danger') || s.includes('invalid-feedback')) return [];
       if (s.includes('button') || s.includes(' a') || s === 'a') {
         // Global Verify/যাচাই buttons: id buttons and global buttons
@@ -366,6 +373,15 @@ const PARENTS = {
 // ---------------------------------------------------------------------------
 
 describe('parent verify: success path', () => {
+  it('reads fresh parent-specific BDRIS toasts outside the form', async () => {
+    const page = makeVerifyPage({
+      verifySeq: { father: ['toast-success'], mother: ['toast-success'] },
+      existingToasts: ['Father record found'],
+    });
+    const out = await makeHandler(page, { applicantDob: '2018-03-02' }).submitS2(PARENTS);
+    assert.strictEqual(out.ok, true);
+    assert.deepStrictEqual(out.verifyStatus, { father: true, mother: true });
+  });
   it('verified parents yield verifyStatus true and S2 ok', async () => {
     const page = makeVerifyPage({ verifyButtons: 'id' });
     const h = makeHandler(page, { applicantDob: '2015-06-01' });
@@ -422,6 +438,7 @@ describe('parent verify: registry mismatch', () => {
   it('reads an official error under the BRN field outside the Verify row', async () => {
     const page = makeVerifyPage({
       verifySeq: { father: ['mismatch'], mother: ['success'] },
+      existingToasts: ['Father record found', 'Mother record found'],
       inlineBrnMismatch: true,
       mismatchText: 'Father birth record not verified',
     });
