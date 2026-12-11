@@ -147,6 +147,17 @@ test('rejects a different NID or a malformed TIN in the provider result', async 
   expect(savedPdf).toBeUndefined();
 });
 
+test.each([
+  () => new Response(JSON.stringify({ error: 'Payment Required' }), { status: 402 }),
+  () => reply({}, 402, false),
+])('an upstream payment refusal returns a specific error without a wallet debit', async (failure) => {
+  global.fetch.mockResolvedValueOnce(failure());
+  await submit({ tin: '2222222222' }).expect(503, { error: 'PROVIDER_PAYMENT_REQUIRED' });
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  expect(payForService).not.toHaveBeenCalled();
+  expect(savedOrder).toBeUndefined();
+});
+
 test('a free miss and a mismatched result do not deliver a report or charge', async () => {
   global.fetch.mockResolvedValueOnce(reply({}, 404, false));
   global.fetch.mockResolvedValueOnce(reply({ TIN: '111111111111', name: 'Other record' }, 200, false));

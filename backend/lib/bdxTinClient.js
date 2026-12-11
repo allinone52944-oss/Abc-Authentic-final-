@@ -54,7 +54,9 @@ async function readJson(response) {
 
 async function lookupBdxTin({ tin, apiKey }, fetchImpl = globalThis.fetch) {
   const unavailable = (reason, { charged = false, httpStatus, providerStatus } = {}) => ({
-    error: 'PROVIDER_UNAVAILABLE', charged, reason, httpStatus, providerStatus,
+    error: !charged && (httpStatus === 402 || providerStatus === 402)
+      ? 'PROVIDER_PAYMENT_REQUIRED' : 'PROVIDER_UNAVAILABLE',
+    charged, reason, httpStatus, providerStatus,
   });
   if (normalizeTinIdentifier(tin) !== tin || !tin || !apiKey) return unavailable('INVALID_CONFIGURATION_OR_INPUT');
 
