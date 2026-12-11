@@ -3440,17 +3440,12 @@ class StepHandler {
   //    capped), never invented.
   //  - null: no control found (missing:true) or no definitive
   //    signal within the wait (missing:false). Both are recorded
-  //    honestly by the caller (status false + verbatim reason,
-  //    badge-visible) but never block alone — the site's Next gate
-  //    decides. A silent pending badge after an attempt is gone.
+  //    by the caller as unconfirmed and block mandatory verification.
   // The wait itself (15s poll) is the genuine verify wait; the
   // caller retries the step on failure, never guesses an outcome.
   async _clickVerify(index, who, brnSel) {
     const idSel = index === 0 ? '#father-check' : (index === 1 ? '#mother-check' : null);
     const brnList = (Array.isArray(brnSel) ? brnSel : [brnSel]).filter(Boolean);
-    const VERIFY_TXT = /verify|যাচাই/i;
-    const NEXT_TXT = /পরবর্তী|next|submit|জমা/i;
-    const norm = (t) => (t || '').replace(/\s+/g, ' ').trim();
     // One read of the region where the site shows verify results:
     // { text (normalized, for pattern matching + stale comparison),
     //   raw (for verbatim reason extraction) }.
@@ -3540,7 +3535,13 @@ class StepHandler {
     }
     const before = how.kind === 'near' ? nearBefore : await readNear(how);
     if (btn) {
-      try { await btn.click(); } catch { /* the wait loop below reports the outcome */ }
+      try {
+        await btn.click({ timeout: 5000 });
+      } catch {
+        const reason = `${who}-এর যাচাই বাটন কাজ করেনি — আবার চেষ্টা করুন।`;
+        this.progress(`⚠ ${reason}`);
+        return { verified: null, reason, missing: false };
+      }
     }
     this.progress(`⏳ ${who}-এর BRN যাচাই হচ্ছে…`);
     let sawProgress = false;

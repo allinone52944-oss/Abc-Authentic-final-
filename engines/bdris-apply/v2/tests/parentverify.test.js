@@ -378,6 +378,18 @@ describe('parent verify: success path', () => {
 // ---------------------------------------------------------------------------
 
 describe('parent verify: missing control', () => {
+  it('reports a failed click separately from a missing BDRIS result', async () => {
+    const page = makeVerifyPage({ verifyButtons: 'id' });
+    const locate = page.locator;
+    page.locator = selector => selector === '#father-check' ? {
+      first: () => ({ count: async () => 1, isVisible: async () => true, click: async () => { throw new Error('disabled'); } }),
+    } : locate(selector);
+    const h = makeHandler(page, { applicantDob: '2018-03-02' });
+    const out = await h.submitS2(PARENTS);
+    assert.strictEqual(out.ok, false);
+    assert.deepStrictEqual(out.verifyStatus, { father: false, mother: true });
+    assert.match(out.verifyReason.father, /যাচাই বাটন কাজ করেনি/);
+  });
   it('no verify control anywhere records a named reason per parent and blocks the step', async () => {
     const page = makeVerifyPage({ verifyButtons: 'none' });
     const h = makeHandler(page, { applicantDob: '2015-06-01' });
