@@ -38,6 +38,30 @@ describe('OriginalFetcher private store', () => {
     assert.strictEqual(hit.path, path.join(dir, 'bdris-original-445566.pdf'));
   });
 
+  it('writes fetched bytes in the configured private store and reads the same file on retry', async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orig-write-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    process.env.BDRIS_ORIGINALS_DIR = path.join(root, 'default');
+    const dir = path.join(root, 'configured');
+    const f = new OriginalFetcher({
+      browserManager: fakeBM, originalsDir: dir, archiveDir: path.join(root, 'archive'),
+      workers: 1, log: () => {},
+    });
+    const buf = Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000)]);
+    f._workerRun = async () => ({ b64: buf.toString('base64') });
+    const hit = await f._runJob({ appId: '445566' }, {});
+    assert.strictEqual(hit.path, path.join(dir, 'bdris-original-445566.pdf'));
+    assert.deepStrictEqual(fs.readFileSync(hit.path), buf);
+    assert.strictEqual(f.cachedOriginal('445566').path, hit.path);
+    assert.deepStrictEqual(fs.readdirSync(dir), ['bdris-original-445566.pdf']);
+    assert.strictEqual(fs.existsSync(process.env.BDRIS_ORIGINALS_DIR), false);
+  });
+
+  it('rejects an explicit directory inside the web root', () => {
+    const f = new OriginalFetcher({ browserManager: fakeBM, originalsDir: WEB_ROOT, log: () => {} });
+    assert.strictEqual(isInsideWebRoot(f.originalsDir), false);
+  });
+
   it('a copy left in the web root is never treated as the stored original', () => {
     delete process.env.BDRIS_ORIGINALS_DIR;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orig-notweb-'));

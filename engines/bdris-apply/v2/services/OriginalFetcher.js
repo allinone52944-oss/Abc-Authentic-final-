@@ -24,10 +24,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const { randomUUID } = require('node:crypto');
 
 // PREIUM-PRIVATE (2026-11-13): the private store rule is shared with the
 // backend (backend/lib/storedOriginal) so writer and reader agree.
-const { originalsDir: sharedOriginalsDir, ensureOriginalsDir } = require('../../../../shared/originalsDir');
+const { originalsDir: sharedOriginalsDir, isInsideWebRoot } = require('../../../../shared/originalsDir');
 
 const SITE = 'https://bdris.gov.bd';
 
@@ -125,7 +126,9 @@ class OriginalFetcher {
     // charge/owner gate never sees that request). Originals go to the
     // private dir outside the web root; the authenticated route / gate
     // are the only way to read one back.
-    this.originalsDir = options.originalsDir || sharedOriginalsDir();
+    this.originalsDir = options.originalsDir && !isInsideWebRoot(options.originalsDir)
+      ? path.resolve(options.originalsDir)
+      : sharedOriginalsDir();
     this.archiveDir = options.archiveDir
       || path.join(__dirname, '..', '..', 'downloads');
     // v1-এর সাথে shared index (read/write — v1 ফাইল modify নয়, শুধু JSON read/write)
@@ -432,14 +435,21 @@ class OriginalFetcher {
         this._progress(job, 'pdf');
         const buf = Buffer.from(hit.b64, 'base64');
         const file = 'bdris-original-' + this.keyOf(rec.appId) + '.pdf';
-        const dir = ensureOriginalsDir(); // ডিরেক্টরি না থাকলে লেখা ব্যর্থ হতো (ENOENT)
-        fs.writeFileSync(path.join(dir, file), buf);
+        const target = path.join(this.originalsDir, file);
+        const temp = target + '.' + randomUUID() + '.tmp';
+        fs.mkdirSync(this.originalsDir, { recursive: true, mode: 0o700 });
+        try {
+          fs.writeFileSync(temp, buf, { flag: 'wx', mode: 0o600 });
+          fs.renameSync(temp, target);
+        } finally {
+          try { fs.unlinkSync(temp); } catch { /* absent after rename */ }
+        }
         try {
           fs.mkdirSync(this.archiveDir, { recursive: true });
           fs.writeFileSync(path.join(this.archiveDir, Date.now() + '-' + file), buf);
         } catch { /* সংরক্ষণ ঐচ্ছিক */ }
         this.log('HIT appId=' + rec.appId, buf.length + 'B', 'worker', hit.worker, 'round', hit.round, (Date.now() - t0) + 'ms');
-        return { ok: true, url: '/' + file, path: path.join(dir, file), bytes: buf.length, ms: Date.now() - t0, worker: hit.worker, round: hit.round };
+        return { ok: true, url: '/' + file, path: target, bytes: buf.length, ms: Date.now() - t0, worker: hit.worker, round: hit.round };
       }
       job.done = true;
       this.log('MISS appId=' + rec.appId, (Date.now() - t0) + 'ms');
