@@ -29,6 +29,8 @@
     function scan() {
       queued = false;
       document.querySelectorAll(selector).forEach(function (box) {
+        // The parent conflict card owns focus while both inline badges remain visible.
+        if (box.matches('.vbadge') && box.closest('#stepBody')?.querySelector('#firstChildConflict')) return;
         var text = box.textContent.trim();
         var visible = text && box.getClientRects().length && getComputedStyle(box).display !== 'none' && getComputedStyle(box).visibility !== 'hidden';
         if (!visible) { seen.delete(box); return; }
