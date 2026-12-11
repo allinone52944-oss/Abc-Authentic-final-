@@ -2442,6 +2442,13 @@ function resendFrom(op) {
   const oi = OPS.findIndex(o => o.op === op);
   if (oi < 0) return;
   OPS.slice(oi + 1).forEach(o => dropSent(o.op));
+  for (const { op: invalidated } of OPS.slice(oi)) {
+    if (S._passedOps) delete S._passedOps[invalidated];
+  }
+  if (op === 'SUBMIT_S0' || op === 'SUBMIT_S1') {
+    S.verify.father = S.verify.mother = null;
+    S.verifyReason.father = S.verifyReason.mother = null;
+  }
   if (op === 'SUBMIT_S3_DOCS') S.d.docsDone = false;
   const n = OPS[oi].step || (S.cur + 1);
   S.d.uiStep = n;

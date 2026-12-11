@@ -233,7 +233,9 @@ function makeVerifyPage(opts = {}) {
       if (s.includes('.jq-toast-heading')) {
         return state.toastHeadings.map(textContent => ({ textContent, getClientRects: () => [{}] }));
       }
-      if (s.includes('text-danger') || s.includes('invalid-feedback')) return [];
+      if (s.includes('text-danger') || s.includes('invalid-feedback')) {
+        return state.siteError ? [{ offsetParent: {}, innerText: state.siteError }] : [];
+      }
       if (s.includes('button') || s.includes(' a') || s === 'a') {
         // Global Verify/যাচাই buttons: id buttons and global buttons
         // are both plain buttons; near buttons live inside regions.
@@ -261,7 +263,10 @@ function makeVerifyPage(opts = {}) {
         querySelector: () => ({}),
       },
     }),
-    click: async () => { if (state.advanceTo) state.step = state.advanceTo; },
+    click: async () => {
+      if (opts.nextError) state.siteError = opts.nextError;
+      else if (state.advanceTo) state.step = state.advanceTo;
+    },
   };
   // evaluate() on the Next button walks to the id-bearing ancestor;
   // emulate: parentElement chain with id on the section node.
@@ -382,6 +387,20 @@ describe('parent verify: success path', () => {
     assert.strictEqual(out.ok, true);
     assert.deepStrictEqual(out.verifyStatus, { father: true, mother: true });
   });
+  it('preserves both successful Verify results when BDRIS blocks the child order', async () => {
+    const page = makeVerifyPage({
+      verifySeq: { father: ['toast-success'], mother: ['toast-success'] },
+      nextError: 'Mother already has a 1th Child',
+    });
+    const out = await makeHandler(page, { applicantDob: '2018-03-02' }).submitS2(PARENTS);
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.blocked, true);
+    assert.deepStrictEqual(out.verifyStatus, { father: true, mother: true });
+    assert.match(out.reason, /Mother already has a 1th Child/);
+    assert.match(out.message, /প্রথম সন্তান আগে থেকেই নিবন্ধিত আছে/);
+    assert.strictEqual(page.state.step, 'parents');
+  });
+
   it('verified parents yield verifyStatus true and S2 ok', async () => {
     const page = makeVerifyPage({ verifyButtons: 'id' });
     const h = makeHandler(page, { applicantDob: '2015-06-01' });

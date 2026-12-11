@@ -849,7 +849,9 @@ class StepHandler {
     // fail with confusing per-field errors (or, via the lying
     // _clickNextAndWait, advance falsely). Fail fast with the code.
     let gate1 = await this._ensureSiteStep(2, 'BOT_PAGE_NOT_ON_PERSON_STEP', 'ব্যক্তির');
-    if (!gate1.ok && gate1.step === 1 && data.s0?.addressType) {
+    // A person edit from the review screen may leave BDRIS on a later step.
+    // Reopen through the existing basis flow before applying the edited data.
+    if (!gate1.ok && data.s0?.addressType) {
       const basis = await this.submitS0(data.s0);
       if (!basis.ok) return basis;
       gate1 = await this._ensureSiteStep(2, 'BOT_PAGE_NOT_ON_PERSON_STEP', 'ব্যক্তির');
@@ -1060,7 +1062,7 @@ class StepHandler {
     // — same discipline as the S0 basis gate. A wrong-step page
     // fails fast with the code, never with per-field noise.
     let gate2 = await this._ensureSiteStep(3, 'BOT_PAGE_NOT_ON_PARENTS_STEP', 'পিতামাতার');
-    if (!gate2.ok && (gate2.step === 1 || gate2.step === 2) && data.s1?.dob && (gate2.step === 2 || data.s0?.addressType)) {
+    if (!gate2.ok && data.s1?.dob && (gate2.step === 2 || data.s0?.addressType)) {
       const person = await this.submitS1({ ...data.s1, s0: data.s0, docsAvailable: true });
       if (!person.ok) return person;
       gate2 = await this._ensureSiteStep(3, 'BOT_PAGE_NOT_ON_PARENTS_STEP', 'পিতামাতার');
@@ -1314,11 +1316,14 @@ class StepHandler {
       }
     }
     if (siteError) {
-      const msg = '❌ ' + siteError;
+      const firstChildExists = /\bMother already has (?:a )?1(?:st|th) Child\b/i.test(siteError);
+      const msg = firstChildExists
+        ? '❌ BDRIS-এ মায়ের নামে প্রথম সন্তান আগে থেকেই নিবন্ধিত আছে।'
+        : '❌ ' + siteError;
       this.progress(msg);
       return {
         ok: false, step: 3, blocked: true, reason: siteError,
-        message: msg + ' — ঘরটি পূরণ করে আবার চেষ্টা করুন।',
+        message: firstChildExists ? msg : msg + ' — ঘরটি পূরণ করে আবার চেষ্টা করুন।',
         failed: [...failed, { field: 'পরবর্তী (ধাপ ৩)', reason: siteError }], verifyStatus, verifyReason, brnNote,
       };
     }
@@ -1977,12 +1982,8 @@ class StepHandler {
   // visible step: 6=contact, 5=docs, 4=address, 3=parents,
   // 2=person, 1=office, 0=unknown). An unknown/empty page passes:
   // the step's own waits stay the arbiter there (booting / slow
-  // render), exactly like the basis gate. NO re-navigation repair
-  // here: unlike S0 (whose own step IS the form landing step),
-  // repairing S1/S2/S2B would require replaying prior steps,
-  // which the S3/S4Prep catch-up paths already do from their
-  // entry points — a wrong-step command fails honestly instead,
-  // and the caller surfaces the code, never a field error.
+  // render), exactly like the basis gate. Callers with enough draft
+  // context can replay prerequisite steps before filling the form.
   async _ensureSiteStep(expected, code, label) {
     const det = await this._detectSiteStep().catch(() => ({ step: 0 }));
     const step = det.step || 0;

@@ -267,6 +267,29 @@ describe('A2 entry step gates', () => {
     assert.strictEqual(result.blocked, true);
     assert.deepStrictEqual(result.verifyStatus, { father: false, mother: false });
   });
+  it('restores the saved basis before editing person data from contact', async () => {
+    const h = makeHandler(makeStepPage({ step: 'basis' }));
+    const basis = { addressType: 'BIRTHPLACE' };
+    const gates = [{ ok: false, step: 6 }, { ok: true }];
+    h._ensureSiteStep = async () => gates.shift();
+    let replayedBasis = false;
+    h.submitS0 = async data => {
+      assert.deepStrictEqual(data, basis);
+      replayedBasis = true;
+      return { ok: true };
+    };
+    h.fillInput = async () => {
+      assert.strictEqual(replayedBasis, true);
+      assert.strictEqual(gates.length, 0);
+      return { ok: false, field: 'test', reason: 'stop after gate' };
+    };
+    h._dropStaleNameFailures = async () => {};
+    const out = await h.submitS1({ s0: basis, thChild: '1' });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.code, undefined);
+    assert.strictEqual(replayedBasis, true);
+  });
+
   it('S1 on the basis page fails fast with BOT_PAGE_NOT_ON_PERSON_STEP', async () => {
     const page = makeStepPage({ step: 'basis' });
     const h = makeHandler(page);
