@@ -242,15 +242,12 @@ describe('_fillOthersPerson (honest failure, verified fill)', () => {
 describe('submitS3 wiring (site-picked relation decides)', () => {
   test('submitS3 calls _fillOthersPerson only for site-picked GUARDIAN/OTHERS', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'services', 'StepHandler.js'), 'utf8');
-    const gate = src.indexOf("state.value === 'GUARDIAN' || state.value === 'OTHERS'");
+    const gate = src.indexOf("['GUARDIAN', 'OTHER', 'OTHERS'].includes(state.value)");
     const call = src.indexOf('_fillOthersPerson(data.other, state.value)');
     assert.ok(gate > 0, 'gate on the site-picked relation value must exist');
     assert.ok(call > gate, 'the fill call must sit inside that gate');
-    // The call must come after the #applicantName fallback (so the
-    // other-person name overwrites the child-name fallback when the
-    // block's name input IS #applicantName) and before the
-    // declaration checkbox.
-    const fallback = src.indexOf('আবেদনকারীর নাম:');
+    // Use the other person's own name when #applicantName needs a fill.
+    const fallback = src.indexOf("otherRelation ? transitName(data.other?.en)");
     const decl = src.indexOf('// ঘোষণা checkbox');
     assert.ok(fallback > 0 && fallback < call, 'fill must follow the #applicantName fallback');
     assert.ok(decl > call, 'fill must precede the declaration checkbox');

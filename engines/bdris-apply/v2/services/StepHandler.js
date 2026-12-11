@@ -1746,18 +1746,23 @@ class StepHandler {
     // হয়ে OTP চুপচাপ আটকে যায় (live bug 2026-10-11 — user-reported)। তাই দৃশ্যমান
     // রেডিওর মধ্যেই বাছাই; UI-এর পছন্দ না মিললে নিজ(SELF) → পিতা(FATHER) fallback।
     let relBn = '';
-    const REL_BN = { FATHER: 'পিতা', MOTHER: 'মাতা', SELF: 'নিজ', GRANDFATHER: 'পিতামহ', GRANDMOTHER: 'পিতামহী', MATERNALGRANDFATHER: 'মাতামহ', MATERNALGRANDMOTHER: 'মাতামহী', GUARDIAN: 'অভিভাবক', OTHERS: 'অন্যান্য' };
+    const REL_BN = { OTHER: 'অন্যান্য', FATHER: 'পিতা', MOTHER: 'মাতা', SELF: 'নিজ', GRANDFATHER: 'পিতামহ', GRANDMOTHER: 'পিতামহী', MATERNALGRANDFATHER: 'মাতামহ', MATERNALGRANDMOTHER: 'মাতামহী', GUARDIAN: 'অভিভাবক', OTHERS: 'অন্যান্য' };
     if (data.relation) {
       const REL_VALUE = { 'পিতা': 'FATHER', 'মাতা': 'MOTHER', 'নিজ': 'SELF', 'পিতামহ': 'GRANDFATHER', 'পিতামহী': 'GRANDMOTHER', 'মাতামহ': 'MATERNALGRANDFATHER', 'মাতামহী': 'MATERNALGRANDMOTHER', 'অভিভাবক': 'GUARDIAN', 'অন্যান্য': 'OTHERS' };
-      const pickRel = (want) => this.page.evaluate((w) => {
+      const requested = REL_VALUE[data.relation] || String(data.relation).toUpperCase();
+      const otherRelation = ['OTHER', 'OTHERS', 'GUARDIAN'].includes(requested);
+      const matchesRelation = (value, wanted) => value === wanted
+        || (['OTHER', 'OTHERS'].includes(wanted) && ['OTHER', 'OTHERS'].includes(value));
+      const pickRel = (want) => this.page.evaluate(({ want, otherRelation }) => {
         const radios = Array.from(document.querySelectorAll('input[name="relationWithApplicant"]'));
         const vis = radios.filter((r) => r.offsetParent !== null && r.getClientRects().length);
-        let t = vis.find((r) => (r.value || '') === w);
-        if (!t) t = vis.find((r) => (r.value || '') === 'SELF') || vis.find((r) => (r.value || '') === 'FATHER') || vis[0];
+        let t = vis.find(r => r.value === want);
+        if (!t && ['OTHER', 'OTHERS'].includes(want)) t = vis.find(r => ['OTHER', 'OTHERS'].includes(r.value));
+        if (!t && !otherRelation) t = vis.find(r => r.value === 'SELF') || vis.find(r => r.value === 'FATHER') || vis[0];
         if (!t) return { ok: false };
         t.click();
         return { ok: true, value: t.value };
-      }, want).catch(() => ({ ok: false }));
+      }, { want, otherRelation }).catch(() => ({ ok: false }));
       const readRelState = () => this.page.evaluate(() => {
         const c = document.querySelector('input[name="relationWithApplicant"]:checked');
         return { value: c ? c.value : null, visible: !!(c && c.offsetParent !== null) };
@@ -1767,14 +1772,18 @@ class StepHandler {
       const dobIso = data.applicantDob || this.applicantDob;
       const dobYear = parseInt(String(dobIso || '').slice(0, 4), 10);
       const pre2013 = isFinite(dobYear) && dobYear > 1900 && dobYear < 2013;
-      const wantVal = pre2013 ? 'SELF' : (REL_VALUE[data.relation] || String(data.relation).toUpperCase());
+      const wantVal = pre2013 && !otherRelation ? 'SELF' : requested;
       let pick = await pickRel(wantVal);
       await this.page.waitForTimeout(700);
       let state = await readRelState();
-      if (pick.ok && (!state.value || !state.visible)) { // কাঁচা প্রথম চেষ্টা — আরেকবার
+      if (!pick.ok || !state.visible || (otherRelation && !matchesRelation(state.value, wantVal))) {
         pick = await pickRel(wantVal);
         await this.page.waitForTimeout(600);
         state = await readRelState();
+      }
+      if (otherRelation && (!pick.ok || !state.visible || !matchesRelation(state.value, wantVal))) {
+        const reason = 'BDRIS-এ নির্বাচিত আবেদনকারীর সম্পর্কটি পাওয়া যায়নি। সম্পর্কটি মিলিয়ে আবার চেষ্টা করুন।';
+        return { ok: false, step: 4, blocked: true, message: reason, failed: [{ field: 'আবেদনকারী', reason }] };
       }
       if (state.value && state.visible) {
         relBn = REL_BN[state.value] || data.relation;
@@ -1788,7 +1797,7 @@ class StepHandler {
         if (nmNow.length < 2) {
           const s1 = data.s1 || {};
           const fullEn = [s1.firstNameEn, s1.lastNameEn].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
-          const fallback = fullEn.length >= 2 ? fullEn : 'Applicant';
+          const fallback = otherRelation ? transitName(data.other?.en) : (fullEn.length >= 2 ? fullEn : 'Applicant');
           const okFill = await this.page.evaluate((v) => {
             const nm = document.querySelector('#applicantName');
             if (!nm) return false;
@@ -1798,7 +1807,7 @@ class StepHandler {
             nm.dispatchEvent(new Event('change', { bubbles: true }));
             return true;
           }, fallback).catch(() => false);
-          if (okFill) this.progress(`✔ আবেদনকারীর নাম: ${fallback}`);
+          if (okFill) this.progress('✔ আবেদনকারীর নাম পূরণ হয়েছে');
         }
       } else {
         failed.push({ field: 'আবেদনকারী', reason: 'সম্পর্কের রেডিও নির্বাচন হয়নি — সাইট OTP আটকে দেবে' });
@@ -1810,7 +1819,7 @@ class StepHandler {
       // আসবেই, আর তার ঘর খালি থাকলে সাইট এগোতে দেবে না — তাই
       // এখানেই সৎভাবে থামা (ডকুমেন্টে এগিয়ে গিয়ে সাইটের gate-এ
       // অস্পষ্টভাবে আটকানোর চেয়ে)।
-      if (state.value === 'GUARDIAN' || state.value === 'OTHERS') {
+      if (['GUARDIAN', 'OTHER', 'OTHERS'].includes(state.value)) {
         const of = await this._fillOthersPerson(data.other, state.value);
         if (!of.ok) {
           this.progress('❌ ' + of.reason);

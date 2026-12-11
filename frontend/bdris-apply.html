@@ -686,7 +686,7 @@ function defaultRelation() { return relationsForAge()[0]; }
 // খসড়ায় দুই রূপই থাকতে পারে: বাংলা লেবেল ('অন্যান্য') অথবা
 // সাইটের রেডিও কোড ('OTHERS') — দুটোই একই canonical লেবেলে আসে।
 // চেনা না গেলে (খালি/অজানা) '' ফেরে — unset, কখনো অনুমান নয়।
-const REL_CODE_TO_LABEL = { FATHER: 'পিতা', MOTHER: 'মাতা', SELF: 'নিজ', GRANDFATHER: 'পিতামহ', GRANDMOTHER: 'পিতামহী', MATERNALGRANDFATHER: 'মাতামহ', MATERNALGRANDMOTHER: 'মাতামহী', GUARDIAN: 'অভিভাবক', OTHERS: 'অন্যান্য' };
+const REL_CODE_TO_LABEL = { FATHER: 'পিতা', MOTHER: 'মাতা', SELF: 'নিজ', GRANDFATHER: 'পিতামহ', GRANDMOTHER: 'পিতামহী', MATERNALGRANDFATHER: 'মাতামহ', MATERNALGRANDMOTHER: 'মাতামহী', GUARDIAN: 'অভিভাবক', OTHER: 'অন্যান্য', OTHERS: 'অন্যান্য' };
 function normalizeRelation(v) {
   const s = String(v == null ? '' : v).trim();
   if (!s) return '';
@@ -723,7 +723,7 @@ function otherPersonSection() {
 }
 function syncOtherFromDom() {
   S.d.other = S.d.other || {};
-  const b = $('other_brn'); if (b) S.d.other.brn = b.value.trim();
+  const b = $('other_brn'); if (b) S.d.other.brn = normalizeBrnField(b.value);
   const d = $('other_dob'); if (d) S.d.other.dob = dobExtract(d.value);
   const e = $('other_en'); if (e) S.d.other.en = e.value.trim();
 }
@@ -739,8 +739,8 @@ function otherPersonErrors() {
   if (!isOtherRelation(S.d.relation)) return [];
   const o = S.d.other || {};
   const errs = [];
-  const digits = bnDigits(String(o.brn || '')).replace(/\D/g, '');
-  if (digits.length !== 17) errs.push({ msg: 'অন্য ব্যক্তির জন্ম নিবন্ধন নম্বর (১৭ ডিজিট)', id: 'other_brn' });
+  const digits = normalizeBrnField(o.brn);
+  if (!/^\d{17}$/.test(digits)) errs.push({ msg: 'অন্য ব্যক্তির জন্ম নিবন্ধন নম্বর (১৭ ডিজিট)', id: 'other_brn' });
   if (!o.dob) errs.push({ msg: 'অন্য ব্যক্তির জন্ম তারিখ (DD/MM/YYYY)', id: 'other_dob' });
   if (!o.en || o.en.trim().length < 2) errs.push({ msg: 'অন্য ব্যক্তির নাম (English)', id: 'other_en' });
   return errs;
@@ -3832,13 +3832,19 @@ function submitStep5() {
   // OTHERS-FILL (2026-11-01): অন্যান্য/অভিভাবক হলে ওই ব্যক্তির
   // তথ্য ছাড়া সাইট এগোতে দেবে না — এগোনোর আগেই এখানে থামা।
   syncOtherFromDom();
-  otherPersonErrors().forEach(e => bad.push(e.msg));
+  const otherErrors = otherPersonErrors();
+  otherErrors.forEach(e => bad.push(e.msg));
   // CASCADE-RELATION-FIX (2026-11-01): সম্পর্ক কখনো অনুমান নয় —
   // resume-এ চেনা না গেলে খালি থাকে (উপরে নোট); খালি সম্পর্ক নিয়ে
   // এগোলে পুরোনো defaultRelation() চুপচাপ 'পিতা' বসাত। স্পষ্ট
   // বাছাই ছাড়া এগোনো নয় — সাইটের রেডিওও এটাই চায়।
   if (!normalizeRelation(S.d.relation) || !relationsForAge().includes(normalizeRelation(S.d.relation))) bad.push('আবেদনকারী কে তা বেছে নিন (সম্পর্ক)');
-  if (bad.length) { showFail(bad); note('⚠️ কাগজপত্র ঠিক করুন', 'warn'); return; }
+  if (bad.length) {
+    showFail(bad);
+    note(otherErrors.length ? '⚠️ আবেদনকারীর তথ্য মিলিয়ে দেখুন' : '⚠️ কাগজপত্র ঠিক করুন', 'warn');
+    if (otherErrors.length) $(otherErrors[0].id)?.focus();
+    return;
+  }
   hideFail();
   // 2026-11-13: revisiting a finished step now validates first; the old
   // early return re-sent cleared required fields without any warning.

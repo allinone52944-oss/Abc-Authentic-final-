@@ -124,7 +124,7 @@ function makeStepPage(opts = {}) {
       const s = String(sel);
       if (s.includes('text-danger') || s.includes('invalid-feedback')) return [];
       if (s.includes('relationWithApplicant') && state.step === 'docs') {
-        return ['SELF', 'FATHER', 'MOTHER', 'OTHER'].map((v) => ({
+        return (opts.relations || ['SELF', 'FATHER', 'MOTHER', 'OTHER']).map((v) => ({
           value: v,
           offsetParent: {},
           getClientRects: () => [{}],
@@ -423,6 +423,31 @@ describe('A3 _clickNextAndWait', () => {
 // ---------------------------------------------------------------------------
 // A4 — S3 upload requires positive evidence (row collapse).
 // ---------------------------------------------------------------------------
+
+describe('S3 applicant relation', () => {
+  it('keeps Others for an older applicant when BDRIS uses the OTHER radio', async () => {
+    const page = makeStepPage({ step: 'docs' });
+    const h = makeHandler(page, { applicantDob: '1980-01-01' });
+    const other = { brn: '19800000000000001', dob: '1980-01-01', en: 'Example Applicant' };
+    const fill = [];
+    h._fillOthersPerson = async (person, relation) => {
+      fill.push([person, relation]);
+      return { ok: false, field: 'test', reason: 'stop before upload' };
+    };
+    await h.submitS3({ relation: 'অন্যান্য', other });
+    assert.strictEqual(page.state.checkedRel, 'OTHER');
+    assert.deepStrictEqual(fill, [[other, 'OTHER']]);
+  });
+  it('reports unavailable Others without selecting Self or uploading', async () => {
+    const page = makeStepPage({ step: 'docs', relations: ['SELF'] });
+    const h = makeHandler(page, { applicantDob: '1980-01-01' });
+    const out = await h.submitS3({ relation: 'অন্যান্য' });
+    assert.strictEqual(out.blocked, true);
+    assert.match(out.failed[0].reason, /সম্পর্কটি পাওয়া যায়নি/);
+    assert.strictEqual(page.state.checkedRel, null);
+    assert.strictEqual(page.state.startClicks, 0);
+  });
+});
 
 describe('A4 S3 upload not confirmed', () => {
   it('a no-collapse upload fails S3 with a distinct reason and is not retried', async () => {

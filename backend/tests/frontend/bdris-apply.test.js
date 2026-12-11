@@ -927,13 +927,13 @@ describe('OTHERS-FILL cycle (2026-11-01): Others/Guardian person fields end to e
   test('otherPersonErrors requires a 17-digit BRN, a parseable DOB and a 2+ char English name, only for Others/Guardian', () => {
     expect(html).toMatch(/function otherPersonErrors\(\)/);
     expect(html).toMatch(/if \(!isOtherRelation\(S\.d\.relation\)\) return \[\];/);
-    expect(html).toMatch(/digits\.length !== 17/);
+    expect(html).toMatch(/const digits = normalizeBrnField\(o\.brn\);\s*if \(!\/\^\\d\{17\}\$\/\.test\(digits\)\)/);
     expect(html).toMatch(/if \(!o\.dob\)/);
     expect(html).toMatch(/o\.en\.trim\(\)\.length < 2/);
   });
 
   test('manual submitStep5 and auto validateAuto both block on Others errors', () => {
-    expect(html).toMatch(/syncOtherFromDom\(\);\s*otherPersonErrors\(\)\.forEach\(e => bad\.push\(e\.msg\)\);/);
+    expect(html).toMatch(/syncOtherFromDom\(\);\s*const otherErrors = otherPersonErrors\(\);\s*otherErrors\.forEach\(e => bad\.push\(e\.msg\)\);/);
     expect(html).toMatch(/syncOtherFromDom\(\);\s*otherPersonErrors\(\)\.forEach\(e => \{ bad\.push\(e\.msg\); mark\(e\.id\); \}\);/);
   });
 
