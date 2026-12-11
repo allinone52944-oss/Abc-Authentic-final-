@@ -14,8 +14,8 @@
  *     placeholder conversion stranded the fresh selects).
  *
  * This file proves the relation half behaviorally: saved relations
- * present exactly as saved (label or site-code form), and a missing or
- * unrecognised saved relation is unset — never silently Father. The
+ * present exactly as saved (label or site-code form), and the default
+ * Others only applies to an empty relation for births in 2013–2026. The
  * cascade half (warm queue, working retry, retry banner) is covered by
  * backend pattern tests in backend/tests/frontend/bdris-apply.test.js,
  * since warmFromData needs the full page DOM to run.
@@ -124,11 +124,22 @@ describe('cascade-relation fix: relationRenderState never silently Fathers', () 
     assertState(ctx.relationRenderState('OTHERS'), 'অন্যান্য', '');
   });
 
-  it('a missing saved relation is unset, not Father', () => {
+  it('defaults an empty relation to Others for births in 2013–2026', () => {
     const ctx = loadRelationHelpers();
-    ctx.S.d.s1.dob = '2017-05-15';
-    assertState(ctx.relationRenderState(''), '', '');
-    assertState(ctx.relationRenderState(null), '', '');
+    for (const dob of ['2013-01-01', '2017-05-15', '2026-12-31']) {
+      ctx.S.d.s1.dob = dob;
+      assertState(ctx.relationRenderState(''), 'অন্যান্য', '');
+      assertState(ctx.relationRenderState(null), 'অন্যান্য', '');
+      assertState(ctx.relationRenderState('মাতা'), 'মাতা', '');
+    }
+  });
+
+  it('leaves an empty relation unset outside that range', () => {
+    const ctx = loadRelationHelpers();
+    for (const dob of ['', '2012-12-31', '2027-01-01']) {
+      ctx.S.d.s1.dob = dob;
+      assertState(ctx.relationRenderState(''), '', '');
+    }
   });
 
   it('an unrecognised saved relation is unset with the raw value kept for the note', () => {

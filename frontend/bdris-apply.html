@@ -702,7 +702,12 @@ function relationRenderState(saved) {
   const norm = normalizeRelation(saved);
   const list = relationsForAge();
   if (norm && list.includes(norm)) return { value: norm, dropped: '' };
-  return { value: '', dropped: saved ? String(saved).trim() : '' };
+  const dropped = String(saved ?? '').trim();
+  const dob = String(S.d?.s1?.dob || '');
+  if (!dropped && /^20(?:1[3-9]|2[0-6])-\d{2}-\d{2}$/.test(dob)) {
+    return { value: 'অন্যান্য', dropped: '' };
+  }
+  return { value: '', dropped };
 }
 // OTHERS-FILL (2026-11-01): সম্পর্ক অন্যান্য/অভিভাবক হলে মূল
 // সাইট ওই ব্যক্তির BRN + জন্ম তারিখ + English নাম চায় (live
