@@ -43,6 +43,9 @@ function toStepAck(result) {
     otpSent: r.otpSent,
     code: r.code || (r.error === 'TIMEOUT' ? 'TIMEOUT' : undefined),
     relationBn: r.relationBn,
+    verifyStatus: r.verifyStatus,
+    verifyReason: r.verifyReason,
+    brnNote: r.brnNote,
   };
 }
 

@@ -3477,6 +3477,7 @@ class StepHandler {
     // (1) Fixed id, primary (audit fix 2026-10-11).
     let how = null;
     let btn = null;
+    let nearBefore;
     if (idSel) {
       const l = this.page.locator(idSel).first();
       if ((await l.count().catch(() => 0)) && (await l.isVisible().catch(() => false))) {
@@ -3486,6 +3487,7 @@ class StepHandler {
     }
     // (2) Near-field control (scoped to this parent's BRN field).
     if (!how) {
+      nearBefore = await readNear({ kind: 'near' });
       const nearClicked = await this.page.evaluate((a) => {
         for (const s of a.brnList) {
           let input = null;
@@ -3526,7 +3528,7 @@ class StepHandler {
       this.progress(`⚠ ${reason}`);
       return { verified: null, reason, missing: true };
     }
-    const before = await readNear(how);
+    const before = how.kind === 'near' ? nearBefore : await readNear(how);
     if (btn) {
       try { await btn.click(); } catch { /* the wait loop below reports the outcome */ }
     }
@@ -3538,10 +3540,10 @@ class StepHandler {
       const cur = await readNear(how);
       const t = cur.text;
       if (/যাচাই হচ্ছে|যাচাই চলছে/.test(t)) { sawProgress = true; continue; }
-      const failedTxt = /no birth record|not found|পাওয়া যায়নি/i.test(t);
+      const failedTxt = /no birth record|not found|not verified|verification failed|পাওয়া যায়নি|যাচাই হয়নি/i.test(t);
       const okTxt = !failedTxt && !/নয়নি/.test(t)
         && /যাচাই সফল|সফলভাবে যাচাই|যাচাই সম্পন্ন|verified|সফল/i.test(t);
-      if (okTxt) {
+      if (okTxt && (sawProgress || t !== before.text)) {
         this.progress(`✔ ${who}-এর BRN যাচাই সফল`);
         return { verified: true, reason: null, missing: false };
       }

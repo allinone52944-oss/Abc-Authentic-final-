@@ -77,6 +77,13 @@ describe('CommandExecutor journal lines', () => {
 });
 
 describe('toStepAck failure shaping', () => {
+  it('forwards each parent verification outcome to the application form', () => {
+    const verifyStatus = { father: true, mother: false };
+    const verifyReason = { father: null, mother: 'No birth record found' };
+    const ack = toStepAck({ ok: false, blocked: true, verifyStatus, verifyReason });
+    assert.deepStrictEqual(ack.verifyStatus, verifyStatus);
+    assert.deepStrictEqual(ack.verifyReason, verifyReason);
+  });
   it('gives a TIMEOUT a non-empty failed list with the timeout message', () => {
     const ack = toStepAck({ ok: false, error: 'TIMEOUT', message: 'SUBMIT_S4_PREP timed out after 300000ms' });
     assert.strictEqual(ack.ok, false);

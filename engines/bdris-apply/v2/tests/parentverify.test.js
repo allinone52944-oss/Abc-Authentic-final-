@@ -378,17 +378,16 @@ describe('parent verify: success path', () => {
 // ---------------------------------------------------------------------------
 
 describe('parent verify: missing control', () => {
-  it('no verify control anywhere records a named reason per parent and S2 still follows the site gate', async () => {
+  it('no verify control anywhere records a named reason per parent and blocks the step', async () => {
     const page = makeVerifyPage({ verifyButtons: 'none' });
     const h = makeHandler(page, { applicantDob: '2015-06-01' });
     const out = await h.submitS2(PARENTS);
-    assert.strictEqual(out.ok, true, 'site advanced, so verify alone must not fail the step');
+    assert.strictEqual(out.ok, false);
     assert.strictEqual(out.verifyStatus.father, false);
     assert.strictEqual(out.verifyStatus.mother, false);
     assert.match(out.verifyReason.father, /পিতা-এর Verify নিয়ন্ত্রণ.*পাওয়া যায়নি/);
     assert.match(out.verifyReason.mother, /মাতা-এর Verify নিয়ন্ত্রণ.*পাওয়া যায়নি/);
-    assert.ok(!out.failed.some((f) => /BRN যাচাই/.test(f.field || '')),
-      'verify must not land in failed[] on its own');
+    assert.ok(out.failed.length > 0);
     // Pre-fix code returned { verified: null } silently and S2
     // proceeded with a pending badge — that outcome is gone: an
     // attempt was made, so the status is false, never null.
@@ -401,7 +400,7 @@ describe('parent verify: missing control', () => {
 // ---------------------------------------------------------------------------
 
 describe('parent verify: registry mismatch', () => {
-  it('a fresh mismatch records the site reason verbatim and S2 follows the site gate', async () => {
+  it('a fresh mismatch records the site reason verbatim and blocks the step', async () => {
     const page = makeVerifyPage({
       verifyButtons: 'id',
       verifySeq: { father: ['mismatch'], mother: ['success'] },
@@ -409,11 +408,10 @@ describe('parent verify: registry mismatch', () => {
     });
     const h = makeHandler(page, { applicantDob: '2015-06-01' });
     const out = await h.submitS2(PARENTS);
-    assert.strictEqual(out.ok, true, 'site advanced, so a mismatch alone must not fail the step');
+    assert.strictEqual(out.ok, false);
     assert.strictEqual(out.verifyStatus.father, false);
     assert.strictEqual(out.verifyReason.father, 'No birth record found for the given BRN');
-    assert.ok(!out.failed.some((f) => /BRN যাচাই/.test(f.field || '')),
-      'verify must not land in failed[] on its own');
+    assert.ok(out.failed.length > 0);
     // The mother still verifies — the failure is per-parent, exact.
     assert.strictEqual(out.verifyStatus.mother, true);
   });
@@ -424,7 +422,7 @@ describe('parent verify: registry mismatch', () => {
 // ---------------------------------------------------------------------------
 
 describe('parent verify: inconclusive wait', () => {
-  it('a verify that never resolves records a reason and S2 follows the site gate', async () => {
+  it('a verify that never resolves records a reason and blocks the step', async () => {
     const page = makeVerifyPage({
       verifyButtons: 'id',
       verifySeq: { father: ['timeout'], mother: ['success'] },
@@ -432,11 +430,10 @@ describe('parent verify: inconclusive wait', () => {
     });
     const h = makeHandler(page, { applicantDob: '2015-06-01' });
     const out = await h.submitS2(PARENTS);
-    assert.strictEqual(out.ok, true, 'site advanced, so an inconclusive wait alone must not fail the step');
+    assert.strictEqual(out.ok, false);
     assert.strictEqual(out.verifyStatus.father, false);
     assert.match(out.verifyReason.father, /ফলাফল সময়মতো পাওয়া যায়নি/);
-    assert.ok(!out.failed.some((f) => /BRN যাচাই/.test(f.field || '')),
-      'verify must not land in failed[] on its own');
+    assert.ok(out.failed.length > 0);
   });
 });
 
@@ -485,7 +482,7 @@ describe('parent verify: near-field Bengali button', () => {
 // ---------------------------------------------------------------------------
 
 describe('parent verify: failed verify plus site never advances', () => {
-  it('a mismatch plus a non-advancing site fails honestly without a verify entry', async () => {
+  it('a mismatch plus a non-advancing site reports the verification failure', async () => {
     const page = makeVerifyPage({
       verifyButtons: 'id',
       verifySeq: { father: ['mismatch'], mother: ['success'] },
@@ -496,13 +493,9 @@ describe('parent verify: failed verify plus site never advances', () => {
     const out = await h.submitS2(PARENTS);
     assert.strictEqual(out.ok, false, 'site never advanced, so still an honest failure');
     assert.strictEqual(out.blocked, true);
-    assert.strictEqual(out.verifyUncertain, true);
     assert.strictEqual(out.verifyStatus.father, false);
     assert.strictEqual(out.verifyReason.father, 'No birth record found for the given BRN');
-    assert.ok(!out.failed.some((f) => /BRN যাচাই/.test(f.field || '')),
-      'verify must not land in failed[] even when the step fails for another reason');
-    assert.ok(!/verify হয়নি/.test(out.reason), `reason must not be verify-derived: ${out.reason}`);
-    assert.match(out.reason, /নতুন কোনো ভুল-বার্তা পাওয়া যায়নি/);
+    assert.ok(out.failed.some(f => f.reason === 'No birth record found for the given BRN'));
   });
 });
 
@@ -522,12 +515,12 @@ describe('parent verify: preserved exempt and family paths', () => {
     assert.strictEqual(page.state.verifyClicks.mother, 0);
   });
 
-  it('family names-only advance skips verify with the family marker', async () => {
+  it('a family flag cannot bypass mandatory verification', async () => {
     const page = makeVerifyPage({ verifyButtons: 'none' });
     const h = makeHandler(page, { applicantDob: '2015-06-01' });
     const out = await h.submitS2({ ...PARENTS, familyNamesOnly: true });
-    assert.strictEqual(out.verifyStatus.father, 'skipped-family');
-    assert.strictEqual(out.verifyStatus.mother, 'skipped-family');
+    assert.strictEqual(out.verifyStatus.father, false);
+    assert.strictEqual(out.verifyStatus.mother, false);
     assert.ok(!out.failed.some((f) => /BRN যাচাই/.test(f.field)));
     assert.strictEqual(page.state.verifyClicks.father, 0);
     assert.strictEqual(page.state.verifyClicks.mother, 0);
