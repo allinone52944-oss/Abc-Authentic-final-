@@ -78,7 +78,7 @@ function makeVerifyPage(opts = {}) {
         if (ph.outcome === 'timeout') return 'যাচাই হচ্ছে…';
         if (ph.step === 0) { ph.step = 1; return 'যাচাই হচ্ছে…'; }
         if (ph.outcome === 'success') return 'যাচাই সফল';
-        if (ph.outcome === 'mismatch') return state.mismatchText;
+        if (ph.outcome === 'mismatch') return opts.inlineBrnMismatch ? '' : state.mismatchText;
         return '';
       },
     });
@@ -131,6 +131,13 @@ function makeVerifyPage(opts = {}) {
       return el;
     };
     const brn = chain(field('brn'));
+    if (opts.inlineBrnMismatch) {
+      Object.defineProperty(brn.parentElement.parentElement, 'innerText', {
+        get: () => region._phase?.outcome === 'mismatch'
+          ? 'Birth registration number\n' + state.mismatchText
+          : 'Birth registration number',
+      });
+    }
     const dob = chain(field('dob'));
     const nameBn = chain(field('nameBn'));
     const nameEn = chain(field('nameEn'));
@@ -412,6 +419,21 @@ describe('parent verify: missing control', () => {
 // ---------------------------------------------------------------------------
 
 describe('parent verify: registry mismatch', () => {
+  it('reads an official error under the BRN field outside the Verify row', async () => {
+    const page = makeVerifyPage({
+      verifySeq: { father: ['mismatch'], mother: ['success'] },
+      inlineBrnMismatch: true,
+      mismatchText: 'Father birth record not verified',
+    });
+    const handler = new StepHandler(new BdrisNavigator(page), { emit: () => {} });
+    const result = await handler._clickVerify(0, 'পিতা', ['#fatherBrn']);
+    assert.deepStrictEqual(result, {
+      verified: false,
+      reason: 'Father birth record not verified',
+      missing: false,
+    });
+  });
+
   it('a fresh mismatch records the site reason verbatim and blocks the step', async () => {
     const page = makeVerifyPage({
       verifyButtons: 'id',

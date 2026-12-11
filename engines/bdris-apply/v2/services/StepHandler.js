@@ -3451,30 +3451,47 @@ class StepHandler {
     //   raw (for verbatim reason extraction) }.
     const readNear = (how) => this.page.evaluate((a) => {
       const climb = (el, n) => { let c = el; for (let i = 0; i < n && c && c.parentElement; i++) c = c.parentElement; return c; };
+      let brnInput = null;
+      for (const selector of a.brnList) {
+        try { brnInput = document.querySelector(selector); } catch { /* next selector */ }
+        if (brnInput) break;
+      }
       let region = null;
-      if (how.kind === 'id' && how.sel) {
-        const b = document.querySelector(how.sel);
+      if (a.kind === 'id' && a.sel) {
+        const b = document.querySelector(a.sel);
         if (b) region = climb(b, 3);
-      } else if (how.kind === 'near') {
-        for (const s of a.brnList) {
-          try {
-            const input = document.querySelector(s);
-            if (input) { region = climb(input, 4); break; }
-          } catch { /* next selector */ }
-        }
-      } else if (how.kind === 'global') {
+      } else if (a.kind === 'near') {
+        if (brnInput) region = climb(brnInput, 4);
+      } else if (a.kind === 'global') {
         const btns = Array.from(document.querySelectorAll('button, a'))
           .filter(x => /verify|যাচাই/i.test(x.innerText || x.value || ''));
-        const b = btns[how.idx];
+        const b = btns[a.idx];
         if (b) region = climb(b, 3);
       }
-      const raw = region ? (region.innerText || '') : '';
+      // BDRIS also renders verification errors directly under the BRN input,
+      // outside the row that holds the Verify button.
+      const otherBrn = document.querySelector(a.otherBrnSelector);
+      const regions = new Set();
+      for (const candidate of [brnInput && climb(brnInput, 2), region]) {
+        if (candidate && (!otherBrn || !candidate.contains?.(otherBrn))) {
+          regions.add(candidate);
+        }
+      }
+      const raw = [...regions].map(candidate => candidate.innerText || '').join('\n');
       return { text: raw.replace(/\s+/g, ' ').trim(), raw };
-    }, { brnList, kind: how.kind, sel: how.sel || null, idx: how.idx || 0 }).catch(() => ({ text: '', raw: '' }));
+    }, {
+      brnList,
+      kind: how.kind,
+      sel: how.sel || null,
+      idx: how.idx || 0,
+      otherBrnSelector: index === 0
+        ? '#motherBrn, input[name="personInfoForBirth.mother.ubrn"]'
+        : '#fatherBrn, input[name="personInfoForBirth.father.ubrn"]',
+    }).catch(() => ({ text: '', raw: '' }));
     // The failing line, verbatim from the site's own text (capped).
     const extractReason = (raw, fallback) => {
       const lines = String(raw || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
-      const hit = lines.find(l => /no birth record|not found|পাওয়া যায়নি/i.test(l));
+      const hit = lines.find(l => /no birth record|not found|not verified|verification failed|পাওয়া যায়নি|যাচাই হয়নি/i.test(l));
       const txt = (hit || lines.join(' ') || fallback || '').replace(/\s+/g, ' ').trim();
       return txt ? txt.slice(0, 240) : fallback;
     };
