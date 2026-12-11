@@ -232,7 +232,7 @@ class OriginalFetcher {
       return job.promise; // একই appId-র চলমান job-এ join
     }
 
-    job = { status: 'running', result: null, startedAt: Date.now(), done: false, promise: null, listeners: new Set(), stepsSeen: new Set() };
+    job = { status: 'running', result: null, startedAt: Date.now(), done: false, abortController: new AbortController(), promise: null, listeners: new Set(), stepsSeen: new Set() };
     if (typeof onProgress === 'function') job.listeners.add(onProgress);
     this.jobs.set(key, job);
 
@@ -273,7 +273,8 @@ class OriginalFetcher {
     let timer;
     const timeoutP = new Promise((_, reject) => {
       timer = setTimeout(() => {
-        job.done = true; // worker-দের abort signal
+        job.done = true;
+        job.abortController.abort();
         const e = new Error(`Original PDF fetch timed out after ${Math.round(this.jobTimeoutMs / 1000)}s`);
         e.code = 'JOB_TIMEOUT';
         reject(e);
@@ -287,7 +288,7 @@ class OriginalFetcher {
   }
 
   // ── isolated worker context (BrowserManager — নিজস্ব browser নেই) ──
-  async _newWorkerPage() {
+  async _newWorkerPage(signal) {
     const ctx = await this.browserManager.newContext({
       viewport: { width: 1280, height: 900 },
       locale: 'bn-BD',
@@ -295,10 +296,24 @@ class OriginalFetcher {
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
       ignoreHTTPSErrors: true,
     });
-    await ctx.route('**/google-analytics**', (r) => r.abort().catch(() => {}));
-    await ctx.route('**/googletagmanager**', (r) => r.abort().catch(() => {}));
-    const page = await ctx.newPage();
-    return { ctx, page };
+    let closing;
+    const close = () => {
+      signal.removeEventListener('abort', close);
+      closing ||= ctx.close().catch(() => {});
+      return closing;
+    };
+    signal.addEventListener('abort', close, { once: true });
+    try {
+      signal.throwIfAborted();
+      await ctx.route('**/google-analytics**', (r) => r.abort().catch(() => {}));
+      await ctx.route('**/googletagmanager**', (r) => r.abort().catch(() => {}));
+      const page = await ctx.newPage();
+      signal.throwIfAborted();
+      return { page, close };
+    } catch (error) {
+      await close();
+      throw error;
+    }
   }
 
   async _runOp(page, op, args) {
@@ -369,7 +384,7 @@ class OriginalFetcher {
   }
 
   async _workerRun(rec, variants, job, wid, deadline) {
-    const { ctx, page } = await this._newWorkerPage();
+    const { page, close } = await this._newWorkerPage(job.abortController.signal);
     try {
       for (let round = 1; round <= this.roundsPerWorker; round++) {
         if (job.done || Date.now() > deadline) return null;
@@ -377,11 +392,14 @@ class OriginalFetcher {
         this._progress(job, 'print-page');
         try { await this._openPrintForm(page); }
         catch (e) {
+          if (job.done) return null;
           this.log('W' + wid, 'open-fail', String(e.message || e).split('\n')[0].slice(0, 80));
           await sleep(jitter(1200, 2500));
           continue;
         }
+        if (job.done) return null;
         await this._fillForm(page, { ...rec, nameEn }).catch(() => {});
+        if (job.done) return null;
         this._progress(job, 'captcha');
         const cap = await this._readCaptchaReady(page);
         if (!cap) { this.log('W' + wid, 'captcha-miss round', round); continue; }
@@ -414,7 +432,7 @@ class OriginalFetcher {
       }
       return null;
     } finally {
-      await ctx.close().catch(() => {});
+      await close();
     }
   }
 
@@ -435,6 +453,7 @@ class OriginalFetcher {
         );
       }
       await Promise.all(workers);
+      if (job.abortController.signal.aborted) return { ok: false };
       const hit = results.find((r) => r && r.b64 && this._validPdf(Buffer.from(r.b64, 'base64')));
       if (hit) {
         this._progress(job, 'pdf');
@@ -469,6 +488,7 @@ class OriginalFetcher {
     for (const [key, job] of this.jobs) {
       job.done = true;
       if (job.status === 'running') {
+        job.abortController.abort();
         job.status = 'failed';
         job.result = { ok: false, url: null, bytes: 0, err: 'shutdown' };
       }

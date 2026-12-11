@@ -179,7 +179,7 @@ describe('OriginalFetcher (no browser)', () => {
     f._runJob = () => new Promise(() => {}); // hang forever
     const job = await f.ensureOriginal({ appId: '555' });
     assert.strictEqual(job.status, 'failed');
-    assert.match(job.result.err, /timed out/);
+    assert.strictEqual(job.result.err, 'JOB_TIMEOUT');
     assert.strictEqual(f.getStatus('555').status, 'failed');
   });
 

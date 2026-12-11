@@ -521,7 +521,7 @@ class BdrisEngineV2 {
           throw new Error('CHARGE_REQUIRED');
         }
         const rec = this.originalFetcher.loadRec(ack);
-        if (!rec) throw new Error('NO_RECORD');
+        if (!rec) return { ok: false, error: 'NO_RECORD' };
 
         // PREMIUM-PROGRESS (2026-10-28): ফেচের লাইভ ধাপ ফ্রন্টএন্ডে —
         // শুধু ধাপের নাম + লেখা, কোনো ব্যক্তিগত তথ্য নয়। ctx.emit
@@ -532,7 +532,7 @@ class BdrisEngineV2 {
           } catch { /* progress-এর ভুল ফেচ থামাবে না */ }
         });
         const r = job.result || {};
-        if (!r.ok) throw new Error(r.err || 'FETCH_FAILED');
+        if (!r.ok) return { ok: false, error: r.err || 'FETCH_FAILED' };
         return { ok: true, url: r.url, bytes: r.bytes || 0, ackId: this.originalFetcher.keyOf(rec.appId) };
       },
       { timeoutMs: 6 * 60 * 1000 } // job timeout (5min) + buffer

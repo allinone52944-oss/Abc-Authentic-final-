@@ -49,7 +49,7 @@ describe('OriginalFetcher private store', () => {
     });
     const buf = Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000)]);
     f._workerRun = async () => ({ b64: buf.toString('base64') });
-    const hit = await f._runJob({ appId: '445566' }, {});
+    const { result: hit } = await f.ensureOriginal({ appId: '445566' });
     assert.strictEqual(hit.path, path.join(dir, 'bdris-original-445566.pdf'));
     assert.deepStrictEqual(fs.readFileSync(hit.path), buf);
     assert.strictEqual(f.cachedOriginal('445566').path, hit.path);

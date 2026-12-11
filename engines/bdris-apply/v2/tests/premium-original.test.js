@@ -119,4 +119,27 @@ describe('PREMIUM ensureOriginal progress', () => {
     assert.equal(job.result.cached, true);
     assert.deepEqual(seen, []);
   });
+
+  it('closes a worker stuck on the print page as soon as the job times out', async () => {
+    const f = fetcher();
+    f.workers = 1;
+    f.jobTimeoutMs = 50;
+    let rejectNavigation;
+    const page = {};
+    let closed = 0;
+    f._openPrintForm = () => new Promise((_, reject) => { rejectNavigation = reject; });
+    f.browserManager.newContext = async () => ({
+      route: async () => {},
+      newPage: async () => page,
+      close: async () => {
+        closed++;
+        rejectNavigation(new Error('Browser context closed'));
+      },
+    });
+    const job = await f.ensureOriginal(rec);
+    assert.equal(job.result.err, 'JOB_TIMEOUT');
+    assert.equal(closed, 1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.activeJobs, 0);
+  });
 });

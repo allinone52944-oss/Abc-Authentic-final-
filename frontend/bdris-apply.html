@@ -6536,7 +6536,14 @@ socket.on('BOT_STATUS', (d) => {
       const requested = ono && S._origWantDl === ono;
       if (requested) S._origWantDl = null;
       if (ono && S._origAutoDl === ono) S._origAutoDl = null;
-      if (el || requested) note('আসল PDF পাওয়া যায়নি। আবার চেষ্টা করুন। আগে চার্জ হয়ে থাকলে আবার কাটবে না।', 'err');
+      const messages = {
+        JOB_TIMEOUT: 'সরকারি সাইট থেকে সময়ের মধ্যে আসল PDF পাওয়া যায়নি।',
+        TIMEOUT: 'সরকারি সাইট থেকে সময়ের মধ্যে আসল PDF পাওয়া যায়নি।',
+        NO_RECORD: 'এই আবেদনের সরকারি প্রিন্টের রেকর্ড সার্ভারে পাওয়া যায়নি।',
+        STORAGE_UNAVAILABLE: 'আসল PDF সংরক্ষণে সমস্যা হয়েছে।',
+      };
+      const message = Object.hasOwn(messages, d.error) ? messages[d.error] : 'আসল PDF পাওয়া যায়নি।';
+      if (el || requested) note(message + ' আগে চার্জ হয়ে থাকলে আবার কাটবে না।', 'err');
     }
     return;
   }
