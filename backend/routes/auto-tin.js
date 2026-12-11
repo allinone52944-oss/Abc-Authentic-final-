@@ -110,10 +110,11 @@ async function purchase(client, userId, lookup, apiKey, encryptionKey) {
   const result = await lookupBdxTin({ tin: lookup.tin, apiKey });
   if (result.reason) {
     safeLog('[auto-tin] upstream failure', result.reason, 'httpStatus', result.httpStatus ?? '-',
-      'providerStatus', result.providerStatus ?? '-', 'upstreamCharged', result.charged);
+      'providerStatus', result.providerStatus ?? '-', 'elapsedMs', result.elapsedMs, 'upstreamCharged', result.charged);
   }
   if (!result.record && !result.charged) {
     if (result.error === 'PROVIDER_PAYMENT_REQUIRED') return reject(503, result.error);
+    if (result.error === 'PROVIDER_TIMEOUT') return reject(504, result.error);
     return reject(result.error === 'RECORD_NOT_FOUND' ? 422 : 502, result.error);
   }
   let pdf;

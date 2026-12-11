@@ -2,6 +2,8 @@
 
 const ENDPOINT = 'https://api.bd-x.com/api-portal/api/tin-download.php';
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+// Keep time for creating and storing the PDF within the 40 s browser deadline.
+const TIN_REQUEST_TIMEOUT_MS = 28_000;
 const TIN_PATTERN = /^\d{12}$/;
 const SHORT_NID_PATTERN = /^\d{10}$/;
 const fields = [
@@ -53,11 +55,13 @@ async function readJson(response) {
 }
 
 async function lookupBdxTin({ tin, apiKey }, fetchImpl = globalThis.fetch) {
-  const unavailable = (reason, { charged = false, httpStatus, providerStatus } = {}) => ({
-    error: !charged && (httpStatus === 402 || providerStatus === 402)
-      ? 'PROVIDER_PAYMENT_REQUIRED' : 'PROVIDER_UNAVAILABLE',
-    charged, reason, httpStatus, providerStatus,
-  });
+  const startedAt = Date.now();
+  const unavailable = (reason, { charged = false, httpStatus, providerStatus } = {}) => {
+    let error = 'PROVIDER_UNAVAILABLE';
+    if (reason === 'UPSTREAM_TIMEOUT') error = 'PROVIDER_TIMEOUT';
+    if (!charged && (httpStatus === 402 || providerStatus === 402)) error = 'PROVIDER_PAYMENT_REQUIRED';
+    return { error, charged, reason, httpStatus, providerStatus, elapsedMs: Date.now() - startedAt };
+  };
   if (normalizeTinIdentifier(tin) !== tin || !tin || !apiKey) return unavailable('INVALID_CONFIGURATION_OR_INPUT');
 
   let reply;
@@ -67,7 +71,7 @@ async function lookupBdxTin({ tin, apiKey }, fetchImpl = globalThis.fetch) {
     reply = await fetchImpl(url, {
       headers: { Accept: 'application/json', 'Cache-Control': 'no-store' },
       redirect: 'error',
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(TIN_REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
     return unavailable(error?.name === 'TimeoutError' ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_CONNECTION');

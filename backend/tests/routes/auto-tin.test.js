@@ -158,6 +158,14 @@ test.each([
   expect(savedOrder).toBeUndefined();
 });
 
+test('a provider timeout makes one request and never debits the wallet', async () => {
+  global.fetch.mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'));
+  await submit({ tin: '2222222222' }).expect(504, { error: 'PROVIDER_TIMEOUT' });
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  expect(payForService).not.toHaveBeenCalled();
+  expect(savedOrder).toBeUndefined();
+});
+
 test('a free miss and a mismatched result do not deliver a report or charge', async () => {
   global.fetch.mockResolvedValueOnce(reply({}, 404, false));
   global.fetch.mockResolvedValueOnce(reply({ TIN: '111111111111', name: 'Other record' }, 200, false));
