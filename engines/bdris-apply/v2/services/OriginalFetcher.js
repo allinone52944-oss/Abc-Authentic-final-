@@ -243,7 +243,12 @@ class OriginalFetcher {
         return job;
       })
       .catch((e) => {
-        const res = { ok: false, url: null, bytes: 0, err: String((e && e.message) || e) };
+        const code = e && e.code;
+        const reason = code === 'JOB_TIMEOUT' ? 'JOB_TIMEOUT'
+          : ['EACCES', 'EPERM', 'ENOSPC', 'EROFS'].includes(code) ? 'STORAGE_UNAVAILABLE'
+          : 'FETCH_FAILED';
+        this.log('Original PDF failed', 'appId=' + key, reason);
+        const res = { ok: false, url: null, bytes: 0, err: reason };
         this._settleJob(key, job, 'failed', res);
         return job;
       });
@@ -388,7 +393,7 @@ class OriginalFetcher {
         const f = await this._runOp(page, 'fields', []);
         const base = { data: (f && f.data) || '', appId: rec.appId, date: rec.date, nameEn, mobileNo: rec.mobileNo, email: rec.email || '' };
         if (!base.data) { this.log('W' + wid, 'no-appType'); await sleep(800); continue; }
-        this.log('W' + wid, 'round', round, 'name=' + nameEn.slice(0, 24), 'cands(' + cands.length + '):', cands.slice(0, 4).join(','));
+        this.log('Original PDF: worker', wid, 'round', round, 'verification started');
         let mintFails = 0;
         this._progress(job, 'search');
         for (const c of cands) {

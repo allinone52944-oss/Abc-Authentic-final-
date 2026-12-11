@@ -1584,7 +1584,14 @@ async function fetchHomeOriginal(b, ackNo) {
     const got = await downloadOriginal('stored', canon);
     if (got === true) { emitted = false; return; }
     if (got !== 'missing') return;
+    if (!socket.connected) {
+      note('সার্ভারের সংযোগ বিচ্ছিন্ন। সংযোগ ফিরলে আবার চেষ্টা করুন।', 'err');
+      return;
+    }
     b.textContent = '⏳ PDF আসছে…';
+    delete (S._origDone || {})[canon];
+    delete (S._origProgressByAck || {})[canon];
+    delete ORIG_AUTODLED[canon];
     S._origAutoDl = canon;
     // Audit #78 — the home button was clicked, so the user asked
     // for this download: it downloads when ready. The DONE page's
@@ -1605,7 +1612,7 @@ function armHomeOrigWatch(b, canon, until) {
     if (done) return;
     const prog = S._origProgressByAck && S._origProgressByAck[canon];
     const fresh = prog && (Date.now() - prog < 120000);
-    if (fresh && Date.now() < until) { armHomeOrigWatch(b, canon, until); return; }
+    if (socket.connected && fresh && Date.now() < until) { armHomeOrigWatch(b, canon, until); return; }
     if (S._origAutoDl === canon) S._origAutoDl = null;
     if (S._origWantDl === canon) S._origWantDl = null;
     b.disabled = false; b.textContent = '⬇️ আসল PDF';
@@ -6473,7 +6480,11 @@ socket.on('BOT_STATUS', (d) => {
     const el = $('akOrigPend');
     const progressAck = canonicalAck(d.ackId);
     if (el && progressAck && progressAck === canonicalAck(S.ackNo)) el.textContent = pl;
-    else if (!el) note(pl, 'info');
+    if (progressAck) {
+      els('[data-orig], [data-srvorig]').forEach(button => {
+        if (button.disabled && canonicalAck(button.dataset.orig || button.dataset.srvorig) === progressAck) button.textContent = pl;
+      });
+    }
     return;
   }
   if (st === 'ORIGINAL_PDF') {
@@ -6516,13 +6527,16 @@ socket.on('BOT_STATUS', (d) => {
       } else {
         note('✅ আসল PDF (কার্যালয়ের কপি) প্রস্তুত', 'ok');
       }
-    } else if (el) {
-      el.disabled = false; el.style.opacity = '';
-      el.textContent = '⬇️ আসল PDF আবার আনুন';
-      el.onclick = () => { note('⏳ আসল কপি আনা হচ্ছে…', 'info'); if (ono) socket.emit('FETCH_ORIGINAL', { ack: ono }); };
-      // ALL-BUGS (d): a failed fetch used to leave only a bare
-      // retry button — the real reason is the terminal state.
-      note('⚠️ আসল PDF আনা যায়নি — ' + san(d.error || 'আবার চেষ্টা করুন'), 'err');
+    } else {
+      if (el) {
+        el.disabled = false; el.style.opacity = '';
+        el.textContent = '⬇️ আসল PDF আবার আনুন';
+        el.onclick = () => { note('⏳ আসল কপি আনা হচ্ছে…', 'info'); if (ono) socket.emit('FETCH_ORIGINAL', { ack: ono }); };
+      }
+      const requested = ono && S._origWantDl === ono;
+      if (requested) S._origWantDl = null;
+      if (ono && S._origAutoDl === ono) S._origAutoDl = null;
+      if (el || requested) note('আসল PDF পাওয়া যায়নি। আবার চেষ্টা করুন। আগে চার্জ হয়ে থাকলে আবার কাটবে না।', 'err');
     }
     return;
   }
