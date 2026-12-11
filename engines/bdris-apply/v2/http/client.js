@@ -122,8 +122,7 @@ function normalizeDirectBrn(v) {
   return String(v || '').replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d))).replace(/[\s\-]/g, '');
 }
 function isParentBrnExemptDirect(iso) {
-  if (!iso) return false;
-  return String(iso).slice(0, 10) < '2014-01-01';
+  return isPre2013Direct(iso);
 }
 function isPre2013Direct(iso) {
   if (!iso) return false;
@@ -193,7 +192,7 @@ function parentBrnDirectDecision(data = {}) {
   // Family advance (2026-10-29 follow-up): the caller sets
   // _familyNamesOnly only after a family-worded rejection, or
   // when the session already advanced names-only on the bot path.
-  const familyNamesOnly = !!data._familyNamesOnly;
+  const familyNamesOnly = brnExempt && !!data._familyNamesOnly;
   const fatherGiven = normalizeDirectBrn(father.brn);
   const motherGiven = normalizeDirectBrn(mother.brn);
   const withheld = (brnExempt || familyNamesOnly) && !!(fatherGiven || motherGiven);
@@ -203,11 +202,7 @@ function parentBrnDirectDecision(data = {}) {
     fatherUbrn: (brnExempt || familyNamesOnly) ? '' : fatherGiven,
     motherUbrn: (brnExempt || familyNamesOnly) ? '' : motherGiven,
     withheldBySiteRule: withheld,
-    note: !withheld ? null
-      : familyNamesOnly && !brnExempt ? DIRECT_FAMILY_NOTE
-      : (isPre2013Direct(applicantDob)
-        ? '২০১৩-পূর্ব নিয়ম: পিতামাতার BRN সাইটে পাঠানো হয়নি, ড্রাফটে আছে।'
-        : '২০১৩ সালের নিয়ম: পিতামাতার BRN ছাড়াই (শুধু মা-বাবার আইডি কার্ড দিয়ে) এগোনো হয়েছে।'),
+    note: withheld ? '২০১৩-পূর্ব নিয়ম: পিতামাতার BRN সাইটে পাঠানো হয়নি, ড্রাফটে আছে।' : null,
   };
 }
 // Direct submit rejection wording (2026-10-29, point 6): mirror

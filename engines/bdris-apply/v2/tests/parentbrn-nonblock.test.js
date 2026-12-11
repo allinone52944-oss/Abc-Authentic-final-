@@ -60,7 +60,7 @@ const vm = require('node:vm');
 const {
   StepHandler, normalizeBrn, brnWarning, isFamilyErrorText,
   parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote,
-  PARENT_BRN_PRE2013_NOTE, PARENT_BRN_2013_NOTE, PARENT_BRN_FAMILY_NOTE,
+  PARENT_BRN_PRE2013_NOTE,
 } = require('../services/StepHandler');
 const {
   buildSubmitPayload, parentBrnDirectDecision, normalizeDirectBrn,
@@ -128,9 +128,10 @@ describe('point 1+3: bot BRN normalisation and Verify-false handling', () => {
     assert.strictEqual(brnWarning('12345678901234567'), '');
     assert.match(brnWarning('123'), /১৭ ডিজিট/);
   });
-  it('Verify false pushes no failed entry and the tail reason is not verify-derived (point 2, restored 2026-10-31)', async () => {
+  it('a failed verification blocks both parents before clicking Next', async () => {
     const h = baseHandler();
     const typed = [];
+    h._clickNextAndWait = async () => { throw new Error('Next must wait for both verifications'); };
     h._typeInto = async (sels, value, label) => { typed.push(label); return { ok: true }; };
     h._clickVerify = async () => ({ verified: false, reason: 'No birth record found' });
     h._detectValidationBlock = async () => ({ blocked: false });
@@ -138,13 +139,7 @@ describe('point 1+3: bot BRN normalisation and Verify-false handling', () => {
     const out = await h.submitS2(parentArgs('2020-01-01'));
     assert.strictEqual(out.ok, false, 'site never advanced, so still honest failure');
     assert.strictEqual(out.blocked, true);
-    assert.strictEqual(out.verifyUncertain, true);
-    assert.ok(!(out.failed || []).some((f) => /BRN যাচাই/.test(f.field || '')), 'Verify must not land in failed[]');
-    assert.ok(!/verify হয়নি/.test(out.reason), `reason must not be verify-derived: ${out.reason}`);
-    assert.match(out.reason, /নতুন কোনো ভুল-বার্তা পাওয়া যায়নি/);
-    // The branch's honest badge survives the restore: the attempt
-    // was made, so the status is false (never null) and the site's
-    // verbatim reason travels for the badge — only the block is gone.
+    assert.strictEqual(out.failed.length, 2);
     assert.strictEqual(out.verifyStatus.father, false);
     assert.strictEqual(out.verifyStatus.mother, false);
     assert.strictEqual(out.verifyReason.father, 'No birth record found');
@@ -183,49 +178,27 @@ describe('point 4: pre-2013 rule kept, silence removed, DOB guard', () => {
   });
 });
 
-describe('2013 rule: ID cards only, no parent BRN, names exact', () => {
-  it('a 2013 application advances with no parent BRN at all: no Verify, no required-field block', async () => {
+describe('BRN required from the first day of 2013', () => {
+  it('missing parent BRN blocks on 2013-01-01', async () => {
     const h = baseHandler();
-    let waitCalls = 0;
-    h._waitVisible = async (sels) => {
-      // STEP-PROOF (A1): address calls answer present without
-      // consuming the parent-field call count.
-      const _list = Array.isArray(sels) ? sels : [sels];
-      if (_list.some((s) => String(s).includes('permAddr') || String(s).includes('prsntAddr'))) return { fill: async () => {} };
-      waitCalls += 1;
-      return waitCalls <= 2 ? { fill: async () => {} } : null;
-    };
-    h._detectValidationBlock = async () => ({ blocked: false });
-    h._clickVerify = async () => { throw new Error('Verify must never run for an exempt year'); };
-    const out = await h.submitS2({
-      applicantDob: '2013-06-15',
-      father: { nameBn: 'পিতা', nameEn: 'Father' },
-      mother: { nameBn: 'মাতা', nameEn: 'Mother' },
-    });
-    assert.strictEqual(out.ok, true);
-    assert.strictEqual(out.brnNote, PARENT_BRN_2013_NOTE);
-    assert.deepStrictEqual(out.verifyStatus, { father: 'skipped-2013', mother: 'skipped-2013' });
+    h._clickNextAndWait = async () => { throw new Error('Next must not run'); };
+    const input = parentArgs('2013-01-01');
+    input.mother.brn = '';
+    const out = await h.submitS2(input);
+    assert.strictEqual(out.ok, false);
+    assert.deepStrictEqual(out.verifyStatus, { father: true, mother: false });
   });
-  it('a 2013 application with BRNs given still clears the site BRN fields and keeps names exact', async () => {
+  it('a 2026 applicant cannot advance when only one parent verifies', async () => {
     const h = baseHandler();
-    const cleared = [];
-    let waitCalls = 0;
-    h._waitVisible = async (sels) => {
-      // STEP-PROOF (A1): address calls answer present without
-      // consuming the parent-field call count.
-      const _list = Array.isArray(sels) ? sels : [sels];
-      if (_list.some((s) => String(s).includes('permAddr') || String(s).includes('prsntAddr'))) return { fill: async () => {} };
-      waitCalls += 1;
-      return waitCalls <= 2 ? { fill: async (v) => { cleared.push(v); } } : null;
-    };
-    h._detectValidationBlock = async () => ({ blocked: false });
-    h._clickVerify = async () => { throw new Error('Verify must never run for an exempt year'); };
-    const out = await h.submitS2(parentArgs('2013-06-15'));
-    assert.strictEqual(out.ok, true);
-    assert.deepStrictEqual(cleared, ['', '']);
-    assert.strictEqual(out.brnNote, PARENT_BRN_2013_NOTE);
+    h._clickVerify = async index => index === 0 ? { verified: true } : { verified: false, reason: 'No birth record found' };
+    h._readParentLanded = async () => ({ brn: '12345678901234567', dob: '01/01/1982' });
+    h._clickNextAndWait = async () => { throw new Error('Next must not run'); };
+    const out = await h.submitS2(parentArgs('2026-01-01'));
+    assert.strictEqual(out.ok, false);
+    assert.deepStrictEqual(out.verifyStatus, { father: true, mother: false });
+    assert.strictEqual(out.verifyReason.mother, 'No birth record found');
   });
-  it('2014 still requires the BRN path (exemption ends at 2013)', async () => {
+  it('2013 verifies both parents and advances', async () => {
     const h = baseHandler();
     h._clickVerify = async () => ({ verified: true });
     h._detectValidationBlock = async () => ({ blocked: false });
@@ -235,9 +208,10 @@ describe('2013 rule: ID cards only, no parent BRN, names exact', () => {
       return _list.some((s) => String(s).includes('permAddr') || String(s).includes('prsntAddr'))
         ? { fill: async () => {} } : null;
     };
-    const out = await h.submitS2(parentArgs('2014-01-01'));
+    const out = await h.submitS2(parentArgs('2013-01-01'));
     assert.strictEqual(out.ok, true);
     assert.strictEqual(out.brnNote, null);
+    assert.deepStrictEqual(out.verifyStatus, { father: true, mother: true });
   });
 });
 
@@ -259,7 +233,7 @@ describe('point 2+5: stale re-check and family branch', () => {
     assert.strictEqual(out.ok, true);
     assert.strictEqual(calls, 2, 'exactly one settle re-check');
   });
-  it('a 180-days error gets one names-only attempt and the family note on success', async () => {
+  it('a 180-days rejection stays blocked without clearing mandatory parent BRNs', async () => {
     const h = baseHandler();
     assert.ok(isFamilyErrorText('Difference of age among children needs to be at least 180 days'));
     assert.ok(!isFamilyErrorText('some other site error'));
@@ -282,9 +256,9 @@ describe('point 2+5: stale re-check and family branch', () => {
       return waitCalls <= 2 ? { fill: async () => {} } : null;
     };
     const out = await h.submitS2(parentArgs('2020-01-01'));
-    assert.strictEqual(out.ok, true);
-    assert.strictEqual(out.brnNote, PARENT_BRN_FAMILY_NOTE);
-    assert.strictEqual(detectCalls, 3);
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.brnNote, null);
+    assert.strictEqual(detectCalls, 2);
   });
 });
 
@@ -316,16 +290,16 @@ describe('point 7: replay does not re-block on Verify uncertainty alone', () => 
 describe('point 8: submit-time parent-BRN decision (pure)', () => {
   it('exempt-year ubrn error → names-only; family error → names-only; other ubrn error → surface only; no hit → null', () => {
     assert.strictEqual(parentBrnSubmitAction(['not verified [father.ubrn]'], '2010-01-01'), 'brn-exempt-names-only');
-    assert.strictEqual(parentBrnSubmitAction(['not verified [father.ubrn]'], '2013-06-15'), 'brn-exempt-names-only');
+    assert.strictEqual(parentBrnSubmitAction(['not verified [father.ubrn]'], '2013-06-15'), 'surface-only');
     assert.strictEqual(parentBrnExemptNote('2010-01-01'), PARENT_BRN_PRE2013_NOTE);
-    assert.strictEqual(parentBrnExemptNote('2013-06-15'), PARENT_BRN_2013_NOTE);
+    assert.strictEqual(parentBrnExemptNote('2013-06-15'), null);
     assert.strictEqual(parentBrnExemptNote('2014-01-01'), null);
     assert.strictEqual(isParentBrnExempt('2012-12-31'), true);
-    assert.strictEqual(isParentBrnExempt('2013-01-01'), true);
-    assert.strictEqual(isParentBrnExempt('2013-12-31'), true);
+    assert.strictEqual(isParentBrnExempt('2013-01-01'), false);
+    assert.strictEqual(isParentBrnExempt('2013-12-31'), false);
     assert.strictEqual(isParentBrnExempt('2014-01-01'), false);
     assert.strictEqual(isParentBrnExempt(''), false);
-    assert.strictEqual(parentBrnSubmitAction(['Difference of age among children needs to be at least 180 days'], '2020-01-01'), 'family-names-only');
+    assert.strictEqual(parentBrnSubmitAction(['Difference of age among children needs to be at least 180 days'], '2020-01-01'), 'surface-only');
     assert.strictEqual(parentBrnSubmitAction(['not verified [father.ubrn]'], '2020-01-01'), 'surface-only');
     assert.strictEqual(parentBrnSubmitAction(['random site error'], '2020-01-01'), null);
     assert.strictEqual(parentBrnSubmitAction([], '2020-01-01'), null);
@@ -351,16 +325,12 @@ describe('point 6: direct path mirrors the bot rules', () => {
     assert.strictEqual(p['personInfoForBirth.father.personNameBn'], 'পিতা');
     assert.strictEqual(p['personInfoForBirth.mother.personNameEn'], 'Mother');
   });
-  it('2013: ubrn cleared in the payload, decision reports the ID-card-only rule', () => {
-    const p = buildSubmitPayload(base('2013-06-15', '12345678901234567'));
-    assert.strictEqual(p['personInfoForBirth.father.ubrn'], '');
-    assert.strictEqual(p['personInfoForBirth.mother.ubrn'], '');
-    assert.strictEqual(p['personInfoForBirth.father.personNameBn'], 'পিতা', 'parent names go exactly as given');
-    const d = parentBrnDirectDecision({ s1: { dob: '2013-06-15' }, s2: { father: { brn: '123' } } });
-    assert.strictEqual(d.brnExempt, true);
-    assert.strictEqual(d.withheldBySiteRule, true);
-    assert.match(d.note, /২০১৩ সালের নিয়ম/);
-    assert.strictEqual(isParentBrnExemptDirect('2013-12-31'), true);
+  it('2013: a persisted family flag does not remove the parent BRNs', () => {
+    const input = base('2013-06-15', '12345678901234567');
+    const p = buildSubmitPayload({ ...input, _familyNamesOnly: true });
+    assert.strictEqual(p['personInfoForBirth.father.ubrn'], '12345678901234567');
+    assert.strictEqual(parentBrnDirectDecision(input).brnExempt, false);
+    assert.strictEqual(isParentBrnExemptDirect('2013-12-31'), false);
     assert.strictEqual(isParentBrnExemptDirect('2014-01-01'), false);
   });
   it('pre-2013: ubrn cleared in the payload, decision reports the withholding', () => {
@@ -383,17 +353,16 @@ describe('point 6: direct path mirrors the bot rules', () => {
 });
 
 describe('point 1+4 (frontend): intake helpers and call sites', () => {
-  it('frontend 2013 exemption: helper boundary + Step-3/auto paths use it, 2013 badge exists', () => {
+  it('frontend requires the BRN from 2013 in both intake modes', () => {
     const ctx = {};
     vm.createContext(ctx);
     vm.runInContext(extractFn('isParentBrnExemptClient'), ctx);
     assert.strictEqual(ctx.isParentBrnExemptClient('2012-12-31'), true);
-    assert.strictEqual(ctx.isParentBrnExemptClient('2013-06-15'), true);
+    assert.strictEqual(ctx.isParentBrnExemptClient('2013-06-15'), false);
     assert.strictEqual(ctx.isParentBrnExemptClient('2014-01-01'), false);
     assert.match(html, /const brnExempt = isParentBrnExemptClient\(S\.d\.s1\.dob\);/);
     assert.match(html, /const brnExempt = isParentBrnExemptClient\(s1\.dob\);/);
-    assert.match(html, /skipped-2013/);
-    assert.match(html, /২০১৩ সাল — BRN প্রয়োজন নেই/);
+    assert.doesNotMatch(html, /২০১৩ সাল — BRN প্রয়োজন নেই/);
   });
   it('frontend normalizeBrnField / brnFieldWarning behave like the bot helpers', () => {
     const ctx = loadFrontendBrnHelpers();

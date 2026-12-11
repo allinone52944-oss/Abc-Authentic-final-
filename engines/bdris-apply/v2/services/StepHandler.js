@@ -197,13 +197,8 @@ function isPre2013(iso) {
   if (!iso) return false;
   return String(iso).slice(0, 10) < '2013-01-01';
 }
-// Parent-BRN exemption (2026-10-29 rule): pre-2013 AND the whole
-// 2013 year advance on the parents' ID cards only, WITHOUT a
-// parent BRN — just as a single name advances. 2014+ still needs
-// the BRN. No BRN is ever invented for an exempt year.
 function isParentBrnExempt(iso) {
-  if (!iso) return false;
-  return String(iso).slice(0, 10) < '2014-01-01';
+  return isPre2013(iso);
 }
 // বাংলা লেবেল normalization (live-verified 2026-10-10):
 // পেজে "রাজবাড়ী" (ড় = U+09DC) আসে, টাইপ করা মানে "রাজবাড়ী" (ড় = ড+়) হতে পারে।
@@ -312,10 +307,8 @@ function locateOthersFields() {
   };
 }
 const PARENT_BRN_PRE2013_NOTE = '২০১৩-পূর্ব নিয়ম: পিতামাতার BRN সাইটে পাঠানো হয়নি — ড্রাফটে রাখা আছে।';
-const PARENT_BRN_2013_NOTE = '২০১৩ সালের নিয়ম: পিতামাতার BRN ছাড়াই (শুধু মা-বাবার আইডি কার্ড দিয়ে) এগোনো হয়েছে।';
 function parentBrnExemptNote(iso) {
   if (isPre2013(iso)) return PARENT_BRN_PRE2013_NOTE;
-  if (isParentBrnExempt(iso)) return PARENT_BRN_2013_NOTE;
   return null;
 }
 const PARENT_BRN_FAMILY_NOTE = 'সাইটের পারিবারিক নিয়ম: পিতামাতার BRN ছাড়াই (নাম + জাতীয়তা দিয়ে) এগোনো হয়েছে — BRN ড্রাফটে রাখা আছে।';
@@ -332,7 +325,6 @@ function parentBrnSubmitAction(errs, applicantDob) {
   const hit = list.some((t) => /ubrn|পিতা|মাতা/i.test(t) || (/verify/i.test(t) && /father|mother/i.test(t)) || isFamilyErrorText(t));
   if (!hit) return null;
   if (isParentBrnExempt(applicantDob)) return 'brn-exempt-names-only';
-  if (list.some((t) => isFamilyErrorText(t))) return 'family-names-only';
   return 'surface-only';
 }
 // ওয়ার্ড: "৩নং" / "3" / "ওয়ার্ড-৩" → ["ওয়ার্ড - 3", ...] candidate list
@@ -1048,16 +1040,7 @@ class StepHandler {
    * Migrated faithfully from v1 applyS2Core:
    * - 2013-rule: pre-2013 DOB → BRN optional (site family-validation "180 days"
    *   live-verified 2026-10-11), BRN field cleared, verify skipped
-   * - post-2013: BRN required + REAL Verify (2026-10-31): the
-   *   attempt happens (control search, refill-once +
-   *   re-attempt-once on mismatch, 15s inconclusive wait) and its
-   *   outcome is recorded honestly (verifyStatus false + verbatim
-   *   reason, badge-visible) — but it NEVER blocks alone
-   *   (2026-10-29 point 2, restored 2026-10-31: the branch's
-   *   blocking semantics were reversed because our site must add
-   *   no blocking validation of its own). The site's own Next gate
-   *   is the only authority on whether the filing advances; a
-   *   silent pending badge after an attempt is still gone.
+   * - From 2013: each parent's BRN and date of birth must verify on BDRIS before Next.
    * - masked DOB fields: char-by-char type + exact read-back, 3 attempts
    * - next-click → validation-block detect → "advanced" check (parents fields gone)
    */
@@ -1081,8 +1064,6 @@ class StepHandler {
     // বাধ্যতামূলক ধরে সাইট "not verified [father.ubrn]" দিয়ে আটকেছিল।
     // তাই: BRN থাকলে বসাই + Verify চেষ্টা (বাটন না থাকলে নীরব skip); না থাকলে site-ই শেষ কথা।
     const dobIso = data.applicantDob || this.applicantDob;
-    // 2013-rule (2026-10-29): pre-2013 + পুরো 2013 সাল — BRN
-    // ছাড়াই, শুধু আইডি কার্ডে এগোবে। 2014+ আগের মতো।
     const brnExempt = isParentBrnExempt(dobIso);
     if (dobIso) this.applicantDob = dobIso; // v1: appData.applicantDob update — later steps use it
     // Parent-BRN non-block (2026-10-29, point 4): applicant DOB
@@ -1123,7 +1104,7 @@ class StepHandler {
     // family error — it starts names-only, exactly like the
     // advance that already succeeded once. Names/DOB/nationality
     // are still filled; only the BRN field is skipped.
-    if (data.familyNamesOnly) this.familyNamesOnly = true;
+    this.familyNamesOnly = brnExempt && !!(this.familyNamesOnly || data.familyNamesOnly);
     // Seeded run (replay / later step command): the family note
     // is attached only at the advanced-success return below, never
     // at fill time — a seeded run that then fails must not carry
@@ -1140,9 +1121,13 @@ class StepHandler {
       // লুকআপে ভুল দেখাতে পারে। নাম এখানে ছোঁয়া হয় না।
       const brn = normalizeBrn((data[p] || {}).brn);
       const familyAdvance = !!this.familyNamesOnly;
+      if (!brnExempt && (!/^\d{17}$/.test(brn) || !data[p]?.dob)) {
+        verifyStatus[p] = false;
+        verifyReason[p] = '১৭ ডিজিটের জন্ম নিবন্ধন নম্বর ও জন্ম তারিখ দিন।';
+        return;
+      }
       if (brnExempt || familyAdvance) {
-        // ছাড়প্রাপ্ত জন্মসালে (pre-২০১৩ live-verified 2026-10-11;
-        // ২০১৩ সাল 2026-10-29 নিয়ম) পিতামাতার BRN ঐচ্ছিক — আর
+        // ২০১৩-পূর্ব জন্মে পিতামাতার BRN ঐচ্ছিক — আর
         // BRN বসালে সাইট রেজিস্ট্রি-লিংক ধরে ফ্যামিলি-ভ্যালিডেশন
         // চালায় ("Difference of age among children needs to be
         // at least 180 days") → নাগরিক আটকে যায়। তাই ছাড়ের
@@ -1150,9 +1135,7 @@ class StepHandler {
         // কোনো BRN বানানো হয় না।
         const brnEl = await this._waitVisible(brnSel, 2500);
         if (brnEl) await brnEl.fill('').catch(() => {});
-        verifyStatus[p] = brnExempt
-          ? (isPre2013(dobIso) ? 'skipped-pre2013' : 'skipped-2013')
-          : 'skipped-family';
+        verifyStatus[p] = 'skipped-pre2013';
         // ছাড়ের নিয়ম থাকল, নীরবতা গেল (point 4): সাইটে BRN
         // না পাঠানোর কথা progress + ack-এর brnNote-এ জানানো
         // হয়। ড্রাফটের BRN বদলায় না, শুধু সাইট-ফর্মে যায় না।
@@ -1166,15 +1149,7 @@ class StepHandler {
       keep(await this._typeInto([`#${p}NameBn`, `input[name="${base}personNameBn"]`], transitName((data[p] || {}).nameBn), `${who}-এর নাম (বাংলা)`, { required: true }));
       keep(await this._typeInto([`#${p}NameEn`, `input[name="${base}personNameEn"]`], transitName((data[p] || {}).nameEn), `${who}-এর নাম (English)`, { required: true }));
       if (!brnExempt && !familyAdvance && brn) {
-        // PARENT-VERIFY (2026-10-31): REAL verify path. The attempt
-        // must end in a recorded outcome — a registry mismatch, a
-        // missing control, or an inconclusive wait is recorded
-        // honestly (verifyStatus false + verbatim reason, shown on
-        // the step-3 badge) but NEVER blocks alone (2026-10-29
-        // point 2, restored 2026-10-31): only the site's own Next
-        // gate decides whether the filing advances. The old silent
-        // pending badge after an attempt is still gone. Family
-        // advance has no Verify — nothing to check without a BRN.
+        // Keep each BDRIS result with its reason before deciding whether to advance.
         const attempt = async () => this._clickVerify(verifyIndex, who, brnSel);
         let v = await attempt();
         if (v.verified === true) {
@@ -1196,32 +1171,19 @@ class StepHandler {
               verifyStatus[p] = true;
               verifyReason[p] = null;
             } else {
-              // Site-mirroring (2026-10-29 point 2, restored
-              // 2026-10-31): a second fresh mismatch is recorded
-              // honestly and shown on the badge, but it is NEVER a
-              // failed entry on its own — only the site's own Next
-              // gate decides whether the filing advances.
-              // Defensive fallback only: the real _clickVerify always
-              // returns a reason for false/null; a reason-less stub
-              // must never produce an undefined reason.
               verifyStatus[p] = false;
               verifyReason[p] = v2.reason || v.reason || 'সাইটের রেকর্ড মেলেনি (কারণ-বার্তা পাওয়া যায়নি)';
-              this.progress(`⚠ ${who}-এর BRN যাচাই হয়নি — ${verifyReason[p]} — সাইটের পরের ধাপই চূড়ান্ত সিদ্ধান্ত নেবে, Verify-ফল একা আটকাবে না।`);
+              this.progress(`⚠ ${who}-এর BRN যাচাই হয়নি — ${verifyReason[p]}`);
             }
           } else {
             verifyStatus[p] = false;
             verifyReason[p] = v.reason || 'সাইটের রেকর্ড মেলেনি (কারণ-বার্তা পাওয়া যায়নি)';
-            this.progress(`⚠ ${who}-এর BRN যাচাই হয়নি — ${verifyReason[p]} — সাইটের পরের ধাপই চূড়ান্ত সিদ্ধান্ত নেবে, Verify-ফল একা আটকাবে না।`);
+            this.progress(`⚠ ${who}-এর BRN যাচাই হয়নি — ${verifyReason[p]}`);
           }
         } else {
-          // null: missing control or inconclusive wait — recorded
-          // honestly (false + verbatim reason, badge-visible) but
-          // never a failed entry alone; the site's Next gate
-          // decides. The old silent-skip path is still gone: no
-          // pending badge after an attempt.
           verifyStatus[p] = false;
           verifyReason[p] = v.reason || 'যাচাই করা যায়নি (কারণ পাওয়া যায়নি)';
-          this.progress(`⚠ ${who}-এর BRN যাচাই করা যায়নি — ${verifyReason[p]} — সাইটের পরের ধাপই চূড়ান্ত সিদ্ধান্ত নেবে।`);
+          this.progress(`⚠ ${who}-এর BRN যাচাই করা যায়নি — ${verifyReason[p]}`);
         }
       }
       keep(await this._selectFirstMatch([`#${p}Nationality`, `select[name="${base}personNationality"]`],
@@ -1230,6 +1192,15 @@ class StepHandler {
 
     await fillParent('father', 'পিতা', 0);
     await fillParent('mother', 'মাতা', 1);
+    if (!brnExempt) {
+      for (const [parent, label] of [['father', 'পিতা'], ['mother', 'মাতা']]) {
+        if (verifyStatus[parent] !== true) failed.push({ field: label + '-এর জন্ম নিবন্ধন', reason: verifyReason[parent] });
+      }
+      if (failed.length) {
+        return { ok: false, step: 3, blocked: true, failed, verifyStatus, verifyReason,
+          message: 'পিতামাতার জন্ম নিবন্ধন যাচাই সম্পন্ন হয়নি — তথ্য মিলিয়ে আবার চেষ্টা করুন।' };
+      }
+    }
 
     // ডায়াগনস্টিক (2026-10-11, স্থায়ী): নামে ফোটা/ডট/সিনো সাইটের ইনপুটে আসলে কী দাঁড়াল —
     // read-back করে শুধু লগে রাখি (UI-তে দেখা যায় না)।
@@ -1256,7 +1227,7 @@ class StepHandler {
         try { await this.page.waitForTimeout(1200); } catch { /* no-op */ }
         chk = await this._detectValidationBlock(null);
       }
-      if (chk.blocked && isFamilyErrorText(chk.reason)) {
+      if (chk.blocked && brnExempt && isFamilyErrorText(chk.reason)) {
         // পারিবারিক (180-days) ADVANCE শাখা (2026-10-29 follow-up):
         // আগের একবারের চেষ্টা এখনো আটকাতে পারত তিনভাবে —
         // (a) সাইট এগিয়ে গেলেও পড়ে থাকা family-বার্তা chk2-কে
@@ -4060,4 +4031,4 @@ class StepHandler {
   }
 }
 
-module.exports = { StepHandler, verifyChargeToken, bnToArab, thChildSite, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, normalizeBrn, brnWarning, isFamilyErrorText, isSubmitConfirmWarning, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };
+module.exports = { StepHandler, verifyChargeToken, bnToArab, thChildSite, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, normalizeBrn, brnWarning, isFamilyErrorText, isSubmitConfirmWarning, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };

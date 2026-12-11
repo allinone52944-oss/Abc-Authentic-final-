@@ -153,7 +153,7 @@ describe('runner carries the wording to the fallback reason + journal', () => {
     const addr = () => ({ division: 'X', district: 'Y', upazila: 'Z', union: 'W', ward: 'V' });
     const draft = {
       s0: { addressType: 'PERMANENT' },
-      s1: { firstNameBn: 'আবদুল', lastNameBn: 'করিম', firstNameEn: 'Abdul', lastNameEn: 'Karim', dob: '2020-01-15' },
+      s1: { firstNameBn: 'আবদুল', lastNameBn: 'করিম', firstNameEn: 'Abdul', lastNameEn: 'Karim', dob: '2012-01-15' },
       s2: { father: { nameBn: 'A', nameEn: 'A' }, mother: { nameBn: 'B', nameEn: 'B' } },
       s2b: { permCopy: false, presCopy: false, perm: addr(), pres: addr() },
       s3: { relation: 'FATHER', docs: [] },

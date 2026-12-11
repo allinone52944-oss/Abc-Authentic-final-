@@ -35,7 +35,7 @@ const assert = require('node:assert');
 
 const {
   StepHandler, relaxParentBrnGate, parseSiteDateToIso, isParentBrnExempt,
-  PARENT_BRN_2013_NOTE,
+  PARENT_BRN_PRE2013_NOTE,
 } = require('../services/StepHandler');
 const { buildSubmitPayload } = require('../http/client');
 
@@ -134,13 +134,13 @@ describe('relaxParentBrnGate (DOM effect, simulated page)', () => {
     assert.strictEqual(await h._relaxParentBrnGate(), 'skip');
     h.applicantDob = null;
     assert.strictEqual(await h._relaxParentBrnGate(), 'skip');
-    h.applicantDob = '2013-06-15';
+    h.applicantDob = '2012-12-31';
     assert.strictEqual(await h._relaxParentBrnGate(), 'ok');
   });
 });
 
-describe('submitS2 2013 gate', () => {
-  it('site ubrn/dob block for 2013 is relaxed and retried, advance claimed only on fields gone', async () => {
+describe('submitS2 pre-2013 gate', () => {
+  it('site ubrn/dob block for pre-2013 is relaxed and retried, advance claimed only on fields gone', async () => {
     const h = baseHandler('');
     let relaxCalls = 0;
     h._relaxParentBrnGate = async () => { relaxCalls += 1; return 'ok'; };
@@ -154,10 +154,10 @@ describe('submitS2 2013 gate', () => {
       { blocked: false },
     ];
     h._detectValidationBlock = async () => blocks.shift() || { blocked: false };
-    const out = await h.submitS2(parentsNoBrnNoDob('2013-07-11'));
+    const out = await h.submitS2(parentsNoBrnNoDob('2012-07-11'));
     assert.strictEqual(out.ok, true, 'site advanced after relax retry');
-    assert.strictEqual(out.brnNote, PARENT_BRN_2013_NOTE);
-    assert.deepStrictEqual(out.verifyStatus, { father: 'skipped-2013', mother: 'skipped-2013' });
+    assert.strictEqual(out.brnNote, PARENT_BRN_PRE2013_NOTE);
+    assert.deepStrictEqual(out.verifyStatus, { father: 'skipped-pre2013', mother: 'skipped-pre2013' });
     assert.ok(relaxCalls >= 2, `pre-fill relax + retry relax expected, got ${relaxCalls}`);
   });
   it('still blocked after relax returns the site text exactly, no advance claimed', async () => {
@@ -166,7 +166,7 @@ describe('submitS2 2013 gate', () => {
     h._waitVisible = waitStub();
     h._parentsFieldsGone = async () => false;
     h._detectValidationBlock = async () => ({ blocked: true, reason: 'সাইট এগোতে দিচ্ছে না — অনুগ্রহ করে ঘরটি পূরণ করুন! [personInfoForBirth.father.ubrn]' });
-    const out = await h.submitS2(parentsNoBrnNoDob('2013-07-11'));
+    const out = await h.submitS2(parentsNoBrnNoDob('2012-07-11'));
     assert.strictEqual(out.ok, false);
     assert.match(out.reason, /father\.ubrn/);
   });
@@ -189,28 +189,28 @@ describe('submitS2 2013 gate', () => {
     const h = baseHandler('15/06/2020');
     let typed = 0;
     h._typeInto = async () => { typed += 1; return { ok: true }; };
-    const out = await h.submitS2(parentsNoBrnNoDob('2013-07-11'));
+    const out = await h.submitS2(parentsNoBrnNoDob('2012-07-11'));
     assert.strictEqual(out.ok, false);
     assert.strictEqual(out.applicantDobMismatch, true);
     assert.strictEqual(typed, 0, 'no parent field may be filled under a mismatched exemption');
     assert.match(out.reason, /মিলছে না/);
   });
   it('site-held DOB in the same bracket proceeds (no false race block)', async () => {
-    const h = baseHandler('11/07/2013');
+    const h = baseHandler('11/07/2012');
     h._relaxParentBrnGate = async () => 'ok';
     h._waitVisible = waitStub();
     h._detectValidationBlock = async () => ({ blocked: false });
-    const out = await h.submitS2(parentsNoBrnNoDob('2013-07-11'));
+    const out = await h.submitS2(parentsNoBrnNoDob('2012-07-11'));
     assert.strictEqual(out.ok, true);
   });
 });
 
-describe('direct path for 2013: nothing invented', () => {
+describe('direct path for pre-2013: nothing invented', () => {
   it('exempt payload keeps ubrn and ungiven parent DOB empty, names verbatim', () => {
     const addr = { division: 'd', district: 'd', cityCorpUpazila: 'u', postBn: 'p', postEn: 'p', villageBn: 'v', villageEn: 'v' };
     const p = buildSubmitPayload({
       birthPlace: addr,
-      s1: { firstNameBn: 'ক', firstNameEn: 'K', dob: '2013-07-11', thChild: '1', gender: 'মহিলা' },
+      s1: { firstNameBn: 'ক', firstNameEn: 'K', dob: '2012-07-11', thChild: '1', gender: 'মহিলা' },
       s2: {
         father: { nameBn: 'পিতা', nameEn: 'Father' },
         mother: { nameBn: 'মাতা', nameEn: 'Mother' },
@@ -224,6 +224,6 @@ describe('direct path for 2013: nothing invented', () => {
     assert.strictEqual(p['personInfoForBirth.father.personBirthDate'], '', 'ungiven parent DOB must stay empty, never a placeholder');
     assert.strictEqual(p['personInfoForBirth.mother.personBirthDate'], '');
     assert.strictEqual(p['personInfoForBirth.father.personNameBn'], 'পিতা');
-    assert.strictEqual(isParentBrnExempt('2013-07-11'), true);
+    assert.strictEqual(isParentBrnExempt('2012-07-11'), true);
   });
 });

@@ -732,7 +732,7 @@ describe('HttpPathRunner (HTTP primary, Playwright fallback)', () => {
     const submitBefore = state.submitHits;
     const token = validChargeToken('user-1', 'test-secret');
     const out = await runSubmitHttpChain({
-      data: runnerInput({ _chargeToken: token }),
+      data: { ...runnerInput({ _chargeToken: token }), person: { ...runnerInput().person, dob: '2012-12-31' } },
       userId: 'user-1',
       secret: 'test-secret',
       env: { BDRIS_HTTP_PATH: 'on' },

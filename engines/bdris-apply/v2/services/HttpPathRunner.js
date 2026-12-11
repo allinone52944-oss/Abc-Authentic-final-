@@ -133,6 +133,11 @@ async function runSubmitHttpChain(opts = {}) {
       message: 'HTTP path is disabled (opt-in BDRIS_HTTP_PATH=on not set) — this command executed nothing; the caller runs the existing Playwright flow itself.',
     };
   }
+  const applicantDob = normalizeChainInput(opts.data).otpContext.applicantDob;
+  if (applicantDob.slice(0, 10) >= '2013-01-01') {
+    return { ok: false, blocked: true, error: 'PARENT_VERIFICATION_REQUIRED',
+      message: 'পিতামাতার জন্ম নিবন্ধন যাচাই করতে ধাপে ধাপে আবেদনে ফিরে যান।' };
+  }
   return runHttpChain(opts);
 }
 

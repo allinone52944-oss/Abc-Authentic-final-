@@ -95,7 +95,7 @@ function runnerData() {
 }
 
 describe('bot: family advance on an already-advanced page', () => {
-  it('leftover family text does NOT block when parents fields are gone', async () => {
+  it('mandatory BRNs are not cleared on a family rejection', async () => {
     const h = baseHandler();
     // Every validation read still shows the family text (stale),
     // but the parents fields are gone — the site already advanced.
@@ -109,12 +109,11 @@ describe('bot: family advance on an already-advanced page', () => {
         ? { fill: async () => {} } : null;
     }; // tail: fields gone = advanced
     const out = await h.submitS2(parentArgs('2020-01-01'));
-    assert.strictEqual(out.ok, true);
-    assert.strictEqual(out.brnNote, PARENT_BRN_FAMILY_NOTE);
-    assert.strictEqual(out.familyNamesOnly, true);
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.brnNote, null);
   });
 
-  it('names-only Next wait failure does NOT block when fields are gone', async () => {
+  it('family rejection does not trigger a second Next click', async () => {
     const h = baseHandler();
     let detectCalls = 0;
     h._detectValidationBlock = async () => {
@@ -137,8 +136,9 @@ describe('bot: family advance on an already-advanced page', () => {
         ? { fill: async () => {} } : null;
     };
     const out = await h.submitS2(parentArgs('2020-01-01'));
-    assert.strictEqual(out.ok, true);
-    assert.strictEqual(out.brnNote, PARENT_BRN_FAMILY_NOTE);
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.brnNote, null);
+    assert.strictEqual(nextCalls, 1);
   });
 
   it('family error that truly persists is an honest failure, no family note', async () => {
@@ -166,13 +166,13 @@ describe('bot: clear verification and seeded replay', () => {
     assert.strictEqual(await h._clearParentBrnFields(), true);
   });
 
-  it('a seeded familyNamesOnly run never fills a BRN and never calls Verify', async () => {
+  it('a seeded familyNamesOnly flag cannot skip mandatory verification', async () => {
     const h = new StepHandler({ page: fakePage('') }, { emit: () => {}, familyNamesOnly: true });
     const typed = [];
     h._typeInto = async (sels, value, label) => { typed.push(label); return { ok: true }; };
     h._typeMaskedDate = async () => ({ ok: true });
     h._selectFirstMatch = async () => ({ ok: true });
-    h._clickVerify = async () => { throw new Error('Verify must not run names-only'); };
+    h._clickVerify = async () => ({ verified: true });
     h._clickNextAndWait = async () => ({ ok: true });
     h._detectValidationBlock = async () => ({ blocked: false });
     h._waitVisible = async (sels) => {
@@ -184,23 +184,24 @@ describe('bot: clear verification and seeded replay', () => {
     h._dismissNotices = async () => false;
     const out = await h.submitS2(parentArgs('2020-01-01'));
     assert.strictEqual(out.ok, true);
-    assert.ok(!typed.some((l) => /BRN/.test(l)), 'no BRN field filled');
-    assert.strictEqual(out.brnNote, PARENT_BRN_FAMILY_NOTE);
-    assert.strictEqual(out.familyNamesOnly, true);
+    assert.strictEqual(typed.filter(label => /BRN/.test(label)).length, 2);
+    assert.deepStrictEqual(out.verifyStatus, { father: true, mother: true });
+    assert.strictEqual(out.brnNote, null);
+    assert.strictEqual(out.familyNamesOnly, false);
   });
 });
 
 describe('direct: family flag, marker, and submit retry', () => {
-  it('family flag clears ubrn in the payload, names verbatim, family note', () => {
+  it('family flag retains mandatory BRNs and names', () => {
     const p = buildSubmitPayload(directBase({ _familyNamesOnly: true }));
-    assert.strictEqual(p['personInfoForBirth.father.ubrn'], '');
-    assert.strictEqual(p['personInfoForBirth.mother.ubrn'], '');
+    assert.strictEqual(p['personInfoForBirth.father.ubrn'], '12345678901234567');
+    assert.strictEqual(p['personInfoForBirth.mother.ubrn'], '98765432109876543');
     assert.strictEqual(p['personInfoForBirth.father.personNameBn'], 'পিতা');
     assert.strictEqual(p['personInfoForBirth.mother.personNameEn'], 'Mother');
     const d = parentBrnDirectDecision({ s1: { dob: '2020-01-01' }, s2: { father: { brn: '123' } }, _familyNamesOnly: true });
-    assert.strictEqual(d.familyNamesOnly, true);
-    assert.strictEqual(d.withheldBySiteRule, true);
-    assert.strictEqual(d.note, DIRECT_FAMILY_NOTE);
+    assert.strictEqual(d.familyNamesOnly, false);
+    assert.strictEqual(d.withheldBySiteRule, false);
+    assert.strictEqual(d.note, null);
   });
 
   it('family wording in a rejection body carries the marker; other text does not', () => {

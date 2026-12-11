@@ -19,6 +19,25 @@ test('returning to the parents step with a cleared name shows errors and re-send
   vm.createContext(c); vm.runInContext(fn('submitStep3'), c); c.submitStep3();
   expect(resent).toBe(0); expect(errs.length).toBe(4);
 });
+test('the 2013 parents step waits for verification and keeps the previous step active', () => {
+  const person = { nameBn: 'পরীক্ষা', nameEn: 'Test', brn: '12345678901234567', dob: '1980-01-01' };
+  const form = { uiStep: 5, s1: { dob: '2013-01-01' }, s2: { father: person, mother: person } };
+  const payload = { ...form.s2, applicantDob: form.s1.dob };
+  const c = {
+    S: { d: form, _passedOps: { SUBMIT_S2: true }, verify: { father: true, mother: true }, verifyReason: {} },
+    OPS: [{ op: 'SUBMIT_S0' }, { op: 'SUBMIT_S1' }, { op: 'SUBMIT_S2' }],
+    collectStep3() {}, isParentBrnExemptClient: () => false, hideFail() {}, note() {},
+    stepChanged: () => true, payloadFor: () => payload, renderStep3: jest.fn(), autoSaveDraft: jest.fn(),
+    goStep: jest.fn(), emitStep: jest.fn(),
+  };
+  vm.createContext(c);
+  vm.runInContext(fn('submitStep3'), c);
+  c.submitStep3();
+  expect(c.emitStep).toHaveBeenCalledWith('SUBMIT_S2', payload);
+  expect(c.goStep).not.toHaveBeenCalled();
+  expect(form.uiStep).toBe(3);
+  expect(c.S.verify).toEqual({ father: null, mother: null });
+});
 test('a failed draft save on pause does not claim it was saved', () => {
   const notes = []; let home = 0;
   const c = { S: { d: {} }, opAbort() {}, directAckClear() {}, note: (m, k) => notes.push(k), setBtns() {},
