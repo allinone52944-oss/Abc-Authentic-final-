@@ -66,3 +66,19 @@ test('certificate is one A4 page and carries the certificate text', async () => 
   expect(watermarkDraw).toBeGreaterThanOrEqual(0);
   expect(commands.search(/^BT$/m)).toBeGreaterThan(watermarkDraw);
 });
+
+test('wrapped addresses reserve another line before subsequent particulars', async () => {
+  const PDFKit = require('pdfkit');
+  const draw = jest.spyOn(PDFKit.prototype, 'text');
+  const address = 'House 25, Road 12, Riverside Housing, West Garden, North Park, Post Office Central, Example Municipality, District Example 1234';
+  try {
+    await buildTinCertificatePdf({ ...record, presentAddress: address, permanentAddress: address + ' Extension' });
+    const rowY = label => draw.mock.calls.find(([text]) => text.startsWith(label))[2];
+    expect(rowY('4.b) Permanent Address') - rowY('4.a) Current Address')).toBeGreaterThan(30);
+    expect(rowY('5) Previous TIN') - rowY('4.b) Permanent Address')).toBeGreaterThan(30);
+    expect(rowY('6) Status') - rowY('5) Previous TIN')).toBeCloseTo(21.1);
+    expect(rowY('Date :') - rowY('6) Status')).toBeGreaterThan(20);
+  } finally {
+    draw.mockRestore();
+  }
+});

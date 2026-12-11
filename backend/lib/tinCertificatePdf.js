@@ -165,7 +165,7 @@ async function buildTinCertificatePdf(record, now = new Date()) {
     doc.font('arial').text(', Taxes Zone ', { continued: true });
     doc.font('arial-bold').text(`${zone.replace(/^Taxes Zone /, '')}.`);
 
-    // Particulars, 10pt, one line each, 21.1pt apart, labels regular, values bold.
+    // Use the sample's 21.1 pt row pitch and add one line height for each wrapped line.
     const rows = [
       ["Taxpayer's Particulars :", null, true],
       [`1) Name : `, clean(record.name)],
@@ -176,20 +176,40 @@ async function buildTinCertificatePdf(record, now = new Date()) {
       [`5) Previous TIN : `, clean(record.previousTIN) || 'Not Applicable'],
       [`6) Status : `, clean(record.status)],
     ];
-    let y = 297.8;
+    const dateY = 504.7;
+    let y = Math.max(297.8, doc.y + 4);
+    const rowPitch = size => 21.1 * size / 10;
+    const textOptions = { width: TEXT_W, lineGap: 0 };
+    let size = 10;
+    doc.font('arial-bold');
+    // Measure in bold so the estimate also covers each regular-weight label.
+    // Only unusually long records need a smaller size to clear the date and QR.
+    while (size > 6) {
+      doc.fontSize(size);
+      const lineHeight = doc.currentLineHeight(true);
+      const height = rows.reduce((sum, [label, value]) => {
+        const measured = doc.heightOfString(label + (value || ''), textOptions);
+        return sum + rowPitch(size) + Math.max(0, measured - lineHeight);
+      }, 0);
+      if (y + height <= dateY) break;
+      size--;
+    }
+
+    doc.fontSize(size);
     for (const [label, value, heading] of rows) {
-      if (heading) {
-        doc.font('arial-bold').fontSize(10).text(label, LEFT, y, { width: TEXT_W });
+      if (heading || !value) {
+        doc.font(heading ? 'arial-bold' : 'arial').text(label, LEFT, y, textOptions);
       } else {
-        doc.font('arial').fontSize(10).text(label, LEFT, y, { width: TEXT_W, continued: true });
-        doc.font('arial-bold').text(value || '', { continued: false });
+        doc.font('arial').text(label, LEFT, y, { ...textOptions, continued: true });
+        doc.font('arial-bold').text(value, { continued: false });
       }
-      y += 21.1;
+      const extraLineHeight = doc.y - y - doc.currentLineHeight(true);
+      y += rowPitch(size) + Math.max(0, extraLineHeight);
     }
 
     // Date line, 10pt.
     doc.font('arial').fontSize(10)
-      .text(`Date : ${longDate(certDate, clean(record.date))}`, LEFT, 504.7, { width: TEXT_W });
+      .text(`Date : ${longDate(certDate, clean(record.date))}`, LEFT, dateY, { width: TEXT_W });
 
     // QR code, 150 x 150 at (225, 520.6), with the red NBR mark in the centre.
     // The sample's mark is three separate 5.2 x 5.0 pt red squares (N, B, R),
