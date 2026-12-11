@@ -83,12 +83,31 @@ function inputNode(opts) {
     id: opts.id || '',
     type: opts.type || 'text',
     placeholder: opts.placeholder || '',
+    getClientRects: () => opts.hidden ? [] : [{}],
     getAttribute: (n) => (n === 'name' ? (opts.name || null) : null),
     parentElement: opts.parent || null,
   };
 }
 
 describe('locateOthersFields (label/section-driven, never guessed ids)', () => {
+  test('prefers visible applicant fields over hidden or unrelated BRN inputs', () => {
+    const sec = sectionNode(true);
+    const doc = makeDoc([
+      inputNode({ id: 'fatherBrn', parent: sec, hidden: true }),
+      inputNode({ id: 'birthRecordBrn', parent: sec }),
+      inputNode({ id: 'applicantBrn', type: 'number' }),
+      inputNode({ name: 'applicantDob' }),
+      inputNode({ id: 'applicantName' }),
+    ], { fatherBrn: 'জন্ম নিবন্ধন নম্বর', birthRecordBrn: 'জন্ম নিবন্ধন নম্বর' });
+    const prev = global.document;
+    global.document = doc;
+    try {
+      assert.deepStrictEqual(locateOthersFields(), {
+        brn: '#applicantBrn', dob: 'input[name="applicantDob"]', en: '#applicantName',
+      });
+    } finally { global.document = prev; }
+  });
+
   test('finds all three fields by label text in the Others block', () => {
     const sec = sectionNode(true);
     const doc = makeDoc([

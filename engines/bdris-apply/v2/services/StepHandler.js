@@ -249,8 +249,8 @@ const SUBMIT_CONFIRM_CORE = 'আবেদনপত্রটি সাবমি�
 function isSubmitConfirmWarning(t) {
   return String(t || '').replace(/\s+/g, ' ').includes(SUBMIT_CONFIRM_CORE);
 }
-// locateOthersFields — the site's Others-person fields, found by
-// label/section context, NEVER by guessed ids (live 2026-11-01:
+// locateOthersFields — prefer the site's visible applicant inputs,
+// with label/section matching for older layouts (live 2026-11-01:
 // relation Others/Guardian was a dead end because the bot clicked
 // the radio and then never filled the site's Others block). The
 // block is headed "পিতা,মাতা ব্যতিরেকে অন্য কেহ হইলে" and holds
@@ -283,7 +283,8 @@ function locateOthersFields() {
   };
   const inputs = Array.from(document.querySelectorAll('input')).filter((el) => {
     const t = String(el.type || 'text').toLowerCase();
-    return t === 'text' || t === '' || t === 'date';
+    return el.getClientRects().length > 0
+      && ['text', 'date', 'tel', 'number'].includes(t);
   });
   const inOthersBlock = (input) => {
     let p = input;
@@ -296,14 +297,15 @@ function locateOthersFields() {
   };
   const scoped = inputs.filter(inOthersBlock);
   const pool = scoped.length ? scoped : inputs;
-  const pick = (pred) => {
-    const el = pool.find(pred);
+  const pick = (field, pred) => {
+    const direct = inputs.find(el => el.id === field || el.getAttribute('name') === field);
+    const el = direct || pool.find(pred);
     return el ? selOf(el) : null;
   };
   return {
-    brn: pick((el) => labelOf(el).includes('জন্ম নিবন্ধন নম্বর')),
-    dob: pick((el) => labelOf(el).includes('জন্ম তারিখ')),
-    en: pick((el) => labelOf(el).includes('আবেদনকারীর নাম') || norm(el.placeholder || '').includes('নাম ইংরেজিতে')),
+    brn: pick('applicantBrn', el => labelOf(el).includes('জন্ম নিবন্ধন নম্বর')),
+    dob: pick('applicantDob', el => labelOf(el).includes('জন্ম তারিখ')),
+    en: pick('applicantName', el => labelOf(el).includes('আবেদনকারীর নাম') || norm(el.placeholder || '').includes('নাম ইংরেজিতে')),
   };
 }
 const PARENT_BRN_PRE2013_NOTE = '২০১৩-পূর্ব নিয়ম: পিতামাতার BRN সাইটে পাঠানো হয়নি — ড্রাফটে রাখা আছে।';
