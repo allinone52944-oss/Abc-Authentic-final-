@@ -20,6 +20,10 @@ function normalizeTinIdentifier(value) {
   return TIN_PATTERN.test(normalized) || SHORT_NID_PATTERN.test(normalized) ? normalized : '';
 }
 
+function normalizeReturnedIdentifier(value) {
+  return normalizeDigits(Number.isSafeInteger(value) && value >= 0 ? String(value) : value);
+}
+
 function clean(value, limit = 180) {
   return typeof value === 'string'
     ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, limit)
@@ -49,10 +53,12 @@ async function readJson(response) {
 }
 
 async function lookupBdxTin({ tin, apiKey }, fetchImpl = globalThis.fetch) {
-  const unavailable = { error: 'PROVIDER_UNAVAILABLE', charged: false };
-  if (normalizeTinIdentifier(tin) !== tin || !tin || !apiKey) return unavailable;
+  const unavailable = (reason, { charged = false, httpStatus, providerStatus } = {}) => ({
+    error: 'PROVIDER_UNAVAILABLE', charged, reason, httpStatus, providerStatus,
+  });
+  if (normalizeTinIdentifier(tin) !== tin || !tin || !apiKey) return unavailable('INVALID_CONFIGURATION_OR_INPUT');
 
-  let reply, payload;
+  let reply;
   try {
     const url = new URL(ENDPOINT);
     url.search = new URLSearchParams({ key: apiKey, tin });
@@ -61,30 +67,40 @@ async function lookupBdxTin({ tin, apiKey }, fetchImpl = globalThis.fetch) {
       redirect: 'error',
       signal: AbortSignal.timeout(12_000),
     });
+  } catch (error) {
+    return unavailable(error?.name === 'TimeoutError' ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_CONNECTION');
+  }
+
+  let payload;
+  try {
     payload = await readJson(reply);
-  } catch {
-    // The URL and the response can contain private data.
-    return unavailable;
+  } catch (error) {
+    return unavailable(error?.name === 'TimeoutError' ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_UNREADABLE_BODY',
+      { httpStatus: reply.status });
   }
 
   if (!Number.isInteger(payload?.http_status) || payload.http_status < 200 || payload.http_status > 599 ||
-      !Object.hasOwn(payload, 'response')) return unavailable;
+      !Object.hasOwn(payload, 'response')) return unavailable('UPSTREAM_INVALID_ENVELOPE', { httpStatus: reply.status });
   const charged = payload.charged === true && payload.from_cache !== true &&
     Number.isFinite(payload.amount) && payload.amount > 0;
   if (payload.http_status === 404 && (reply.ok || reply.status === 404)) {
     return { error: 'RECORD_NOT_FOUND', charged };
   }
-  if (!reply.ok || payload.http_status !== 200) return { ...unavailable, charged };
+  const diagnostic = { charged, httpStatus: reply.status, providerStatus: payload.http_status };
+  if (!reply.ok || payload.http_status !== 200) return unavailable('UPSTREAM_HTTP_ERROR', diagnostic);
 
   const data = payload.response?.data ?? payload.response;
-  const returnedTin = normalizeDigits(data?.TIN ?? data?.tin);
+  const returnedTin = normalizeReturnedIdentifier(data?.TIN ?? data?.tin);
   const name = clean(data?.nameEn) || clean(data?.name);
-  if (!TIN_PATTERN.test(returnedTin) || !name) return { ...unavailable, charged };
+  if (!TIN_PATTERN.test(returnedTin)) return unavailable('UPSTREAM_MISSING_OR_INVALID_TIN', diagnostic);
+  if (!name) return unavailable('UPSTREAM_MISSING_NAME', diagnostic);
   if (SHORT_NID_PATTERN.test(tin)) {
     const returnedNid = data.nationalId ?? data.nid ?? data.NID;
-    if (returnedNid != null && normalizeDigits(returnedNid) !== tin) return { ...unavailable, charged };
+    if (returnedNid != null && normalizeReturnedIdentifier(returnedNid) !== tin) {
+      return unavailable('UPSTREAM_NID_MISMATCH', diagnostic);
+    }
   } else if (returnedTin !== tin) {
-    return { ...unavailable, charged };
+    return unavailable('UPSTREAM_TIN_MISMATCH', diagnostic);
   }
   const record = { tin: returnedTin, name };
   for (const field of fields) record[field] = clean(data[field], field.endsWith('Address') ? 600 : 180);

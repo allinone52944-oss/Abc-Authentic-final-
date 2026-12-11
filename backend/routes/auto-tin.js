@@ -108,6 +108,10 @@ async function purchase(client, userId, lookup, apiKey, encryptionKey) {
   }
 
   const result = await lookupBdxTin({ tin: lookup.tin, apiKey });
+  if (result.error === 'PROVIDER_UNAVAILABLE') {
+    safeLog('[auto-tin] upstream failure', result.reason, 'httpStatus', result.httpStatus ?? '-',
+      'providerStatus', result.providerStatus ?? '-', 'upstreamCharged', result.charged);
+  }
   if (!result.record && !result.charged) {
     return reject(result.error === 'RECORD_NOT_FOUND' ? 422 : 502, result.error);
   }

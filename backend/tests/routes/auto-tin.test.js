@@ -109,7 +109,9 @@ test('rejects unauthenticated, unapproved, stale and unfunded requests before th
 test('uses the same query parameter for a 10-digit NID and builds the report for the returned TIN', async () => {
   const nid = '2222222222';
   const returnedTin = '333333333333';
-  const providerResponse = { requestId: 'mock-nid', data: { TIN: returnedTin, nameEn: 'Sample Taxpayer' } };
+  const providerResponse = {
+    requestId: 'mock-nid', data: { TIN: Number(returnedTin), NID: Number(nid), nameEn: 'Sample Taxpayer' },
+  };
   const mockFetch = async () => reply(providerResponse);
   await expect(lookupBdxTin({ tin: nid, apiKey: 'test-only-key' }, mockFetch)).resolves.toMatchObject({
     record: { tin: returnedTin }, charged: true,
