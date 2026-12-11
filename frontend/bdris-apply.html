@@ -3581,10 +3581,6 @@ function renderStep4() {
     const Ls = addrGeoLevels(prefix);
     Ls.forEach(L => { const n = $(L.ui); if (n && !n.dataset.wired) { n.onchange = () => geoChanged(L.k, Ls, addrRec(prefix)); n.dataset.wired = '1'; } });
   };
-  const addrWire = (prefix, rec) => {
-    addrWireOnly(prefix);
-    addrWarm(prefix, rec || {}).catch(warmFailNote);
-  };
   const toggle = () => {
     const spChecked = $('sp_same').checked;
     const rpChecked = $('rp_same').checked;
@@ -3628,14 +3624,14 @@ function renderStep4() {
   };
   $('sp_same').onchange = toggle;
   $('rp_same').onchange = toggle;
-  if (!permCopy) addrWire('sp', z.perm || {});
-  if (!presCopy) addrWire('rp', z.pres || {});
+  toggle();
   if ($('spFromBirth')) $('spFromBirth').onclick = () => fillPrefixFromBirth('sp');
   $('spBook').onclick = () => pickFilingAddress('perm', collectStep4, () => goStep(4), () => autoSaveDraft(4));
   $('rpFromPerm').onclick = fillPresentFromPermanent;
   $('rpBook').onclick = () => pickFilingAddress('pres', collectStep4, () => goStep(4), () => autoSaveDraft(4));
   setBtns([
     { html: 'পরবর্তী →', fn: () => submitStep4() },
+    { html: '👁️ ঠিকানা প্রিভিউ', cls: 'ghost', fn: () => { collectStep4(); renderPreview(() => goStep(4), false, { addressReview: true }); } },
     { html: '💾 খসড়ায় রাখুন', cls: 'ghost', fn: () => { collectStep4(); saveDraft(4, (r) => { if (r && r.ok) note('✔ খসড়ায় রাখা হয়েছে', 'ok'); else note('⚠️ খসড়া সেভ হয়নি — সংযোগ ফিরলে আবার চাপুন', 'err'); }); } },
     { html: '← পূর্ববর্তী', cls: 'ghost', fn: () => { collectStep4(); if (S.draftId) saveDraft(3, () => {}); goStep(3); } }
   ]);
@@ -4670,13 +4666,16 @@ function bindPvEdits(onEdit) {
     note('✏️ ঠিক করে নিন — তারপর আবার প্রিভিউ দেখতে পাবেন', 'info');
   });
 }
-function renderPreview(backFn, editable) {
+function renderPreview(backFn, editable, { addressReview = false } = {}) {
   cancelAutoStart();
   setView('flow'); $('stepper').className = 'stepper hidden'; hideFail(); busy(false); noteOff();
   S.pvMode = !!editable; // সব-এক-পেজে প্রিভিউ: OTP ও খসড়া এই পেজেই
   showBody(
-    '<div class="sec"><div class="sub-h"><span class="snum">👁️</span> আবেদন প্রিভিউ — জমার আগে মিলিয়ে নিন</div>' +
-    (editable
+    '<div class="sec"><div class="sub-h"><span class="snum">👁️</span> ' +
+    (addressReview ? 'ঠিকানা প্রিভিউ' : 'আবেদন প্রিভিউ — জমার আগে মিলিয়ে নিন') + '</div>' +
+    (addressReview
+      ? '<p class="hint">জন্মস্থান, স্থায়ী ও বর্তমান ঠিকানা মিলিয়ে নিন। ফিরে গিয়ে আবেদন চালিয়ে যেতে পারবেন।</p></div>'
+      : editable
       ? '<p class="hint">তথ্য মিলিয়ে নিন। সব ঠিক থাকলে “কোড পাঠান” চাপুন। কোডটি এই পেজেই বসাতে পারবেন।</p></div>'
       : '<p class="hint">নিচের তথ্যগুলোই মূল জন্ম নিবন্ধন সাইটে যাবে। কিছু ভুল থাকলে “← তথ্য মিলিয়ে ফিরে যান” চেপে ঠিক করে আবার আসুন।</p></div>') +
     pvSheetHtml(!!editable) +

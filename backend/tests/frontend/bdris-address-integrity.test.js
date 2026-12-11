@@ -38,6 +38,22 @@ test('birthplace ward is required even while its list has not loaded', () => {
   expect(html).not.toContain("wd.options.length > 1 && !wd.value");
 });
 
+test.each([
+  ['ঢাকা দক্ষিণ সিটি কর্পোরেশন', 'অঞ্চল - ৭', 'ওয়ার্ড - 71'],
+  ['কক্সবাজার সদর', 'পিএমখালী', 'ওয়ার্ড - 4'],
+])('the preview carries %s through both same-address choices', (cityCorpUpazila, paurasavaUnion, ward) => {
+  const c = {
+    S: { d: { s1: { cityCorpUpazila, paurasavaUnion, ward }, s2b: { permCopy: true, presCopy: true } } },
+    esc: String, normalizeRelation: () => '', isOtherRelation: () => false,
+  };
+  vm.createContext(c);
+  vm.runInContext('function pvJoin(a) { return a.filter(Boolean).join(" › "); }\n' + fn('pvAddrTxt') + fn('pvSheetHtml'), c);
+  const sections = c.pvSheetHtml(false).split('<div class="pvcol">');
+  for (const label of ['৩। জন্মস্থান', '৪। স্থায়ী ঠিকানা', '৫। বর্তমান ঠিকানা']) {
+    expect(sections.find(section => section.includes(label))).toContain(`${cityCorpUpazila} › ${paurasavaUnion} › ${ward}`);
+  }
+});
+
 test('the address book waits for the ward list and ignores a save response after leaving', () => {
   let pending = true;
   const nodes = {
