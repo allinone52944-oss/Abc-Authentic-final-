@@ -396,7 +396,13 @@
     },
   };
 
-  window.ABC = { api, setTokens, clearTokens, refreshAccess, Drafts, Idempotency, getAccessToken: () => accessToken, showPageMsg, httpErrBn, apiErrBn };
+  function downloadFilename(response, fallback) {
+    const disposition = response.headers.get('content-disposition') || '';
+    const match = /(?:^|;)\s*filename="(Tin_Certificate_\d{12}\.pdf)"(?:\s*;|\s*$)/.exec(disposition);
+    return match?.[1] || fallback;
+  }
+
+  window.ABC = { api, downloadFilename, setTokens, clearTokens, refreshAccess, Drafts, Idempotency, getAccessToken: () => accessToken, showPageMsg, httpErrBn, apiErrBn };
 
   // ---- PWA: service worker (v6, push-only, no caching) ----
   if ('serviceWorker' in navigator) {

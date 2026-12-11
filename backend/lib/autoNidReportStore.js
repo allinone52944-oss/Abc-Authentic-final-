@@ -35,4 +35,18 @@ function decryptReport(key, orderId, encrypted) {
   return Buffer.concat([decipher.update(encrypted.subarray(28)), decipher.final()]);
 }
 
-module.exports = { storageKey, fingerprint, tinFingerprint, encryptReport, decryptReport };
+const TIN_REPORT_FILENAME = 'tin-certificate.pdf';
+
+function storedTinNumber(key, data) {
+  const encoded = data?.auto_tin_encrypted_number;
+  const hash = data?.auto_tin_request_hash;
+  if (typeof encoded !== 'string' || typeof hash !== 'string') return null;
+  try {
+    const tin = decryptReport(key, 'tin-number:' + hash, Buffer.from(encoded, 'base64')).toString('utf8');
+    return /^\d{12}$/.test(tin) ? tin : null;
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { storageKey, fingerprint, tinFingerprint, encryptReport, decryptReport, TIN_REPORT_FILENAME, storedTinNumber };

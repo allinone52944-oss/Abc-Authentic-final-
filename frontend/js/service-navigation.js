@@ -188,7 +188,7 @@
               const href = URL.createObjectURL(await response.blob());
               const link = document.createElement('a');
               link.href = href;
-              link.download = filename;
+              link.download = globalThis.ABC?.downloadFilename?.(response, filename) || filename;
               document.body.append(link);
               link.click();
               link.remove();

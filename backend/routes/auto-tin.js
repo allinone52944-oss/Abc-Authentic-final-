@@ -7,7 +7,7 @@ const { serviceAcceptsNewWork } = require('../lib/serviceAvailability');
 const { availableFor, payForService } = require('../lib/serviceCredits');
 const { lookupBdxTin, normalizeTinIdentifier } = require('../lib/bdxTinClient');
 const { buildAutoTinReportPdf } = require('../lib/autoNidReportPdf');
-const { storageKey, tinFingerprint, encryptReport, decryptReport } = require('../lib/autoNidReportStore');
+const { storageKey, tinFingerprint, encryptReport, TIN_REPORT_FILENAME, storedTinNumber } = require('../lib/autoNidReportStore');
 const telegramNotify = require('../lib/telegramNotify'); // group notifications (2026-11-28)
 
 // Telegram group notification for a TIN lookup (2026-11-28).
@@ -31,7 +31,7 @@ async function telegramTinNotify(userId, fee, orderId, kind) {
 }
 
 const router = express.Router();
-const filename = 'tin-certificate.pdf';
+const filename = TIN_REPORT_FILENAME;
 const requestIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const providerKey = () => process.env.BDX_TIN_API_KEY?.trim() || process.env.BDX_NID_API_KEY?.trim();
 const reject = (status, error) => ({ status, body: { error } });
@@ -68,15 +68,8 @@ function outcome(order, encryptionKey) {
   }
   if (!['completed', 'delivered', 'refunded'].includes(order.status)) return reject(409, 'SERVICE_UNAVAILABLE');
   const body = { orderId: order.id, downloadUrl: `/api/orders/${order.id}/documents/${filename}` };
-  if (typeof order.data?.auto_tin_encrypted_number === 'string') {
-    try {
-      const encrypted = Buffer.from(order.data.auto_tin_encrypted_number, 'base64');
-      const tin = decryptReport(encryptionKey, 'tin-number:' + order.data.auto_tin_request_hash, encrypted).toString('utf8');
-      if (/^\d{12}$/.test(tin)) body.tin = tin;
-    } catch {
-      // The saved PDF remains available if optional display metadata cannot be decoded.
-    }
-  }
+  const tin = storedTinNumber(encryptionKey, order.data);
+  if (tin) body.tin = tin;
   return { status: 200, body };
 }
 

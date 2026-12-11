@@ -26,7 +26,7 @@ const manualSignOrder = require('../../frontend/js/manual-sign-order');
 const manualNidCardOrder = require('../../frontend/js/manual-nid-card-order');
 const { bdrisOriginalDoc } = require('../lib/storedOriginal'); // past-applications list (2026-11-07)
 const { products: autoNidProducts, engineIds: autoNidEngineIds } = require('../lib/autoNidProducts');
-const { storageKey: autoNidStorageKey, decryptReport: decryptAutoNidReport } = require('../lib/autoNidReportStore');
+const { storageKey: autoNidStorageKey, decryptReport: decryptAutoNidReport, TIN_REPORT_FILENAME, storedTinNumber } = require('../lib/autoNidReportStore');
 
 // Telegram group notification for a new paid manual order (2026-11-28).
 // Fire-and-forget: the lookup + send run after the order commits and
@@ -797,14 +797,16 @@ router.get('/orders/:id/documents/:filename', async (req, res) => {
     if (doc.storage === 'auto-nid-report') {
       res.set('Cache-Control', 'private, no-store');
       const { rows } = await db.query(
-        `SELECT r.encrypted_pdf FROM auto_nid_reports r JOIN orders o ON o.id = r.order_id
+        `SELECT r.encrypted_pdf, CASE WHEN r.filename = 'tin-certificate.pdf' THEN o.data END AS order_data
+           FROM auto_nid_reports r JOIN orders o ON o.id = r.order_id
           WHERE r.order_id = $1 AND o.user_id = $2 AND r.filename = $3`,
         [orderId, req.user.id, fn]
       );
       const key = autoNidStorageKey();
       if (!rows.length || !key) return res.status(404).json({ error: 'FILE_MISSING' });
       const pdf = decryptAutoNidReport(key, orderId, rows[0].encrypted_pdf);
-      return res.attachment(fn).type('application/pdf').send(pdf);
+      const tin = fn === TIN_REPORT_FILENAME ? storedTinNumber(key, rows[0].order_data) : null;
+      return res.attachment(tin ? 'Tin_Certificate_' + tin + '.pdf' : fn).type('application/pdf').send(pdf);
     }
     const fp = require('path').join('/opt/all-in-one-abc-authentic/uploads/orders', fn);
     const fs = require('fs');

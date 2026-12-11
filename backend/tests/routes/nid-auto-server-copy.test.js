@@ -422,8 +422,16 @@ test('an older matching report does not replace a new request', async () => {
   expect(payForService).toHaveBeenCalledTimes(2);
 });
 
-test('private report downloads require the owning account and the matching document', async () => {
-  const filename = 'nid-backup-report.pdf';
+test.each([
+  ['nid-backup-report.pdf', null, 'nid-backup-report.pdf'],
+  ['tin-certificate.pdf', null, 'tin-certificate.pdf'],
+  ['tin-certificate.pdf', '123456789012', 'Tin_Certificate_123456789012.pdf'],
+])('private report %s uses the expected download name and requires ownership', async (filename, tin, downloadName) => {
+  const hash = 'sample-fingerprint';
+  const orderData = tin ? {
+    auto_tin_request_hash: hash,
+    auto_tin_encrypted_number: encryptReport(storageKey(), 'tin-number:' + hash, Buffer.from(tin)).toString('base64'),
+  } : {};
   const download = '/api/orders/' + orderId + '/documents/' + filename;
   const completedOrder = {
     status: 'completed',
@@ -435,7 +443,7 @@ test('private report downloads require the owning account and the matching docum
     })],
     ['SELECT r.encrypted_pdf', (_, params) => {
       expect(params).toEqual([orderId, userId, filename]);
-      return { rows: [{ encrypted_pdf: encryptReport(storageKey(), orderId, pdf) }] };
+      return { rows: [{ encrypted_pdf: encryptReport(storageKey(), orderId, pdf), order_data: orderData }] };
     }],
   ]);
 
@@ -447,8 +455,10 @@ test('private report downloads require the owning account and the matching docum
   const response = await withUser(request(app).get(download))
     .expect('Cache-Control', 'private, no-store')
     .expect('Content-Type', 'application/pdf')
+    .expect('Content-Disposition', 'attachment; filename="' + downloadName + '"')
     .expect(200);
   expect(response.body).toEqual(pdf);
+  expect(payForService).not.toHaveBeenCalled();
 });
 
 test('the customer catalog shows one approved entry and direct order checkout cannot charge engine SKUs', async () => {

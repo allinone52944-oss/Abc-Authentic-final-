@@ -153,7 +153,7 @@
       if (file.type !== 'application/pdf' || await file.slice(0, 5).text() !== '%PDF-') throw new Error();
       if (path !== downloadPath) return;
       const href = URL.createObjectURL(file);
-      const link = Object.assign(document.createElement('a'), { href, download: path.split('/').pop() });
+      const link = Object.assign(document.createElement('a'), { href, download: ABC.downloadFilename(response, path.split('/').pop()) });
       document.body.append(link);
       link.click();
       link.remove();
