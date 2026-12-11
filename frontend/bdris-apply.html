@@ -1404,6 +1404,8 @@ function addrBookGeoHtml(d) {
 }
 function addrBookFill(id, names, want) {
   const node = $(id); if (!node || node.tagName !== 'SELECT') return;
+  node.disabled = false;
+  node.removeAttribute('aria-busy');
   node.innerHTML = '<option value="">--- নির্বাচন করুন ---</option>' +
     (names || []).map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
   if (want) setSelByText(id, want);
@@ -1448,6 +1450,10 @@ function addrBookWire(d) {
     // fallback (save maps it to paurasavaUnion, addrBookSaveRecord),
     // and the failure is shown — never a silent empty list.
     if (dv && ds && up) {
+      const locality = $('ab_paurasavaUnion');
+      locality.disabled = true;
+      locality.setAttribute('aria-busy', 'true');
+      locality.innerHTML = '<option value="">অঞ্চলের তালিকা আসছে…</option>';
       const res = await fetchAddrOpts('zone', { division: dv, district: ds, upazila: up, zone: '' }, 40000, 'birth');
       if (request !== branch || $('ab_division') !== bookRoot) return;
       const names = (res.options || []).map(o => (typeof o === 'string' ? o : (o.name || o.id || ''))).map(s => String(s).trim()).filter(Boolean);

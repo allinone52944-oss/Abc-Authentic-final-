@@ -12,7 +12,7 @@ function sel(opts, value) {
 test('changing district removes the old ward ID', async () => {
   const nodes = { g_dist: sel([['', '--'], ['d2', 'গাজীপুর']], 'd2'), g_ward: sel([['', '--']]) };
   const c = { $: id => nodes[id], GEO_LEVELS: [{ k: 'district', ui: 'g_dist' }, { k: 'ward', ui: 'g_ward' }],
-    S: { d: {} }, setGeoState() {}, getGeoState: () => 'loaded', note() {}, noteOff() {}, geoLoad: async () => {}, geoMirror: async () => {} };
+    S: { d: {} }, addressRestoreRuns: new WeakMap(), setGeoState() {}, getGeoState: () => 'loaded', note() {}, noteOff() {}, geoLoad: async () => {}, geoMirror: async () => {} };
   c.levelOf = (k, Ls) => Ls.find(L => L.k === k);
   vm.createContext(c); vm.runInContext('async ' + fn('geoChanged'), c);
   const data = { district: 'ঢাকা', districtId: 'd1', ward: 'ওয়ার্ড - ১', wardId: 'w-old' };
