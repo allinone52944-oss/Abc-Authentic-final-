@@ -38,6 +38,32 @@ test('birthplace ward is required even while its list has not loaded', () => {
   expect(html).not.toContain("wd.options.length > 1 && !wd.value");
 });
 
+test('the address book waits for the ward list and ignores a save response after leaving', () => {
+  let pending = true;
+  const nodes = {
+    abSave: {}, ab_name: { value: 'Test address' },
+    ab_ward: { getAttribute: () => pending ? 'true' : null },
+  };
+  const c = {
+    S: {}, $: id => nodes[id], setView() {}, renderStepper() {}, hideFail() {}, showBody() {}, setBtns() {},
+    addrBookGeoHtml: () => '', loadGeoData: () => new Promise(() => {}), addrBookWire: jest.fn(),
+    loadAddrList: jest.fn(), addrBookSaveRecord: a => a, readAddrFields: () => ({}), note: jest.fn(),
+    setTimeout: () => 1, clearTimeout() {}, socket: { emit: jest.fn() },
+  };
+  vm.createContext(c);
+  vm.runInContext(fn('renderAddrBook'), c);
+  c.renderAddrBook();
+  nodes.abSave.onclick();
+  expect(c.socket.emit).not.toHaveBeenCalled();
+  pending = false;
+  nodes.abSave.onclick();
+  expect(c.socket.emit).toHaveBeenCalledTimes(1);
+  delete nodes.abSave;
+  delete nodes.ab_name;
+  c.socket.emit.mock.calls[0][2]({ ok: true });
+  expect(c.addrBookWire).not.toHaveBeenCalled();
+  expect(c.loadAddrList).toHaveBeenCalledTimes(1);
+});
 
 test.each(['g_ward', 'sp_ward', 'rp_ward'])('late ward response cannot replace the latest address options (%s)', async (id) => {
   const loads = [];

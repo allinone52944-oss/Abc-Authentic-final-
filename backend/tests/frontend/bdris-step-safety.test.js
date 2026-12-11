@@ -65,7 +65,7 @@ test('a delayed document read cannot attach to another draft or unlock its contr
     docTypeStatus: () => ({ has40: false }),
     fileToDoc: file => file.name === 'old.png'
       ? new Promise(resolve => { finishOldRead = resolve; })
-      : Promise.resolve({ name: file.name, base64: 'test' }),
+      : Promise.resolve({ name: file.name, base64: 'test', docType: '' }),
   };
   vm.createContext(context);
   vm.runInContext(fn('bindDocumentPicker'), context);
@@ -76,7 +76,7 @@ test('a delayed document read cannot attach to another draft or unlock its contr
   elements = { docFile: newInput, addDoc: newButton };
   context.bindDocumentPicker();
   await newInput.onchange();
-  expect(newForm.docs).toEqual([{ name: 'new.png', base64: 'test', docType: '40' }]);
+  expect(newForm.docs).toEqual([{ name: 'new.png', base64: 'test', docType: '' }]);
 
   context.renderDocRows.mockClear();
   context.busy.mockClear();

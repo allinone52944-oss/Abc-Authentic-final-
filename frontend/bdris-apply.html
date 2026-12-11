@@ -1460,6 +1460,7 @@ function addrBookWire(d) {
       if (names.length) { addrBookFill('ab_paurasavaUnion', names, want); return; }
       addrBookFill('ab_paurasavaUnion', []);
       if (zb) zb.style.display = '';
+      wardText(d.ward);
       note('অঞ্চলের তালিকা আসেনি — অঞ্চল ঘরে লিখে দিন', 'warn');
       return;
     }
@@ -1484,7 +1485,9 @@ function addrBookWire(d) {
     const dv = $('ab_division').value, ds = $('ab_district').value, up = $('ab_cityCorpUpazila').value, un = $('ab_paurasavaUnion').value;
     const my = ++wardSeq;
     wardSelect();
+    $('ab_ward').removeAttribute('aria-busy');
     if (!(dv && ds && up && un)) { $('ab_ward').innerHTML = '<option value="">--- আগে ইউনিয়ন / অঞ্চল নির্বাচন করুন ---</option>'; return; }
+    $('ab_ward').setAttribute('aria-busy', 'true');
     $('ab_ward').innerHTML = '<option value="">ওয়ার্ড আসছে…</option>';
     const res = await fetchAddrOpts('ward', { division: dv, district: ds, upazila: up, zone: un }, 40000, 'birth');
     if (my !== wardSeq || $('ab_division') !== bookRoot) return;
@@ -1492,7 +1495,14 @@ function addrBookWire(d) {
     if (names.length) { addrBookFill('ab_ward', names, want); return; }
     wardText(want, 'ওয়ার্ডের তালিকা আসেনি — ওয়ার্ড ঘরে লিখে দিন');
   };
-  const clearWard = () => { branch++; wardSeq++; wardSelect(); $('ab_ward').innerHTML = '<option value="">--- আগে ইউনিয়ন / অঞ্চল নির্বাচন করুন ---</option>'; };
+  const clearWard = () => {
+    branch++; wardSeq++;
+    $('ab_zone_box').style.display = 'none';
+    $('ab_zone').value = '';
+    wardSelect();
+    $('ab_ward').removeAttribute('aria-busy');
+    $('ab_ward').innerHTML = '<option value="">--- আগে ইউনিয়ন / অঞ্চল নির্বাচন করুন ---</option>';
+  };
   $('ab_division').onchange = () => { onDiv(); clearWard(); };
   $('ab_district').onchange = () => { onDis(); clearWard(); };
   $('ab_cityCorpUpazila').onchange = () => { clearWard(); onUp(); };
@@ -2027,8 +2037,14 @@ function renderAddrBook(pickFn, backFn) {
     '<div class="mt8"><button class="btn" id="abSave">💾 সেভ করুন</button></div>'
   );
   setBtns([{ html: '← ফিরে যান', cls: 'ghost', fn: () => S.addrBack() }]);
-  loadGeoData().then(() => addrBookWire()).catch(warmFailNote);
-  $('abSave').onclick = () => {
+  const btn = $('abSave');
+  const bookIsCurrent = () => $('abSave') === btn;
+  loadGeoData().then(() => { if (bookIsCurrent()) addrBookWire(); }).catch(e => { if (bookIsCurrent()) warmFailNote(e); });
+  btn.onclick = () => {
+    if (['ab_paurasavaUnion', 'ab_ward'].some(id => $(id)?.getAttribute('aria-busy') === 'true')) {
+      note('ঠিকানার তালিকা আসছে — তালিকা এলে ঠিকানা বেছে সেভ করুন', 'warn');
+      return;
+    }
     const nm = $('ab_name').value.trim();
     if (!nm) { note('নাম দিন', 'err'); $('ab_name').classList.add('bad'); return; }
     // ALL-BUGS (g): ab_zone is read directly (zone is not an
@@ -2040,13 +2056,19 @@ function renderAddrBook(pickFn, backFn) {
       readAddrFields('ab'),
       { zone: zoneEl ? String(zoneEl.value || '').trim() : '' }
     ));
-    const btn = $('abSave'); btn.disabled = true;
+    btn.disabled = true;
     let done = false;
     const to = setTimeout(() => {
-      if (!done) { done = true; btn.disabled = false; note('সেভ হচ্ছে না — সংযোগ দেখে আবার চেষ্টা করুন', 'err'); }
+      if (done) return;
+      done = true;
+      if (!bookIsCurrent()) return;
+      btn.disabled = false;
+      note('সেভ হচ্ছে না — সংযোগ দেখে আবার চেষ্টা করুন', 'err');
     }, 12000);
     socket.emit('SAVE_ADDRESS', a, (r) => {
-      if (done) return; done = true; clearTimeout(to); btn.disabled = false;
+      if (done) return; done = true; clearTimeout(to);
+      if (!bookIsCurrent()) return;
+      btn.disabled = false;
       $('ab_name').classList.remove('bad');
       if (!r || r.ok === false) { note((r && r.error) || 'সেভ হয়নি — আবার চেষ্টা করুন', 'err'); return; }
       note('✔ ঠিকানা সেভ হয়েছে', 'ok');
@@ -3325,12 +3347,14 @@ function renderStep2() {
   warmFromData().catch(warmFailNote);
   // ঠিকানা বই থেকে জন্মস্থানে বসানো (2026-10-17)
   const gb = $('gBook'); if (gb) gb.onclick = () => {
+    const filing = S.d;
     collectStep2();
     addrQuickPick((rec) => {
-      S.d.s1 = S.d.s1 || {};
-      // Address book fields → birthplace s1 fields
-      ['division','district','cityCorpUpazila','paurasavaUnion','ward','postBn','postEn','vilBn','vilEn','houseBn','houseEn'].forEach(k => {
-        if (rec[k] !== undefined) S.d.s1[k] = rec[k];
+      if (S.d !== filing) return;
+      const address = addrBookSaveRecord(rec);
+      A_KEYS.forEach(([key]) => {
+        filing.s1[key] = address[key] ?? '';
+        delete filing.s1[key + 'Id'];
       });
       goStep(2);
       if (S.draftId) saveDraft(2, () => {});

@@ -206,11 +206,11 @@ describe('address book dropdowns (2026-10-15)', () => {
 
   test('renderAddrBook wires dropdowns after geo load', () => {
     expect(html).toMatch(/addrBookGeoHtml\(\)/);
-    expect(html).toMatch(/loadGeoData\(\)\.then\(\(\) => addrBookWire\(\)\)/);
+    expect(html).toContain('loadGeoData().then(() => { if (bookIsCurrent()) addrBookWire(); })');
   });
 
   test('SAVE_ADDRESS has timeout feedback so silent hang is impossible', () => {
-    const m = html.match(/\$\('abSave'\)\.onclick = \(\) => \{([\s\S]*?)\n  \};/);
+    const m = html.match(/const btn = \$\('abSave'\);[\s\S]*?btn\.onclick = \(\) => \{([\s\S]*?)\n  \};/);
     expect(m).not.toBeNull();
     expect(m[1]).toMatch(/setTimeout\(\(\) =>/);
     expect(m[1]).toMatch(/সেভ হচ্ছে না/);
@@ -1249,7 +1249,7 @@ describe('audit #85 — silent warm/geo catches say something', () => {
     expect(html).toContain("note('⚠️ ঠিকানার তালিকা আসেনি — আবার চেষ্টা করুন', 'warn')");
     expect(html).toContain('warmFromData().catch(warmFailNote)');
     expect(html).toContain('addrWarm(prefix, rec).catch(warmFailNote)');
-    expect(html).toContain('loadGeoData().then(() => addrBookWire()).catch(warmFailNote)');
+    expect(html).toContain('if (bookIsCurrent()) warmFailNote(e);');
   });
 
   test('no silent catch remains on any warm/geo call', () => {
