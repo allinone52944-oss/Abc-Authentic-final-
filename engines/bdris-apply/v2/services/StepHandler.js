@@ -848,7 +848,12 @@ class StepHandler {
     // anything — filling person fields on a wrong-step page used to
     // fail with confusing per-field errors (or, via the lying
     // _clickNextAndWait, advance falsely). Fail fast with the code.
-    const gate1 = await this._ensureSiteStep(2, 'BOT_PAGE_NOT_ON_PERSON_STEP', 'ব্যক্তির');
+    let gate1 = await this._ensureSiteStep(2, 'BOT_PAGE_NOT_ON_PERSON_STEP', 'ব্যক্তির');
+    if (!gate1.ok && gate1.step === 1 && data.s0?.addressType) {
+      const basis = await this.submitS0(data.s0);
+      if (!basis.ok) return basis;
+      gate1 = await this._ensureSiteStep(2, 'BOT_PAGE_NOT_ON_PERSON_STEP', 'ব্যক্তির');
+    }
     if (!gate1.ok) {
       return { ok: false, failed: [{ field: 'ব্যক্তির ধাপ', reason: gate1.reason }], message: '❌ ' + gate1.reason, nameCheck: [], code: gate1.code };
     }
@@ -1054,7 +1059,12 @@ class StepHandler {
     // STEP-GATE (cycle 1, A2): prove the parents step before filling
     // — same discipline as the S0 basis gate. A wrong-step page
     // fails fast with the code, never with per-field noise.
-    const gate2 = await this._ensureSiteStep(3, 'BOT_PAGE_NOT_ON_PARENTS_STEP', 'পিতামাতার');
+    let gate2 = await this._ensureSiteStep(3, 'BOT_PAGE_NOT_ON_PARENTS_STEP', 'পিতামাতার');
+    if (!gate2.ok && (gate2.step === 1 || gate2.step === 2) && data.s1?.dob && (gate2.step === 2 || data.s0?.addressType)) {
+      const person = await this.submitS1({ ...data.s1, s0: data.s0, docsAvailable: true });
+      if (!person.ok) return person;
+      gate2 = await this._ensureSiteStep(3, 'BOT_PAGE_NOT_ON_PARENTS_STEP', 'পিতামাতার');
+    }
     if (!gate2.ok) {
       return { ok: false, step: 3, blocked: true, reason: gate2.reason, message: '❌ ' + gate2.reason, failed: [{ field: 'পিতামাতার ধাপ', reason: gate2.reason }], verifyStatus, verifyReason, code: gate2.code };
     }

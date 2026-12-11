@@ -252,6 +252,21 @@ describe('A1 submitS2 success requires fills + address anchor', () => {
 // ---------------------------------------------------------------------------
 
 describe('A2 entry step gates', () => {
+  it('a resumed parents step restores the saved person before verifying', async () => {
+    const h = makeHandler(makeStepPage({ step: 'basis' }));
+    const basis = { addressType: 'BIRTHPLACE' };
+    const person = { dob: '2018-03-02' };
+    let calls = 0;
+    h._ensureSiteStep = async () => (++calls === 1 ? { ok: false, step: 1 } : { ok: true });
+    h.submitS1 = async (data) => {
+      assert.deepStrictEqual(data, { ...person, s0: basis, docsAvailable: true });
+      return { ok: true };
+    };
+    const result = await h.submitS2({ s0: basis, s1: person, applicantDob: person.dob });
+    assert.strictEqual(calls, 2);
+    assert.strictEqual(result.blocked, true);
+    assert.deepStrictEqual(result.verifyStatus, { father: false, mother: false });
+  });
   it('S1 on the basis page fails fast with BOT_PAGE_NOT_ON_PERSON_STEP', async () => {
     const page = makeStepPage({ step: 'basis' });
     const h = makeHandler(page);
