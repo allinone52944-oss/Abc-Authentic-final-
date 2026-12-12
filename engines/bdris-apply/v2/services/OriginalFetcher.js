@@ -394,11 +394,11 @@ class OriginalFetcher {
       .filter({ hasText: /জন্ম\s+নিবন্ধন\s+আবেদন.*প্রিন্ট/ }).first();
     await printLink.waitFor({ state: 'attached', timeout: 15000 });
     if (!await printLink.isVisible()) {
-      const menu = page.locator('.navbar-collapse .dropdown.yamm-fw').filter({ has: printLink }).first();
+      const menu = page.locator('.navbar-collapse .dropdown.yamm-fw > a[href="/br/application"]').first();
       await menu.hover({ timeout: 8000 });
     }
     await printLink.click({ timeout: 10000 });
-    await page.waitForSelector('#appId', { timeout: 15000 });
+    await page.waitForSelector('#appId', { timeout: 25000 });
     await page.waitForFunction(() => typeof window.callAjax === 'function', { timeout: 10000 });
   }
 
