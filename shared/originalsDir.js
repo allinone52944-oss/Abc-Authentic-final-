@@ -44,4 +44,37 @@ function isInsideWebRoot(dir) {
   return target === root || target.startsWith(root + path.sep);
 }
 
-module.exports = { REPO_ROOT, WEB_ROOT, DEFAULT_DIR, originalsDir, ensureOriginalsDir, isInsideWebRoot };
+const JOB_LEASE_MS = 20 * 60 * 1000;
+const pendingJobName = key => /^\d{4,20}$/.test(String(key)) ? 'bdris-original-' + key + '.pending' : null;
+
+function markOriginalPending(key, dir = originalsDir()) {
+  const name = pendingJobName(key);
+  if (!name) return;
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(dir, name), '', { mode: 0o600 });
+}
+
+function clearOriginalPending(key, dir = originalsDir()) {
+  const name = pendingJobName(key);
+  if (name) fs.rmSync(path.join(dir, name), { force: true });
+}
+
+function isOriginalPending(key, dir = originalsDir()) {
+  const name = pendingJobName(key);
+  if (!name) return false;
+  try { return Date.now() - fs.statSync(path.join(dir, name)).mtimeMs < JOB_LEASE_MS; }
+  catch { return false; }
+}
+
+function pendingOriginalKeys(dir = originalsDir()) {
+  try {
+    return fs.readdirSync(dir)
+      .map(name => /^bdris-original-(\d{4,20})\.pending$/.exec(name)?.[1])
+      .filter(key => key && isOriginalPending(key, dir));
+  } catch { return []; }
+}
+
+module.exports = {
+  REPO_ROOT, WEB_ROOT, DEFAULT_DIR, originalsDir, ensureOriginalsDir, isInsideWebRoot,
+  markOriginalPending, clearOriginalPending, isOriginalPending, pendingOriginalKeys,
+};

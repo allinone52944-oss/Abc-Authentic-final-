@@ -574,11 +574,10 @@ describe('ALL-BUGS cycle (2026-10-30): OTP view, real errors, PDF path, step-1, 
     expect(html).toMatch(/এই নম্বরে আর কোড আসবে না, অন্য নম্বর ব্যবহার করুন/);
   });
 
-  test('(d) original-PDF button waits for a connected fetch and shows actual failures', () => {
-    expect(html.includes('if (socket.connected && Date.now() < until) { _armOrigWatch(until); return; }')).toBe(true);
-    expect(html).toMatch(/_armOrigWatch/);
-    expect(html).toMatch(/আসল PDF আনা যায়নি/);
-    expect(html).toMatch(/if \(!ORIG_AUTODLED\[ono\]\) \{ ORIG_AUTODLED\[ono\] = 1; downloadOriginal\(u, ono\); \}/);
+  test('(d) original-PDF retries wait for a connection and surface server failures', () => {
+    expect(html).toContain("if (!socket.connected)");
+    expect(html).toContain('armHomeOrigWatch(b, canon');
+    expect(html).toContain("JOB_TIMEOUT: 'সরকারি সাইট থেকে সময়ের মধ্যে আসল PDF পাওয়া যায়নি।'");
   });
 
   test('(e) submitStep1 never throws on the absent embassy checkbox (btnRow outlives stepBody)', () => {
@@ -1140,17 +1139,13 @@ describe('audit #78 — DONE page: one driven path for the original PDF', () => 
     expect(html).not.toContain('হয়ে গেলেই নেমে যাবে');
   });
 
-  test('the DONE pending button is just the preparing state', () => {
-    expect(html).toContain("el.textContent = '⏳ PDF তৈরি হচ্ছে…';");
-  });
-
-  test('auto-download fires only when the user asked (home click sets _origWantDl)', () => {
-    expect(html).toContain('S._origWantDl = canon;');
-    expect(html).toContain('const wantDl = S._origWantDl != null');
-    // The DONE background fetch never marks a download want.
-    const start = html.indexOf('(function bgPdf()');
-    const bgPdf = html.slice(start, html.indexOf('  })();', start));
-    expect(bgPdf).not.toContain('_origWantDl');
+  test('the DONE PDF button follows server status without emitting an automatic fetch', () => {
+    const start = html.indexOf("const pendingOriginalButton = $('akOrigPend');");
+    const view = html.slice(start, html.indexOf('setBtns([', start));
+    expect(view).toContain("paintOriginalButton(pendingOriginalButton, 'pending')");
+    expect(view).toContain('pollOriginalStatuses();');
+    expect(view).not.toContain('socket.emit');
+    expect(view).not.toContain("charge('pdf'");
   });
 });
 
@@ -1310,10 +1305,6 @@ describe('audit #71 — submit progress visible (2026-11-05)', () => {
 
   test("note() still drops info — silent mode stays for other messages", () => {
     expect(html).toContain("if (cls !== 'ok' && cls !== 'warn' && cls !== 'err') return;");
-    // Other info notes are untouched by the #71 fix and stay dropped:
-    // background login progress and the PDF-pending click-notes.
     expect(html).toContain("note('⏳ সরকারি সাইটে লগইন করে আপনার কোড পাঠানো হচ্ছে…', 'info')");
-    expect(html).toContain("note('⏳ PDF তৈরি হচ্ছে — প্রস্তুত হলে এই বোতামেই নামানো যাবে', 'info')");
-    expect(html).toContain("note('⏳ আসল কপি আনা হচ্ছে…', 'info')");
   });
 });

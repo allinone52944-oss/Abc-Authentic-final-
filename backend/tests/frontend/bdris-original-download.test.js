@@ -19,7 +19,7 @@ function setup(reply={ok:true,status:200,body:{ok:true,url:'/api/bdris-original-
  charge:async(kind,key)=>{calls.push(['charge',kind,key]);return 'paid-fixture';},getToken:()=> 'fixture-session',
  fetch:async(url,opts)=>{calls.push([url,opts.method,opts.headers]);return {ok:reply.ok,status:reply.status,json:async()=>reply.body};},
  document:{createElement:()=>{const a={click(){links.push(a.href);},remove(){}};return a;},body:{appendChild(){}}},
- note(){}};
+ note(){},reportOriginalAvailable(){}};
  vm.createContext(c);vm.runInContext(source('downloadOriginal'),c);return {c,calls,links,button};
 }
 test('paid receipt gets a signed link from the owner-only route and opens it once',async()=>{
@@ -50,4 +50,20 @@ test('an unpaid stored copy can proceed to the home charge flow without exposing
 test('a refused link never opens anything',async()=>{
  const x=setup({ok:false,status:403,body:{error:'X'}});
  expect(await x.c.downloadOriginal('/x.pdf','123456789')).toBe(false);expect(x.links.length).toBe(0);
+});
+
+test('pending, ready and retry are distinguished per application', () => {
+  const local = { dataset: { orig: '123456789' } };
+  const stored = { dataset: { srvorig: '456789012' } };
+  const failed = { dataset: { srvorig: '789012345' } };
+  const c = { S: {}, canonicalAck: s => s || '', els: () => [local, stored, failed] };
+  vm.createContext(c);
+  vm.runInContext(source('paintOriginalButton') + source('applyOriginalStatuses'), c);
+  expect(c.applyOriginalStatuses([
+    { ack_no: '123456789', original_pdf_status: 'pending' },
+    { ack_no: '456789012', original_pdf_status: 'ready' },
+    { ack_no: '789012345', original_pdf_status: 'retry' },
+  ])).toBe(true);
+  expect([local.disabled, stored.disabled, failed.disabled]).toEqual([true, false, false]);
+  expect([local, stored, failed].map(b => b.dataset.form1Status)).toEqual(['pending', 'ready', 'retry']);
 });

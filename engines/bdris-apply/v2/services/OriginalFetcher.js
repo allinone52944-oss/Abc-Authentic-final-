@@ -28,7 +28,10 @@ const { randomUUID } = require('node:crypto');
 
 // PREIUM-PRIVATE (2026-11-13): the private store rule is shared with the
 // backend (backend/lib/storedOriginal) so writer and reader agree.
-const { originalsDir: sharedOriginalsDir, isInsideWebRoot } = require('../../../../shared/originalsDir');
+const {
+  originalsDir: sharedOriginalsDir, isInsideWebRoot,
+  markOriginalPending, clearOriginalPending, pendingOriginalKeys,
+} = require('../../../../shared/originalsDir');
 
 const SITE = 'https://bdris.gov.bd';
 
@@ -143,6 +146,9 @@ class OriginalFetcher {
 
     this.jobs = new Map(); // appId -> { status, promise, result, startedAt, done }
     this.activeJobs = 0;
+    this.backgroundQueue = new Set();
+    this.backgroundRunning = false;
+    this.stopping = false;
     this._tmplCache = null;
     this._log = options.log || ((...a) => console.log('[ORIG-v2]', ...a));
   }
@@ -200,6 +206,56 @@ class OriginalFetcher {
     } catch { return false; }
   }
 
+  saveAndQueue(ack, rec) {
+    const key = this.keyOf(ack);
+    if (!key || key !== this.keyOf(rec?.appId) || !this.saveRec(ack, rec)) return false;
+    this.queueOriginal(key);
+    return true;
+  }
+
+  queueOriginal(key) {
+    if (this.stopping || this.cachedOriginal(key) || this.jobs.has(key) || this.backgroundQueue.has(key)) return;
+    this.backgroundQueue.add(key);
+    this.updatePending(key, true);
+    if (this.backgroundRunning) return;
+    this.backgroundRunning = true;
+    setImmediate(() => this.drainBackground());
+  }
+
+  resumeBackground() {
+    for (const key of pendingOriginalKeys(this.originalsDir)) this.queueOriginal(key);
+  }
+
+  async drainBackground() {
+    try {
+      for (const key of this.backgroundQueue) {
+        if (this.stopping) break;
+        this.backgroundQueue.delete(key);
+        try {
+          const rec = this.loadRec(key);
+          const job = this.jobs.get(key);
+          if (rec && this.keyOf(rec.appId) === key && (!job || job.status === 'running')) {
+            await this.ensureOriginal(rec);
+          }
+        } catch {
+          this.log('Original PDF background job failed', 'appId=' + key);
+        } finally {
+          if (!this.stopping) this.updatePending(key, false);
+        }
+      }
+    } finally {
+      this.backgroundRunning = false;
+    }
+  }
+
+  updatePending(key, pending) {
+    try {
+      (pending ? markOriginalPending : clearOriginalPending)(key, this.originalsDir);
+    } catch {
+      this.log('Original PDF state write failed', 'appId=' + key);
+    }
+  }
+
   // PREMIUM-PROGRESS: ধাপ একবারই সব listener-কে জানাও (একাধিক
   // worker একই ধাপে পৌঁছলেও স্প্যাম নয়; join করা কলারও ধাপ পায়)।
   _progress(job, step) {
@@ -235,6 +291,7 @@ class OriginalFetcher {
     job = { status: 'running', result: null, startedAt: Date.now(), done: false, abortController: new AbortController(), promise: null, listeners: new Set(), stepsSeen: new Set() };
     if (typeof onProgress === 'function') job.listeners.add(onProgress);
     this.jobs.set(key, job);
+    this.updatePending(key, true);
 
     job.promise = this._runWithTimeout(rec, job)
       .then((r) => {
@@ -261,6 +318,7 @@ class OriginalFetcher {
     job.status = status;
     job.result = result;
     job.done = true;
+    if (!this.stopping) this.updatePending(key, false);
     // v1 কখনো Map পরিষ্কার করত না (memory leak) — TTL-এর পর মুছে ফেলো
     const t = setTimeout(() => {
       if (this.jobs.get(key) === job) this.jobs.delete(key);
@@ -484,6 +542,7 @@ class OriginalFetcher {
   }
 
   async shutdown() {
+    this.stopping = true;
     // BrowserManager-এর browser বন্ধ করি না — শুধু নিজের timer/job পরিষ্কার
     for (const [key, job] of this.jobs) {
       job.done = true;

@@ -534,3 +534,50 @@ describe('MONEY/PDF cycle 4 (2026-11-03)', () => {
     expect(del[1]).toEqual(['u1', '1234567890']);
   });
 });
+
+describe('background Form-1 availability', () => {
+  const key = '987111222';
+
+  test('shows pending alongside retry and gives a scoped, no-charge preparation token', async () => {
+    const { markOriginalPending, clearOriginalPending } = require('../../../shared/originalsDir');
+    markOriginalPending(key, ORIGINALS);
+    try {
+      db.__routeQuery([
+        ['SELECT id, ack_no', { rows: [{ ack_no: key }, { ack_no: '987111333' }] }],
+        owner,
+      ]);
+      const a = app();
+      const listed = await withUser(request(a).get('/api/bdris-apply/applications')).expect(200);
+      expect(listed.body.applications.map(row => row.original_pdf_status)).toEqual(['pending', 'retry']);
+      const prepared = await withUser(request(a).post('/api/bdris-apply/applications/' + key + '/original-prepare')).expect(200);
+      expect(prepared.body.prepareToken.split('.').slice(1, 4)).toEqual(['u1', 'pdf-prep', 'bdris-apply-pdf-prep-' + key + '-u1']);
+      expect(walletRefOfLastCharge()).toBeNull();
+      db.__routeQuery([]);
+      await withUser(request(a).post('/api/bdris-apply/applications/' + key + '/original-prepare')).expect(404);
+    } finally {
+      clearOriginalPending(key, ORIGINALS);
+    }
+  });
+
+  test('a stored background copy is ready but only the previous receipt can unlock a free download', async () => {
+    const filename = path.join(ORIGINALS, 'bdris-original-' + key + '.pdf');
+    fs.writeFileSync(filename, Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(9000)]));
+    try {
+      const a = app();
+      db.__routeQuery([['SELECT id, ack_no', { rows: [{ ack_no: key }] }], owner]);
+      const listed = await withUser(request(a).get('/api/bdris-apply/applications')).expect(200);
+      expect(listed.body.applications[0].original_pdf_status).toBe('ready');
+      const url = '/api/bdris-apply/applications/' + key + '/original-link';
+      await withUser(request(a).post(url)).expect(404, { error: 'PDF_NOT_AVAILABLE' });
+      db.__routeQuery([owner, ['SELECT 1 FROM transactions', (_, params) => {
+        expect(params).toEqual(['u1', 'bdris-apply-pdf-pdf-' + key + '-u1', 'bdris-apply-pdf-pdf-' + key + '-u1:svc']);
+        return { rows: [1] };
+      }]]);
+      const r = await withUser(request(a).post(url)).expect(200);
+      expect(r.body.url).toContain('/api/bdris-original-dl/' + key);
+      expect(walletRefOfLastCharge()).toBeNull();
+    } finally {
+      fs.unlinkSync(filename);
+    }
+  });
+});

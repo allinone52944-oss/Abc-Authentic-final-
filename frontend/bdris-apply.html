@@ -1564,58 +1564,107 @@ function collectAddressField(out, key, id, previous) {
 //  (C14) bounded watchdog — the DONE page has one, the home button
 //  had none: if no ORIGINAL_PDF outcome arrives, the failure is
 //  stated honestly instead of silently resetting the button.
+function paintOriginalButton(button, status) {
+  button.dataset.form1Status = status;
+  button.disabled = status === 'pending';
+  button.textContent = status === 'ready' ? '⬇️ প্রস্তুত · আসল PDF'
+    : status === 'pending' ? '⏳ আসল PDF আনা হচ্ছে'
+    : '↻ আসল PDF আবার চেষ্টা';
+}
+
+function applyOriginalStatuses(rows) {
+  const states = new Map(rows.map(row => [canonicalAck(row.ack_no), row.original_pdf_status]));
+  let waiting = false;
+  for (const b of els('[data-orig], [data-srvorig], [data-done-orig]')) {
+    const key = canonicalAck(b.dataset.orig || b.dataset.srvorig || b.dataset.doneOrig);
+    const status = states.get(key);
+    const localFetch = b.dataset.form1Busy === 'true' || S._origWantDl === key;
+    if (!localFetch && ['ready', 'pending', 'retry'].includes(status)) paintOriginalButton(b, status);
+    if (status === 'pending' || localFetch || (!status && !!b.dataset.doneOrig)) waiting = true;
+  }
+  return waiting;
+}
+
+let originalStatusTimer;
+function pollOriginalStatuses() {
+  if (originalStatusTimer) return;
+  originalStatusTimer = setTimeout(async () => {
+    let waiting = false;
+    try {
+      const buttons = els('[data-orig], [data-srvorig], [data-done-orig]');
+      const token = curAccessToken();
+      if (!buttons.length || !token) return;
+      waiting = buttons.some(b => b.dataset.form1Status === 'pending');
+      const r = await fetch('/api/bdris-apply/applications', {
+        headers: { Authorization: 'Bearer ' + token },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!r.ok) return;
+      const data = await r.json();
+      if (Array.isArray(data.applications)) waiting = applyOriginalStatuses(data.applications);
+    } catch { /* Continue following a pending file after a transient network failure. */ }
+    finally {
+      originalStatusTimer = null;
+      if (waiting) pollOriginalStatuses();
+    }
+  }, 6000);
+}
+
 async function fetchHomeOriginal(b, ackNo) {
   const key = pdfChargeKey(ackNo);
   if (!key) { note('এই আবেদনের নম্বর সংরক্ষিত হয়নি — আসল PDF আনা যাবে না', 'warn'); return; }
   const canon = canonicalAck(ackNo);
+  const previousStatus = b.dataset.form1Status || 'retry';
+  if (previousStatus === 'pending') return;
+  b.dataset.form1Busy = 'true';
   b.disabled = true; b.textContent = '⏳ নামানো হচ্ছে…';
   let emitted = false;
+  let delivered = false;
   try {
     const stored = await downloadOriginal('stored', canon, { checkStoredEntitlement: true });
-    if (stored !== 'missing') return;
-    b.textContent = '⏳ চার্জ হচ্ছে…';
-    const token = await charge('pdf', key);
-    if (!token) return;
-    // Keep the paid token where downloadOriginal (B10 gate) finds it.
-    S._pdfTok = S._pdfTok || {}; S._pdfTok[key] = { tok: token, at: Date.now() };
-    // Already stored on the server? Download it straight away — no
-    // second fetch from the office site (that is what took minutes).
-    b.textContent = '⏳ নামানো হচ্ছে…';
-    const got = await downloadOriginal('stored', canon);
-    if (got === true) { emitted = false; return; }
-    if (got !== 'missing') return;
+    if (stored !== 'missing') { delivered = stored === true; return; }
+    if (previousStatus === 'ready') {
+      b.textContent = '⏳ নামানো হচ্ছে…';
+      delivered = await downloadOriginal('stored', canon) === true;
+      return;
+    }
     if (!socket.connected) {
       note('সার্ভারের সংযোগ বিচ্ছিন্ন। সংযোগ ফিরলে আবার চেষ্টা করুন।', 'err');
       return;
     }
-    b.textContent = '⏳ PDF আসছে…';
+    const response = await fetch('/api/bdris-apply/applications/' + encodeURIComponent(canon) + '/original-prepare', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + curAccessToken() },
+      signal: AbortSignal.timeout(10000),
+    });
+    const preparation = await response.json();
+    if (!response.ok || !preparation.prepareToken) {
+      note('আসল PDF আনার অনুরোধ করা যায়নি। আবার চেষ্টা করুন।', 'err');
+      return;
+    }
+    paintOriginalButton(b, 'pending');
     delete (S._origDone || {})[canon];
-    delete (S._origProgressByAck || {})[canon];
-    delete ORIG_AUTODLED[canon];
     S._origAutoDl = canon;
-    // Audit #78 — the home button was clicked, so the user asked
-    // for this download: it downloads when ready. The DONE page's
-    // background fetch never sets this, so it never auto-downloads.
     S._origWantDl = canon;
     emitted = true;
-    socket.emit('FETCH_ORIGINAL', { ack: canon, _chargeToken: token });
+    socket.emit('FETCH_ORIGINAL', { ack: canon, _chargeToken: preparation.prepareToken });
     armHomeOrigWatch(b, canon, Date.now() + 360000);
+    pollOriginalStatuses();
   } catch (e) {
     note('চার্জ/পাঠাতে সমস্যা: ' + chargeCatchReason(e), 'err');
   } finally {
-    if (!emitted) { b.disabled = false; b.textContent = '⬇️ আসল PDF'; }
+    delete b.dataset.form1Busy;
+    if (!emitted) paintOriginalButton(b, delivered ? 'ready' : previousStatus);
   }
 }
 function armHomeOrigWatch(b, canon, until) {
   setTimeout(() => {
     const done = S._origDone && S._origDone[canon];
     if (done) return;
-    const prog = S._origProgressByAck && S._origProgressByAck[canon];
-    const fresh = prog && (Date.now() - prog < 120000);
-    if (socket.connected && fresh && Date.now() < until) { armHomeOrigWatch(b, canon, until); return; }
+    if (Date.now() < until) { armHomeOrigWatch(b, canon, until); return; }
     if (S._origAutoDl === canon) S._origAutoDl = null;
     if (S._origWantDl === canon) S._origWantDl = null;
-    b.disabled = false; b.textContent = '⬇️ আসল PDF';
+    paintOriginalButton(b, 'retry');
     note('⚠️ আসল PDF আসেনি — আবার চেষ্টা করুন', 'err');
   }, 120000);
 }
@@ -1732,7 +1781,10 @@ function renderHome() {
         } catch {}
         const localNos = new Set(acks.slice(0, 3).map(a => canonicalAck(a.no)));
         const extra = rows.filter(x => x && x.ack_no && !localNos.has(canonicalAck(x.ack_no)));
-        if (!extra.length) return;
+        if (!extra.length) {
+          if (applyOriginalStatuses(rows)) pollOriginalStatuses();
+          return;
+        }
         let sec = $('recentSec');
         if (!sec) {
           sec = document.createElement('div');
@@ -1747,6 +1799,7 @@ function renderHome() {
           '<button class="btn danger small" data-srvdel="' + esc(x.ack_no) + '">🗑️ মুছুন</button></div></div>').join(''));
         els('[data-srvcopy]').forEach(b => b.onclick = () => copyText(b.dataset.srvcopy));
         els('[data-srvorig]').forEach(b => b.onclick = () => fetchHomeOriginal(b, b.dataset.srvorig));
+        if (applyOriginalStatuses(rows)) pollOriginalStatuses();
         els('[data-srvdel]').forEach(b => b.onclick = async () => {
           if (!confirm('এই আবেদনটি সার্ভার রেকর্ড থেকে মুছবেন?')) return;
           // MONEY/PDF (B7): the old .then(renderHome).catch(renderHome)
@@ -4975,48 +5028,14 @@ function showDone(d, restore) {
     S._pdfTok = S._pdfTok || {}; S._pdfTok[key] = { tok: token, at: Date.now() };
     downloadOriginal(origUrl, no);
   };
-  // Audit #78 — bot পেছনে PDF তৈরি করে রাখে: পেজ খুলতেই fetch
-  // শুরু, প্রস্তুত হলে বোতামই ডাউনলোডের পথ হয় — auto-download নয়।
-  (function bgPdf() {
-    const el = $('akOrigPend'); if (!el || origUrl) return;
-    const key = String(no || '').replace(/\D/g, '');
-    if (!key) { el.textContent = 'আবেদন নম্বর পাওয়া যায়নি'; return; }
-    // Immediate acceptance precedes the engine's saved original record.
-    // Attachments re-render must not fetch until final COMPLETED supplies it.
-    if (originalRecordPending(d)) { el.textContent = 'আবেদনের রেকর্ড প্রস্তুত হচ্ছে…'; return; }
-    if (S._origRequested === key && !(S._origDone && S._origDone[key])) {
-      el.textContent = 'আসল PDF আনা হচ্ছে…'; return;
-    }
-    if (ORIG_READY[key]) {
-      el.disabled = false; el.className = 'btn'; el.textContent = '⬇️ আসল PDF (এখনই নামান)';
-      el.onclick = () => downloadOriginal(ORIG_READY[key], key);
-      return;
-    }
-    el.disabled = false; el.style.opacity = '.8';
-    el.textContent = '⏳ PDF তৈরি হচ্ছে…';
-    S._origAutoDl = key;
-    S._origRequested = key;
-    socket.emit('FETCH_ORIGINAL', { ack: key });
-    el.onclick = () => { note('⏳ PDF তৈরি হচ্ছে — প্রস্তুত হলে এই বোতামেই নামানো যাবে', 'info'); socket.emit('FETCH_ORIGINAL', { ack: key }); };
-    // ALL-BUGS (d): ONE driven path for the original PDF — the
-    // button itself is the state (preparing → ready → failed),
-    // never a separate auto-download promise beside it. The
-    // Progress is emitted once per stage, so a quiet but connected
-    // fetch can still be running until the server's job timeout.
-    const _armOrigWatch = (until) => {
-      setTimeout(() => {
-        const done = S._origDone && S._origDone[key];
-        const still = $('akOrigPend');
-        if (done || !still || S._origAutoDl !== key) return;
-        if (socket.connected && Date.now() < until) { _armOrigWatch(until); return; }
-        still.disabled = false; still.style.opacity = '';
-        still.textContent = '⬇️ আসল PDF আবার আনুন';
-        still.onclick = () => { note('⏳ আসল কপি আনা হচ্ছে…', 'info'); socket.emit('FETCH_ORIGINAL', { ack: key }); };
-        note('⚠️ আসল PDF আসতে দেরি হচ্ছে — বোতাম চাপলে আবার আনা হবে', 'warn');
-      }, 120000);
-    };
-    _armOrigWatch(Date.now() + 360000);
-  })();
+  const pendingOriginalButton = $('akOrigPend');
+  if (pendingOriginalButton && canonicalAck(no)) {
+    pendingOriginalButton.dataset.doneOrig = canonicalAck(no);
+    pendingOriginalButton.onclick = () => fetchHomeOriginal(pendingOriginalButton, no);
+    paintOriginalButton(pendingOriginalButton, 'pending');
+    if (originalRecordPending(d)) pendingOriginalButton.textContent = 'আবেদনের রেকর্ড প্রস্তুত হচ্ছে…';
+    pollOriginalStatuses();
+  }
   setBtns([
     { html: '🏠 নতুন আবেদন', fn: () => location.reload() },
     { html: '👁️ জমা হওয়া আবেদনের প্রিভিউ', cls: 'ghost', fn: () => renderPreview(() => showDone(S._done, true)) },
@@ -5024,11 +5043,8 @@ function showDone(d, restore) {
   ]);
 }
 
-/* আসল PDF (কার্যালয়ের কপি) — সার্ভার নীরবে এনে দেয়; প্রস্তুত হলেই
-   বোতাম চালু হয়, ডাউনলোড শুধু বোতাম চাপলে (হোমের বোতাম চাপা থাকলে
-   প্রস্তুত হলেই নেমে যায়) */
+/* Serve the stored government copy only when the customer clicks download. */
 const ORIG_READY = {};
-const ORIG_AUTODLED = {};
 async function downloadOriginal(url, no, options) {
   const canon = canonicalAck(no);
   if (!canon || !url) { note('আবেদন নম্বর বা আসল PDF পাওয়া যায়নি', 'err'); return false; }
@@ -5073,6 +5089,7 @@ async function downloadOriginal(url, no, options) {
     a.href = j.url; a.rel = 'noopener';
     a.download = 'bdris-abedon-' + canon + '.pdf';
     document.body.appendChild(a); a.click(); a.remove();
+    reportOriginalAvailable(canon);
     note('⬇️ আসল PDF নামছে… (ডাউনলোড ফোল্ডারে দেখুন)', 'ok');
     return true;
   } catch (e) {
@@ -6473,9 +6490,6 @@ socket.on('BOT_STATUS', (d) => {
   // PREMIUM-PROGRESS (2026-10-28): ফেচের লাইভ ধাপ — DONE-এর pending
   // বোতামে ধাপের লেখা বসে (চুপচাপ ১ মিনিট নয়); বোতাম না থাকলে note।
   if (st === 'ORIGINAL_PDF_PROGRESS') {
-    // MONEY/PDF (C14): per-ack progress, so the home watchdog judges
-    // its own fetch, not another fetch's progress.
-    try { const k = String(d.ackId || '').replace(/\D/g, ''); if (k) { (S._origProgressByAck = S._origProgressByAck || {})[k] = Date.now(); } } catch {}
     const pl = san(d.label || '⏳ PDF তৈরি হচ্ছে…');
     const el = $('akOrigPend');
     const progressAck = canonicalAck(d.ackId);
@@ -6500,8 +6514,11 @@ socket.on('BOT_STATUS', (d) => {
     // after its result arrived.
     if (ono) {
       try {
-        els('[data-orig]').forEach(x => { if (canonicalAck(x.dataset.orig) === ono) { x.disabled = false; x.textContent = '⬇️ আসল PDF'; } });
-        els('[data-srvorig]').forEach(x => { if (canonicalAck(x.dataset.srvorig) === ono) { x.disabled = false; x.textContent = '⬇️ আসল PDF'; } });
+        els('[data-orig], [data-srvorig], [data-done-orig]').forEach(x => {
+          if (canonicalAck(x.dataset.orig || x.dataset.srvorig || x.dataset.doneOrig) === ono) {
+            paintOriginalButton(x, u ? 'ready' : 'retry');
+          }
+        });
       } catch {}
     }
     if (ono && u) ORIG_READY[ono] = u;
@@ -6514,24 +6531,15 @@ socket.on('BOT_STATUS', (d) => {
       if (el) {
         el.disabled = false; el.className = 'btn'; el.style.opacity = '';
         el.textContent = '⬇️ আসল PDF (কার্যালয়ের কপি)';
-        el.onclick = () => downloadOriginal(u, ono);
+        el.onclick = () => fetchHomeOriginal(el, ono);
       }
-      // Audit #78 — auto-download শুধু কেউ চাইলে (হোমের বোতাম চাপা):
-      // DONE পেজের ব্যাকগ্রাউন্ড fetch-এ wantDl থাকে না, তাই প্রস্তুত
-      // হলে বোতামই ডাউনলোডের পথ — অটো-ডাউনলোড নয়।
-      const wantDl = S._origWantDl != null
-        && (String(S._origWantDl).replace(/\D/g, '') === ono || String(S._origWantDl).replace(/\D/g, '') === '');
-      if (ono && wantDl) {
-        if (!ORIG_AUTODLED[ono]) { ORIG_AUTODLED[ono] = 1; downloadOriginal(u, ono); }
-        S._origWantDl = null;
-      } else {
-        note('✅ আসল PDF (কার্যালয়ের কপি) প্রস্তুত', 'ok');
-      }
+      if (ono && S._origWantDl === ono) S._origWantDl = null;
+      note('✅ আসল PDF (কার্যালয়ের কপি) প্রস্তুত', 'ok');
     } else {
       if (el) {
         el.disabled = false; el.style.opacity = '';
         el.textContent = '⬇️ আসল PDF আবার আনুন';
-        el.onclick = () => { note('⏳ আসল কপি আনা হচ্ছে…', 'info'); if (ono) socket.emit('FETCH_ORIGINAL', { ack: ono }); };
+        el.onclick = () => fetchHomeOriginal(el, ono);
       }
       const requested = ono && S._origWantDl === ono;
       if (requested) S._origWantDl = null;

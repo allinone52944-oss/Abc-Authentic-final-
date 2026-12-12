@@ -163,15 +163,11 @@ describe('delAck honesty (B7)', () => {
 });
 
 describe('home original-PDF wiring (A14/B8/C14)', () => {
-  test('fetchHomeOriginal validates the ack BEFORE charging', () => {
+  test('fetchHomeOriginal validates the ack and prepares missing copies without billing', () => {
     const src = extractFn(html, 'fetchHomeOriginal');
-    const keyAt = src.indexOf('pdfChargeKey(ackNo)');
-    const chargeAt = src.indexOf("charge('pdf'");
-    const warnAt = src.indexOf('নম্বর সংরক্ষিত হয়নি');
-    expect(keyAt).toBeGreaterThan(-1);
-    expect(chargeAt).toBeGreaterThan(keyAt);
-    expect(warnAt).toBeGreaterThan(-1);
-    expect(warnAt).toBeLessThan(chargeAt);
+    expect(src.indexOf('pdfChargeKey(ackNo)')).toBeLessThan(src.indexOf('/original-prepare'));
+    expect(src).not.toContain("charge('pdf'");
+    expect(src).toContain('checkStoredEntitlement: true');
   });
 
   test('both home buttons use the shared function (no raw key building)', () => {
@@ -187,12 +183,12 @@ describe('home original-PDF wiring (A14/B8/C14)', () => {
     expect(src).toMatch(/setTimeout\(\(\) => \{[\s\S]*?120000/);
     expect(src).toMatch(/S\._origDone/);
     expect(src).toMatch(/আসল PDF আসেনি/);
-    expect(html).toMatch(/S\._origProgressByAck/);
+    expect(src).toContain('Date.now() < until');
   });
 
   test('ORIGINAL_PDF outcome resets matching home buttons', () => {
-    expect(html).toMatch(/els\('\[data-orig\]'\)\.forEach\(x => \{ if \(canonicalAck\(x\.dataset\.orig\) === ono\)/);
-    expect(html).toMatch(/els\('\[data-srvorig\]'\)\.forEach\(x => \{ if \(canonicalAck\(x\.dataset\.srvorig\) === ono\)/);
+    expect(html).toContain("els('[data-orig], [data-srvorig], [data-done-orig]')");
+    expect(html).toContain("paintOriginalButton(x, u ? 'ready' : 'retry');");
   });
 });
 

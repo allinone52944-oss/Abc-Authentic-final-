@@ -337,6 +337,7 @@ class BdrisEngineV2 {
 
     this.registerCommands();
     this.setupSocketHandlers();
+    this.originalFetcher.resumeBackground();
   }
 
   log(...args) {
@@ -504,22 +505,15 @@ class BdrisEngineV2 {
         const data = params || {};
         const userId = ctx.socket?.abcUser?.id || null;
 
-        // Fail-CLOSED (2026-10-26, A-to-Z audit): same proof as
-        // submitS4 — backend cannot start without JWT_SECRET and the
-        // adapter spawns this engine with the backend's full env, so a
-        // missing secret here is a misconfiguration, not a free pass.
-        // verifyChargeToken already returns false on empty secret.
-        // PDF tokens are NOT single-use consumed (re-downloading one's
-        // own paid PDF is legitimate; see StepHandler).
         const secret = process.env.ABC_JWT_SECRET || process.env.JWT_SECRET || '';
-        if (!verifyChargeToken(data._chargeToken, userId, 'pdf', secret)) {
-          throw new Error('CHARGE_REQUIRED');
-        }
-
-        const ack = String(data.ack || data.ackId || '').replace(/\D/g, '');
-        if (!ack || String(data._chargeToken).split('.')[3] !== 'bdris-apply-pdf-pdf-' + ack + '-' + userId) {
-          throw new Error('CHARGE_REQUIRED');
-        }
+        const ack = this.originalFetcher.keyOf(data.ack || data.ackId);
+        const token = String(data._chargeToken || '');
+        const ref = token.split('.')[3];
+        const paid = verifyChargeToken(token, userId, 'pdf', secret)
+          && ref === 'bdris-apply-pdf-pdf-' + ack + '-' + userId;
+        const prepare = verifyChargeToken(token, userId, 'pdf-prep', secret)
+          && ref === 'bdris-apply-pdf-prep-' + ack + '-' + userId;
+        if (!ack || !(paid || prepare)) return { ok: false, error: 'CHARGE_REQUIRED' };
         const rec = this.originalFetcher.loadRec(ack);
         if (!rec) return { ok: false, error: 'NO_RECORD' };
 
@@ -567,7 +561,7 @@ class BdrisEngineV2 {
           const nav = new BdrisNavigator(session.page);
           const handler = new StepHandler(nav, {
             emit: (ev, msg) => ctx.emit(ev, msg),
-            saveOriginalRecord: (ack, rec) => this.originalFetcher?.saveRec(ack, rec),
+            saveOriginalRecord: (ack, rec) => this.originalFetcher?.saveAndQueue(ack, rec),
             userId: ctx.socket?.abcUser?.id || null,
             // D6: handlers were stateless across steps (new instance
             // per command, never passed singleName/applicantDob), so
@@ -743,7 +737,7 @@ class BdrisEngineV2 {
           const plan = buildPlaywrightFallbackPlan(data || {}, session);
           const handler = new StepHandler(nav, {
             emit: (ev, msg) => ctx.emit(ev, msg),
-            saveOriginalRecord: (ack, rec) => this.originalFetcher?.saveRec(ack, rec),
+            saveOriginalRecord: (ack, rec) => this.originalFetcher?.saveAndQueue(ack, rec),
             userId,
             ...plan.handlerOptions,
           });
@@ -815,7 +809,7 @@ class BdrisEngineV2 {
           // (the v2 bug the legacy handler fixed). A pure-HTTP
           // success has no ackNum/originalRec, so nothing saves.
           if (chainResult && chainResult.httpFallback && chainResult.originalRec && chainResult.ackNum && !chainResult.originalSaved) {
-            try { if (this.originalFetcher) this.originalFetcher.saveRec(chainResult.ackNum, chainResult.originalRec); } catch { /* ঐচ্ছিক */ }
+            try { if (this.originalFetcher) this.originalFetcher.saveAndQueue(chainResult.ackNum, chainResult.originalRec); } catch { /* ঐচ্ছিক */ }
           }
           return chainResult;
         });
@@ -1231,7 +1225,7 @@ class BdrisEngineV2 {
               // so every post-submit FETCH_ORIGINAL died with
               // NO_RECORD. Persist it here, mirroring v1.
               if (result.originalRec && result.ackNum && !result.originalSaved) {
-                try { if (this.originalFetcher) this.originalFetcher.saveRec(result.ackNum, result.originalRec); } catch { /* ঐচ্ছিক */ }
+                try { if (this.originalFetcher) this.originalFetcher.saveAndQueue(result.ackNum, result.originalRec); } catch { /* ঐচ্ছিক */ }
               }
               socket.emit('BOT_STATUS', {
                 status: 'COMPLETED',

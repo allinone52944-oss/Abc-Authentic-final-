@@ -143,3 +143,27 @@ describe('PREMIUM ensureOriginal progress', () => {
     assert.equal(f.activeJobs, 0);
   });
 });
+
+it('queues a saved submission once without requiring a connected browser session', async () => {
+  const { isOriginalPending } = require('../../../../shared/originalsDir');
+  const f = fetcher();
+  let resolveJob;
+  let jobStarted;
+  const started = new Promise(resolve => { jobStarted = resolve; });
+  const wait = new Promise(resolve => { resolveJob = resolve; });
+  let calls = 0;
+  f._runJob = async () => {
+    calls++;
+    jobStarted();
+    await wait;
+    return { ok: false };
+  };
+  assert.equal(f.saveAndQueue(rec.appId, rec), true);
+  assert.equal(f.saveAndQueue(rec.appId, rec), true);
+  assert.equal(isOriginalPending(rec.appId, f.originalsDir), true);
+  await started;
+  assert.equal(calls, 1);
+  resolveJob();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(isOriginalPending(rec.appId, f.originalsDir), false);
+});

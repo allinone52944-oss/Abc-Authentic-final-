@@ -23,6 +23,7 @@ const push = require('../utils/push');
 const telegramNotify = require('../lib/telegramNotify'); // group notifications (2026-11-28)
 const db = require('../db');
 const { storedOriginalAvailable, storedOriginalPath, originalFileKey } = require('../lib/storedOriginal');
+const { isOriginalPending } = require('../../shared/originalsDir');
 // A receipt permits the first download from an owned submission.
 const { verifyPdfChargeToken } = require('../middleware/originalPdfGate');
 const { mintOriginalLink } = require('../lib/originalLink');
@@ -407,7 +408,13 @@ router.get('/applications', requireAuth, async (req, res) => {
        WHERE user_id = $1 AND status = 'submitted' ORDER BY created_at DESC LIMIT 50`,
       [req.user.id]
     );
-    return res.json({ ok: true, applications: r.rows });
+    res.set('Cache-Control', 'private, no-store');
+    const applications = r.rows.map(row => ({
+      ...row,
+      original_pdf_status: storedOriginalAvailable(row.ack_no) ? 'ready'
+        : isOriginalPending(originalFileKey(row.ack_no)) ? 'pending' : 'retry',
+    }));
+    return res.json({ ok: true, applications });
   } catch (e) {
     safeLog('[bdris-apply] applications list error:', e.message);
     return res.status(500).json({ error: 'FAILED' });
@@ -434,6 +441,22 @@ async function findOwnedSubmission(userId, ackNo) {
   return r.rows[0];
 }
 
+// A preparation token is bound to one owned application and cannot unlock a download.
+router.post('/applications/:ackNo/original-prepare', requireAuth, async (req, res) => {
+  try {
+    const ackNo = canonicalAckNo(req.params.ackNo);
+    if (!/^\d{4,20}$/.test(ackNo || '') || !await findOwnedSubmission(req.user.id, ackNo)) {
+      return res.status(404).json({ error: 'NOT_FOUND' });
+    }
+    res.set('Cache-Control', 'private, no-store');
+    const ref = 'bdris-apply-pdf-prep-' + ackNo + '-' + req.user.id;
+    return res.json({ prepareToken: mintChargeToken(req.user.id, 'pdf-prep', ref) });
+  } catch (e) {
+    safeLog('[bdris-apply] prepare original failed:', e.message);
+    return res.status(500).json({ error: 'FAILED' });
+  }
+});
+
 async function originalEntitlement(req) {
   const ackNo = canonicalAckNo(req.params.ackNo || '');
   if (!ackNo) return { status: 400, error: 'MISSING_ACK' };
@@ -442,7 +465,14 @@ async function originalEntitlement(req) {
   if (!owned.original_pdf_available) {
     const ct = req.headers['x-charge-token'] || (req.query && req.query.ct) || null;
     const paid = verifyPdfChargeToken(ct, req.user.id, originalFileKey(ackNo), process.env.JWT_SECRET || '');
-    if (!paid) return { status: 404, error: 'PDF_NOT_AVAILABLE' };
+    if (!paid) {
+      const ref = 'bdris-apply-pdf-pdf-' + ackNo + '-' + req.user.id;
+      const receipt = await db.query(
+        "SELECT 1 FROM transactions WHERE user_id = $1 AND trxid IN ($2, $3) AND status = 'approved' AND amount < 0 LIMIT 1",
+        [req.user.id, ref, ref + ':svc']
+      );
+      if (!receipt.rows.length) return { status: 404, error: 'PDF_NOT_AVAILABLE' };
+    }
   }
   const fp = storedOriginalPath(ackNo);
   if (!fp || !storedOriginalAvailable(ackNo)) return { status: 404, error: 'FILE_MISSING' };
