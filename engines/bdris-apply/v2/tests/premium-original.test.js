@@ -113,11 +113,28 @@ describe('PREMIUM ensureOriginal progress', () => {
     fs.mkdirSync(dir, { recursive: true });
     const buf = Buffer.alloc(9000, 0);
     buf.write('%PDF-1.4 fake', 0);
+    buf.write('%%EOF', buf.length - 5);
     fs.writeFileSync(path.join(dir, 'bdris-original-1234567.pdf'), buf);
     const seen = [];
     const job = await f.ensureOriginal(rec, (s) => seen.push(s));
     assert.equal(job.result.cached, true);
     assert.deepEqual(seen, []);
+  });
+
+  it('keeps waiting after an incomplete PDF and stores the valid result', async () => {
+    const f = fetcher();
+    f.workers = 2;
+    const partial = Buffer.from('%PDF-1.4\n' + 'A'.repeat(8100));
+    const complete = Buffer.concat([partial, Buffer.from('\n%%EOF\n')]);
+    f._workerRun = async (_record, _variants, job, worker) => {
+      if (worker === 1) return { b64: partial.toString('base64'), worker, round: 1 };
+      await new Promise(resolve => setImmediate(resolve));
+      if (job.done) return null;
+      return { b64: complete.toString('base64'), worker, round: 1 };
+    };
+    const job = await f.ensureOriginal(rec);
+    assert.equal(job.result.ok, true);
+    assert.deepEqual(fs.readFileSync(job.result.path), complete);
   });
 
   it('closes a worker stuck on the print page as soon as the job times out', async () => {

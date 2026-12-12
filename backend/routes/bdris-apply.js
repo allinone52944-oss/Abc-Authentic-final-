@@ -166,15 +166,22 @@ router.post('/charge/submit', requireAuth, async (req, res) => {
 });
 
 // POST /api/bdris-apply/charge/pdf
-// Deduct PDF download price before FETCH_ORIGINAL.
+// Deduct the download price after the requested original has been stored.
 router.post('/charge/pdf', requireAuth, async (req, res) => {
   const clientKey = String(req.body?.idempotency_key || '');
   const match = /^pdf-(\d{4,20})$/.exec(clientKey);
   if (!match) return res.status(400).json({ error: 'MISSING_ACK', message: 'আবেদন নম্বর লাগবে।' });
   const ref = 'bdris-apply-pdf-' + clientKey + '-' + req.user.id;
   try {
-    if (!await findOwnedSubmission(req.user.id, match[1])) {
+    const owned = await findOwnedSubmission(req.user.id, match[1]);
+    if (!owned) {
       return res.status(404).json({ error: 'NOT_FOUND', message: 'আপনার আবেদনটি পাওয়া যায়নি।' });
+    }
+    if (!storedOriginalAvailable(match[1])) {
+      return res.status(409).json({ error: 'FILE_MISSING', message: 'আসল PDF এখনও প্রস্তুত হয়নি।' });
+    }
+    if (owned.original_pdf_available) {
+      return res.json({ ok: true, charged: 0, alreadyCharged: true, chargeToken: mintChargeToken(req.user.id, 'pdf', ref) });
     }
     const price = await getPdfPrice();
     if (price <= 0) {
@@ -462,6 +469,8 @@ async function originalEntitlement(req) {
   if (!ackNo) return { status: 400, error: 'MISSING_ACK' };
   const owned = await findOwnedSubmission(req.user.id, ackNo);
   if (!owned) return { status: 404, error: 'NOT_FOUND' };
+  const fp = storedOriginalPath(ackNo);
+  if (!fp || !storedOriginalAvailable(ackNo)) return { status: 404, error: 'FILE_MISSING' };
   if (!owned.original_pdf_available) {
     const ct = req.headers['x-charge-token'] || (req.query && req.query.ct) || null;
     const paid = verifyPdfChargeToken(ct, req.user.id, originalFileKey(ackNo), process.env.JWT_SECRET || '');
@@ -474,8 +483,6 @@ async function originalEntitlement(req) {
       if (!receipt.rows.length) return { status: 404, error: 'PDF_NOT_AVAILABLE' };
     }
   }
-  const fp = storedOriginalPath(ackNo);
-  if (!fp || !storedOriginalAvailable(ackNo)) return { status: 404, error: 'FILE_MISSING' };
   return { ackNo, fp };
 }
 

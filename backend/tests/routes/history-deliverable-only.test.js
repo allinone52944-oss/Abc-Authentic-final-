@@ -246,24 +246,24 @@ describe('GET /api/history — deliverable PDF only (R1 follow-up)', () => {
   // Past-applications list (2026-11-07): a filed BDRIS application
   // whose stored original is retrievable gets a real download link
   // in History; without the file on disk it stays text-only.
-  test('(e) BDRIS filing with a stored original → documents carries the owner-only download link', async () => {
+  test.each([[true, false], [false, true], [false, false]])(
+    'checks the stored copy with availability flag %s and existing payment %s', async (flagged, paid) => {
     const KEY = '265530312';
     const FP = path.join(ORIGINALS, 'bdris-original-' + KEY + '.pdf');
-    fs.writeFileSync(FP, '%PDF-1.4\n' + 'A'.repeat(8100));
+    fs.writeFileSync(FP, '%PDF-1.4\n' + 'A'.repeat(8100) + '\n%%EOF\n');
     try {
       db.__routeQuery([
         ['FROM bdris_applications', { rows: [
-          { id: 'b1', ack_no: KEY, applicant_name: 'টেস্ট', created_at: '2026-10-21T10:00:00Z', original_pdf_available: true },
+          { id: 'b1', ack_no: KEY, applicant_name: 'টেস্ট', created_at: '2026-10-21T10:00:00Z', original_pdf_available: flagged, original_pdf_paid: paid },
         ] }],
       ]);
       const r = await asUser(request(app()).get('/api/history')).expect(200);
       expect(r.body.items).toHaveLength(1);
       expect(r.body.items[0].kind).toBe('bdris');
-      expect(r.body.items[0].documents).toHaveLength(1);
-      expect(r.body.items[0].documents[0]).toMatchObject({
+      expect(r.body.items[0].documents).toEqual(flagged || paid ? [expect.objectContaining({
         filename: 'bdris-original-' + KEY + '.pdf',
         url: '/api/bdris-apply/applications/' + KEY + '/original',
-      });
+      })] : []);
     } finally {
       try { fs.unlinkSync(FP); } catch {}
     }

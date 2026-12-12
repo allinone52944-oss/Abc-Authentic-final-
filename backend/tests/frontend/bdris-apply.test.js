@@ -236,18 +236,13 @@ describe('double-charge fix (2026-10-25)', () => {
     expect(html).toMatch(/S\._submitTok = tok; S\._submitTokAt = Date\.now\(\)/);
   });
 
-  test('PDF charge uses a stable key per ack and caches the token per ack', () => {
-    // MONEY/PDF (B8): the key is now the canonical digits-only key —
-    // the old raw 'pdf-' + ackNo shape let the same PDF charge twice
-    // via different key shapes. Caching per canonical key is unchanged.
-    expect(html).toMatch(/var pdfKey = pdfChargeKey\(ackNo\);/);
-    expect(html).toMatch(/S\._pdfTok\[pdfKey\] = \{ tok: tok, at: Date\.now\(\) \}/);
+  test('PDF charging uses a canonical key and caches the receipt per application', () => {
+    expect(html).toContain('const key = pdfChargeKey(canon);');
+    expect(html).toContain('S._pdfTok[key] = { tok: token, at: Date.now() };');
   });
 
-  test('FETCH_ORIGINAL with an existing token is NOT charged again by the shim', () => {
-    expect(html).toMatch(/if \(args\[0\] && typeof args\[0\] === 'object' && args\[0\]\._chargeToken\)/);
-    // MONEY/PDF (B8): the no-token path charges the canonical key.
-    expect(html).toMatch(/charge\('pdf', pdfKey\)/);
+  test('FETCH_ORIGINAL carries the server-issued preparation token', () => {
+    expect(html).toContain("socket.emit('FETCH_ORIGINAL', { ack: canon, _chargeToken: preparation.prepareToken });");
   });
 
   test('draft save remembers the submit key and draft open restores it', () => {
@@ -532,7 +527,7 @@ describe('Bengali-digit mobile numbers (live error 2026-10-26)', () => {
 describe('Debug-2 (2026-10-26): original-PDF record type, chain uiStep, charge-failure recovery', () => {
   test('showDone treats COMPLETED.original as a URL only when it is a string (v2 sends a record object, v1 sent a URL)', () => {
     expect(html).toMatch(/const origUrl = \(typeof d\.original === 'string'/);
-    expect(html).toMatch(/downloadOriginal\(origUrl, no\)/);
+    expect(html).toMatch(/paintOriginalButton\(pendingOriginalButton, origUrl \? 'ready' : 'pending'\)/);
     expect(html).not.toMatch(/downloadOriginal\(d\.original, no\)/);
   });
 
@@ -576,7 +571,7 @@ describe('ALL-BUGS cycle (2026-10-30): OTP view, real errors, PDF path, step-1, 
 
   test('(d) original-PDF retries wait for a connection and surface server failures', () => {
     expect(html).toContain("if (!socket.connected)");
-    expect(html).toContain('armHomeOrigWatch(b, canon');
+    expect(html).toContain('armHomeOrigWatch(canon, request)');
     expect(html).toContain("JOB_TIMEOUT: 'সরকারি সাইট থেকে সময়ের মধ্যে আসল PDF পাওয়া যায়নি।'");
   });
 
@@ -1142,7 +1137,7 @@ describe('audit #78 — DONE page: one driven path for the original PDF', () => 
   test('the DONE PDF button follows server status without emitting an automatic fetch', () => {
     const start = html.indexOf("const pendingOriginalButton = $('akOrigPend');");
     const view = html.slice(start, html.indexOf('setBtns([', start));
-    expect(view).toContain("paintOriginalButton(pendingOriginalButton, 'pending')");
+    expect(view).toContain("paintOriginalButton(pendingOriginalButton, origUrl ? 'ready' : 'pending')");
     expect(view).toContain('pollOriginalStatuses();');
     expect(view).not.toContain('socket.emit');
     expect(view).not.toContain("charge('pdf'");
@@ -1224,7 +1219,7 @@ describe('audit #83 — WhatsApp help on the filing page', () => {
     // typed BDRIS username is not sent to support — the message
     // names the page, like order-status names the order.
     expect(page).toContain('জন্ম নিবন্ধন আবেদন পাতা থেকে সাহায্য চাই');
-    const init = page.slice(page.indexOf('wrapSocketEmit();'));
+    const init = page.slice(page.lastIndexOf('wrapEmitStep();'));
     expect(init.indexOf('setupWhatsApp();')).toBeLessThan(init.indexOf('showPrices();'));
   });
 

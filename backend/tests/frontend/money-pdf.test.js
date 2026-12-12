@@ -180,15 +180,15 @@ describe('home original-PDF wiring (A14/B8/C14)', () => {
 
   test('home watchdog is bounded with an honest failure state', () => {
     const src = extractFn(html, 'armHomeOrigWatch');
-    expect(src).toMatch(/setTimeout\(\(\) => \{[\s\S]*?120000/);
-    expect(src).toMatch(/S\._origDone/);
+    expect(src).toMatch(/setTimeout\(\(\) => \{[\s\S]*?360000/);
+    expect(src).toMatch(/originalRequests\.get\(canon\) !== request/);
     expect(src).toMatch(/আসল PDF আসেনি/);
-    expect(src).toContain('Date.now() < until');
+    expect(src).toContain('originalRequests.delete(canon)');
   });
 
   test('ORIGINAL_PDF outcome resets matching home buttons', () => {
     expect(html).toContain("els('[data-orig], [data-srvorig], [data-done-orig]')");
-    expect(html).toContain("paintOriginalButton(x, u ? 'ready' : 'retry');");
+    expect(html).toContain("originalButtonKey(button) === ono");
   });
 });
 
@@ -207,13 +207,8 @@ describe('delete handlers honesty (B7)', () => {
 });
 
 describe('DONE direct path + download gate (B10)', () => {
-  test('akOrig charges before downloading (no bare static download)', () => {
-    const m = html.match(/const og = \$\('akOrig'\); if \(og\) og\.onclick = async \(\) => \{([\s\S]*?)\n  \};/);
-    expect(m).not.toBeNull();
-    expect(m[1]).toMatch(/pdfChargeKey\(no\)/);
-    expect(m[1]).toMatch(/await charge\('pdf', key\)/);
-    expect(m[1]).toMatch(/downloadOriginal\(origUrl, no\)/);
-    expect(m[1].indexOf("charge('pdf'")).toBeLessThan(m[1].indexOf('downloadOriginal'));
+  test('DONE uses the same stored-file and entitlement checks as recent applications', () => {
+    expect(html).toContain('pendingOriginalButton.onclick = () => fetchHomeOriginal(pendingOriginalButton, no)');
   });
 
   test('downloadOriginal fetches with JWT + charge token, never a bare anchor', () => {
@@ -243,7 +238,7 @@ describe('server-record key agreement (B6)', () => {
     expect(src).toMatch(/ack_no: canonicalAck\(a\.no\)/);
   });
 
-  test('socket FETCH_ORIGINAL path uses the canonical charge key', () => {
-    expect(html).toMatch(/var pdfKey = pdfChargeKey\(ackNo\);/);
+  test('stored PDF download uses the canonical charge key', () => {
+    expect(extractFn(html, 'downloadOriginal')).toContain('pdfChargeKey(canon)');
   });
 });

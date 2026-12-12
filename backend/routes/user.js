@@ -902,8 +902,16 @@ router.get('/history', async (req, res) => {
       // is findable in History too (submitted only; failures stay
       // admin-side, as in the applications list).
       !scoped || engine === 'bdris-apply' ? db.query(
-        `SELECT id, ack_no, applicant_name, created_at, original_pdf_available
-         FROM bdris_applications
+        `SELECT id, ack_no, applicant_name, created_at, original_pdf_available,
+                EXISTS (
+                  SELECT 1 FROM transactions t
+                  WHERE t.user_id = a.user_id AND t.status = 'approved' AND t.amount < 0
+                    AND t.trxid IN (
+                      'bdris-apply-pdf-pdf-' || regexp_replace(a.ack_no, '[^0-9]', '', 'g') || '-' || a.user_id::text,
+                      'bdris-apply-pdf-pdf-' || regexp_replace(a.ack_no, '[^0-9]', '', 'g') || '-' || a.user_id::text || ':svc'
+                    )
+                ) AS original_pdf_paid
+         FROM bdris_applications a
          WHERE user_id = $1 AND status = 'submitted'
          ORDER BY created_at DESC LIMIT 100`, [uid]) : noRows,
     ]);
@@ -962,7 +970,7 @@ router.get('/history', async (req, res) => {
     // When the copy is not retrievable the row stays as text-only
     // with the filing-page link (R1 follow-up #2: no fake link).
     for (const a of bdrisApps.rows) {
-      const origDoc = a.original_pdf_available ? bdrisOriginalDoc(a.ack_no) : null;
+      const origDoc = a.original_pdf_available || a.original_pdf_paid ? bdrisOriginalDoc(a.ack_no) : null;
       items.push({
         kind: 'bdris', id: a.id,
         title: 'জন্ম নিবন্ধন আবেদন' +
@@ -971,7 +979,7 @@ router.get('/history', async (req, res) => {
         created_at: a.created_at, documents: origDoc ? [origDoc] : [],
         ...(scoped && { subject_name: a.applicant_name, status: 'submitted' }),
         link: '/bdris-apply.html',
-        original_pdf_available: !!a.original_pdf_available,
+        original_pdf_available: !!a.original_pdf_available || !!origDoc,
       });
     }
     for (const j of engineJobs.rows) {

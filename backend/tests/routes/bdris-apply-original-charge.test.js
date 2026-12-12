@@ -17,7 +17,7 @@ process.env.BDRIS_ORIGINALS_DIR = ORIGINALS;
 
 const KEY = '266392130';
 const FN = 'bdris-original-' + KEY + '.pdf';
-const PDF = '%PDF-1.4\n' + 'A'.repeat(8100);
+const PDF = '%PDF-1.4\n' + 'A'.repeat(8100) + '\n%%EOF\n';
 
 function app() {
   const a = express();

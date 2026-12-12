@@ -14,17 +14,9 @@
 // entitlement check stays in the route / gate.
 'use strict';
 
-const fs = require('fs');
 const path = require('path');
-
-// PREIUM-PRIVATE (2026-11-13): the store lives outside the web root and
-// the rule is shared with the engine (shared/originalsDir) — a copy
-// written into frontend/ was downloadable by URL without any check.
 const { originalsDir: sharedOriginalsDir } = require('../../shared/originalsDir');
-
-// Mirror of the engine OriginalFetcher MIN_PDF_BYTES (8000): a
-// file at/below that is not a real fetched PDF (truncated write).
-const MIN_ORIGINAL_BYTES = 8000;
+const { MIN_ORIGINAL_BYTES, storedForm1Size } = require('../../shared/form1Pdf');
 
 function originalsDir() {
   return sharedOriginalsDir();
@@ -56,16 +48,7 @@ function storedOriginalPath(ackNo) {
 // only offered when the file is actually there — no fake link).
 function storedOriginalAvailable(ackNo) {
   const fp = storedOriginalPath(ackNo);
-  if (!fp) return false;
-  try {
-    const st = fs.statSync(fp);
-    if (st.size <= MIN_ORIGINAL_BYTES) return false;
-    const fd = fs.openSync(fp, 'r');
-    const h = Buffer.alloc(4);
-    fs.readSync(fd, h, 0, 4, 0);
-    fs.closeSync(fd);
-    return h[0] === 37 && h[1] === 80 && h[2] === 68 && h[3] === 70; // %PDF
-  } catch { return false; }
+  return !!fp && storedForm1Size(fp) > 0;
 }
 
 // The History documents entry for a stored original, or null when

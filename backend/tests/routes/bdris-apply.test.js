@@ -20,7 +20,7 @@ const push = require('../../utils/push');
 const storedOriginal = require('../../lib/storedOriginal');
 const { signApplication } = require('../../../shared/bdrisApplicationProof');
 const { loadAddresses } = require('../../../shared/bdrisAddressBook');
-const pdfChargeKey = 'pdf-123456789';
+const pdfChargeKey = 'pdf-723456789';
 const owner = ['SELECT original_pdf_available FROM bdris_applications', { rows: [{ original_pdf_available: false }] }];
 
 // PREIUM-PRIVATE (2026-11-13): stored originals live outside the web
@@ -28,6 +28,8 @@ const owner = ['SELECT original_pdf_available FROM bdris_applications', { rows: 
 const os = require('os');
 const ORIGINALS = fs.mkdtempSync(path.join(os.tmpdir(), 'orig-route-'));
 process.env.BDRIS_ORIGINALS_DIR = ORIGINALS;
+const chargePdfPath = path.join(ORIGINALS, 'bdris-original-' + pdfChargeKey.slice(4) + '.pdf');
+const completePdf = '%PDF-1.4\n' + 'A'.repeat(8100) + '\n%%EOF\n';
 
 function app() {
   const a = express();
@@ -38,7 +40,12 @@ function app() {
 const token = () => auth.signAccess({ id: 'u1', role: 'user' });
 const withUser = (req) => req.set('Authorization', 'Bearer ' + token());
 
-beforeEach(() => { db.__reset(); push.notifyAdmins.mockClear(); push.notifyUser.mockClear(); });
+beforeEach(() => {
+  db.__reset();
+  push.notifyAdmins.mockClear();
+  push.notifyUser.mockClear();
+  fs.writeFileSync(chargePdfPath, completePdf);
+});
 
 // Charging now goes through lib/serviceCredits.payForService inside a
 // transaction: it needs the service id row and the locked user balance
@@ -194,6 +201,23 @@ describe('POST /api/bdris-apply/charge/pdf', () => {
     const r = await withUser(request(app()).post('/api/bdris-apply/charge/pdf'))
       .send({ idempotency_key: pdfChargeKey }).expect(402);
     expect(r.body.error).toBe('INSUFFICIENT_BALANCE');
+  });
+
+  test('an incomplete saved file prevents the PDF charge', async () => {
+    fs.writeFileSync(chargePdfPath, completePdf.split('%%EOF')[0]);
+    db.__routeQuery(priceHandlers(50));
+    const r = await withUser(request(app()).post('/api/bdris-apply/charge/pdf'))
+      .send({ idempotency_key: pdfChargeKey }).expect(409);
+    expect(r.body.error).toBe('FILE_MISSING');
+    expect(walletRefOfLastCharge()).toBeNull();
+  });
+
+  test('an already available original never charges again', async () => {
+    db.__routeQuery([[owner[0], { rows: [{ original_pdf_available: true }] }]]);
+    const r = await withUser(request(app()).post('/api/bdris-apply/charge/pdf'))
+      .send({ idempotency_key: pdfChargeKey }).expect(200);
+    expect(r.body).toMatchObject({ ok: true, charged: 0, alreadyCharged: true });
+    expect(walletRefOfLastCharge()).toBeNull();
   });
 
   test('no owned application prevents the PDF charge', async () => {
@@ -430,7 +454,7 @@ describe('GET /api/bdris-apply/applications/:ackNo/original — stored original 
   const KEY = '999000111';
   const FN = 'bdris-original-' + KEY + '.pdf';
   const FP = path.join(ORIGINALS, FN);
-  const PDF = '%PDF-1.4\n' + 'A'.repeat(8100); // over the 8000-byte real-PDF floor
+  const PDF = '%PDF-1.4\n' + 'A'.repeat(8100) + '\n%%EOF\n'; // over the 8000-byte real-PDF floor
   beforeEach(() => { fs.writeFileSync(FP, PDF); });
   afterEach(() => { try { fs.unlinkSync(FP); } catch {} });
 
@@ -561,7 +585,7 @@ describe('background Form-1 availability', () => {
 
   test('a stored background copy is ready but only the previous receipt can unlock a free download', async () => {
     const filename = path.join(ORIGINALS, 'bdris-original-' + key + '.pdf');
-    fs.writeFileSync(filename, Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(9000)]));
+    fs.writeFileSync(filename, Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(9000), Buffer.from('\n%%EOF\n')]));
     try {
       const a = app();
       db.__routeQuery([['SELECT id, ack_no', { rows: [{ ack_no: key }] }], owner]);

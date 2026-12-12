@@ -33,6 +33,8 @@ const {
   markOriginalPending, clearOriginalPending, pendingOriginalKeys,
 } = require('../../../../shared/originalsDir');
 
+const { isCompleteForm1Pdf, storedForm1Size } = require('../../../../shared/form1Pdf');
+
 const SITE = 'https://bdris.gov.bd';
 
 // v1-এর default ছিল 150s; v2-তে ৫ মিনিট (task requirement + hanging-bug fix)
@@ -42,7 +44,6 @@ const DEFAULT_CAND_CAP = 24;
 const DEFAULT_ROUNDS_PER_WORKER = 3;
 // শেষ হওয়া job কতক্ষণ status-এর জন্য থাকবে, তারপর Map থেকে মুছে যাবে
 const DEFAULT_JOB_TTL_MS = 30 * 60 * 1000;
-const MIN_PDF_BYTES = 8000;
 
 // PREMIUM-PROGRESS (2026-10-28): ফেচের লাইভ ধাপ — শুধু ধাপের নাম +
 // দেখানোর লেখা; কোনো ব্যক্তিগত তথ্য (নম্বর/নাম/ফোন) কখনো এতে যায় না।
@@ -167,19 +168,8 @@ class OriginalFetcher {
     const key = this.keyOf(appId);
     if (!key) return null;
     const f = path.join(this.originalsDir, 'bdris-original-' + key + '.pdf');
-    try {
-      const st = fs.statSync(f);
-      if (st.size > MIN_PDF_BYTES) {
-        const fd = fs.openSync(f, 'r');
-        const h = Buffer.alloc(4);
-        fs.readSync(fd, h, 0, 4, 0);
-        fs.closeSync(fd);
-        if (h[0] === 37 && h[1] === 80 && h[2] === 68 && h[3] === 70) { // %PDF
-          return { ok: true, url: '/bdris-original-' + key + '.pdf', path: f, bytes: st.size, cached: true };
-        }
-      }
-    } catch { /* নেই */ }
-    return null;
+    const bytes = storedForm1Size(f);
+    return bytes ? { ok: true, url: '/bdris-original-' + key + '.pdf', path: f, bytes, cached: true } : null;
   }
 
   // ── job status (v1 originalStatus-এর সমতুল্য) ──
@@ -436,11 +426,6 @@ class OriginalFetcher {
     return null;
   }
 
-  _validPdf(buf) {
-    return buf && buf.length > MIN_PDF_BYTES
-      && buf[0] === 37 && buf[1] === 80 && buf[2] === 68 && buf[3] === 70;
-  }
-
   async _workerRun(rec, variants, job, wid, deadline) {
     const { page, close } = await this._newWorkerPage(job.abortController.signal);
     try {
@@ -501,21 +486,26 @@ class OriginalFetcher {
     if (!variants.length) variants.push('');
     this.activeJobs++;
     try {
-      const results = [];
       const workers = [];
       for (let w = 0; w < this.workers; w++) {
         workers.push(
           this._workerRun(rec, variants, job, w + 1, deadline)
-            .then((r) => { if (r && r.b64) job.done = true; results.push(r); return r; })
+            .then(result => {
+              if (!result?.b64) return null;
+              const pdf = Buffer.from(result.b64, 'base64');
+              if (!isCompleteForm1Pdf(pdf)) return null;
+              job.done = true;
+              return { ...result, pdf };
+            })
             .catch(() => null)
         );
       }
-      await Promise.all(workers);
+      const results = await Promise.all(workers);
       if (job.abortController.signal.aborted) return { ok: false };
-      const hit = results.find((r) => r && r.b64 && this._validPdf(Buffer.from(r.b64, 'base64')));
+      const hit = results.find(Boolean);
       if (hit) {
         this._progress(job, 'pdf');
-        const buf = Buffer.from(hit.b64, 'base64');
+        const buf = hit.pdf;
         const file = 'bdris-original-' + this.keyOf(rec.appId) + '.pdf';
         const target = path.join(this.originalsDir, file);
         const temp = target + '.' + randomUUID() + '.tmp';

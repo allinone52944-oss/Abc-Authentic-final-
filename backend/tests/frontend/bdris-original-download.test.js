@@ -43,7 +43,7 @@ test('a stored entitled copy opens directly without a charge request', async () 
 });
 test('an unpaid stored copy can proceed to the home charge flow without exposing a link', async () => {
  const x = setup({ ok: false, status: 404, body: { error: 'PDF_NOT_AVAILABLE' } }, false);
- expect(await x.c.downloadOriginal('stored', '123456789', { checkStoredEntitlement: true })).toBe('missing');
+ expect(await x.c.downloadOriginal('stored', '123456789', { checkStoredEntitlement: true })).toBe('unpaid');
  expect(x.calls).toHaveLength(1);
  expect(x.links).toHaveLength(0);
 });
@@ -58,7 +58,7 @@ test('pending, ready and retry are distinguished per application', () => {
   const failed = { dataset: { srvorig: '789012345' } };
   const c = { S: {}, canonicalAck: s => s || '', els: () => [local, stored, failed] };
   vm.createContext(c);
-  vm.runInContext(source('paintOriginalButton') + source('applyOriginalStatuses'), c);
+  vm.runInContext('const originalRequests = new Map();' + source('paintOriginalButton') + source('originalButtonKey') + source('applyOriginalStatuses'), c);
   expect(c.applyOriginalStatuses([
     { ack_no: '123456789', original_pdf_status: 'pending' },
     { ack_no: '456789012', original_pdf_status: 'ready' },
@@ -66,4 +66,45 @@ test('pending, ready and retry are distinguished per application', () => {
   ])).toBe(true);
   expect([local.disabled, stored.disabled, failed.disabled]).toEqual([true, false, false]);
   expect([local, stored, failed].map(b => b.dataset.form1Status)).toEqual(['pending', 'ready', 'retry']);
+});
+
+test('retry preparation for a stale ready label does not request a charge', async () => {
+  const button = { dataset: { form1Status: 'ready' } };
+  const downloadOriginal = jest.fn().mockResolvedValue('missing');
+  const fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ prepareToken: 'prepare-only' }) });
+  const c = {
+    downloadOriginal, fetch, AbortSignal, canonicalAck: ack => ack, pdfChargeKey: ack => 'pdf-' + ack,
+    curAccessToken: () => 'fixture-session', socket: { connected: true, emit: jest.fn() },
+    armHomeOrigWatch() {}, pollOriginalStatuses() {}, note() {},
+  };
+  vm.createContext(c);
+  vm.runInContext('const originalRequests = new Map();' + source('paintOriginalButton') + source('fetchHomeOriginal'), c);
+  await c.fetchHomeOriginal(button, '123456789');
+  expect(downloadOriginal).toHaveBeenCalledTimes(1);
+  expect(downloadOriginal).toHaveBeenCalledWith('stored', '123456789', { checkStoredEntitlement: true });
+  expect(fetch).toHaveBeenCalledWith('/api/bdris-apply/applications/123456789/original-prepare', expect.objectContaining({ method: 'POST' }));
+  expect(c.socket.emit).toHaveBeenCalledWith('FETCH_ORIGINAL', { ack: '123456789', _chargeToken: 'prepare-only' });
+  expect(button.dataset.form1Status).toBe('pending');
+});
+
+test('polling settles one application at a time when socket results are lost', () => {
+  const first = { dataset: { orig: '123456789' } };
+  const second = { dataset: { srvorig: '456789012' } };
+  const c = { canonicalAck: ack => ack, els: () => [first, second] };
+  vm.createContext(c);
+  vm.runInContext(
+    'const originalRequests = new Map([["123456789", {}], ["456789012", {}]]);'
+    + source('paintOriginalButton') + source('originalButtonKey') + source('applyOriginalStatuses'), c,
+  );
+  expect(c.applyOriginalStatuses([
+    { ack_no: '123456789', original_pdf_status: 'ready' },
+    { ack_no: '456789012', original_pdf_status: 'pending' },
+  ])).toBe(true);
+  expect(first.dataset.form1Status).toBe('ready');
+  expect(second.dataset.form1Status).toBe('pending');
+  expect(c.applyOriginalStatuses([
+    { ack_no: '123456789', original_pdf_status: 'ready' },
+    { ack_no: '456789012', original_pdf_status: 'retry' },
+  ])).toBe(false);
+  expect(second.dataset.form1Status).toBe('retry');
 });

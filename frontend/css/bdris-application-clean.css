@@ -133,6 +133,7 @@
   height: 42px;
   background: var(--layout-soft);
 }
+.page-bdris-apply #recentSec .draft-card :is(.dt,.ds) { overflow-wrap: anywhere; }
 .page-bdris-apply #recentSec .draft-card .dt { line-height: 1.45; }
 .page-bdris-apply #recentSec .draft-card .ds { margin-top: 3px; line-height: 1.6; }
 .page-bdris-apply #recentSec .draft-card .da {
@@ -160,6 +161,12 @@
   border: 1px solid var(--layout-line);
 }
 .page-bdris-apply #recentSec .draft-card .da :is([data-orig],[data-srvorig]) { width: 198px; }
+.page-bdris-apply #recentSec .da :is([data-orig],[data-srvorig])[data-form1-status="ready"],
+.page-bdris-apply .done-result #akOrigPend[data-form1-status="ready"]:not(:disabled) {
+  background: #12664f;
+  color: #fff;
+  border: 1px solid #12664f;
+}
 .page-bdris-apply #recentSec .da :is([data-orig],[data-srvorig])[data-form1-status="pending"],
 .page-bdris-apply .done-result #akOrigPend[data-form1-status="pending"] {
   color: #34465a;
@@ -174,7 +181,7 @@
   background: #fff4e2;
   border: 1px solid #dbbd8f;
 }
-.page-bdris-apply #recentSec .da .btn:focus-visible {
+.page-bdris-apply :is(#recentSec,.done-result) .btn:focus-visible {
   outline: 2px solid var(--layout-emerald);
   outline-offset: 2px;
 }

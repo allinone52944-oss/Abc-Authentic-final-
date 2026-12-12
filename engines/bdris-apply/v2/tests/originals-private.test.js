@@ -30,7 +30,7 @@ describe('OriginalFetcher private store', () => {
 
   it('honours an explicit private dir and reads a cached copy from it', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orig-private-'));
-    const buf = Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000)]);
+    const buf = Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000), Buffer.from('\n%%EOF\n')]);
     fs.writeFileSync(path.join(dir, 'bdris-original-445566.pdf'), buf);
     const f = new OriginalFetcher({ browserManager: fakeBM, originalsDir: dir, log: () => {} });
     const hit = f.cachedOriginal('445566');
@@ -47,7 +47,7 @@ describe('OriginalFetcher private store', () => {
       browserManager: fakeBM, originalsDir: dir, archiveDir: path.join(root, 'archive'),
       workers: 1, log: () => {},
     });
-    const buf = Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000)]);
+    const buf = Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000), Buffer.from('\n%%EOF\n')]);
     f._workerRun = async () => ({ b64: buf.toString('base64') });
     const { result: hit } = await f.ensureOriginal({ appId: '445566' });
     assert.strictEqual(hit.path, path.join(dir, 'bdris-original-445566.pdf'));
@@ -67,7 +67,7 @@ describe('OriginalFetcher private store', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orig-notweb-'));
     process.env.BDRIS_ORIGINALS_DIR = dir;
     const fake = path.join(WEB_ROOT, 'bdris-original-777888999.pdf');
-    fs.writeFileSync(fake, Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000)]));
+    fs.writeFileSync(fake, Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000), Buffer.from('\n%%EOF\n')]));
     try {
       const f = new OriginalFetcher({ browserManager: fakeBM, log: () => {} });
       assert.strictEqual(f.cachedOriginal('777888999'), null);

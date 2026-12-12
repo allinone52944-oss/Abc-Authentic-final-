@@ -53,7 +53,7 @@ describe('storedOriginal reads the private store, not the web root', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orig-read-'));
     process.env.BDRIS_ORIGINALS_DIR = dir;
     const KEY = '266392130';
-    const PDF = '%PDF-1.4\n' + 'A'.repeat(8100);
+    const PDF = '%PDF-1.4\n' + 'A'.repeat(8100) + '\n%%EOF\n';
     // a real copy in the private store
     fs.writeFileSync(path.join(dir, 'bdris-original-' + KEY + '.pdf'), PDF);
     expect(stored.storedOriginalAvailable(KEY)).toBe(true);
@@ -69,11 +69,24 @@ describe('storedOriginal reads the private store, not the web root', () => {
     }
   });
 
+  test('an incomplete PDF cannot be marked ready or linked from History', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orig-partial-'));
+    process.env.BDRIS_ORIGINALS_DIR = dir;
+    const key = '265775264';
+    try {
+      fs.writeFileSync(path.join(dir, 'bdris-original-' + key + '.pdf'), '%PDF-1.4\n' + 'A'.repeat(8100));
+      expect(stored.storedOriginalAvailable(key)).toBe(false);
+      expect(stored.bdrisOriginalDoc(key)).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('the History link points at the owner-only route, never a bare file', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orig-doc-'));
     process.env.BDRIS_ORIGINALS_DIR = dir;
     const KEY = '265775264';
-    fs.writeFileSync(path.join(dir, 'bdris-original-' + KEY + '.pdf'), '%PDF-1.4\n' + 'A'.repeat(8100));
+    fs.writeFileSync(path.join(dir, 'bdris-original-' + KEY + '.pdf'), '%PDF-1.4\n' + 'A'.repeat(8100) + '\n%%EOF\n');
     const doc = stored.bdrisOriginalDoc(KEY);
     expect(doc.url).toBe('/api/bdris-apply/applications/' + KEY + '/original');
     expect(doc.url).not.toContain('bdris-original-');

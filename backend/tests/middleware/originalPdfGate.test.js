@@ -29,7 +29,7 @@ process.env.BDRIS_ORIGINALS_DIR = ORIGINALS;
 
 const KEY = '1234567';
 const FN = 'bdris-original-' + KEY + '.pdf';
-const PDF = '%PDF-1.4\n' + 'A'.repeat(8100); // over the 8000-byte real-PDF floor
+const PDF = '%PDF-1.4\n' + 'A'.repeat(8100) + '\n%%EOF\n'; // over the 8000-byte real-PDF floor
 
 function app() {
   const a = express();

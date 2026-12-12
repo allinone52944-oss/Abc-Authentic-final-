@@ -143,7 +143,7 @@ describe('OriginalFetcher (no browser)', () => {
 
   it('cachedOriginal validates %PDF header and size', () => {
     const dir = tmpDir();
-    const buf = Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000)]);
+    const buf = Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000), Buffer.from('\n%%EOF\n')]);
     fs.writeFileSync(path.join(dir, 'bdris-original-999.pdf'), buf);
     fs.writeFileSync(path.join(dir, 'bdris-original-111.pdf'), Buffer.from('tiny'));
     const f = new OriginalFetcher({ browserManager: fakeBM, originalsDir: dir, log: () => {} });
@@ -157,7 +157,7 @@ describe('OriginalFetcher (no browser)', () => {
 
   it('ensureOriginal returns cached result without browser', async () => {
     const dir = tmpDir();
-    const buf = Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000)]);
+    const buf = Buffer.concat([Buffer.from('%PDF-1.4 test'), Buffer.alloc(9000), Buffer.from('\n%%EOF\n')]);
     fs.writeFileSync(path.join(dir, 'bdris-original-777.pdf'), buf);
     const f = new OriginalFetcher({ browserManager: fakeBM, originalsDir: dir, log: () => {} });
     const job = await f.ensureOriginal({ appId: '777' });
