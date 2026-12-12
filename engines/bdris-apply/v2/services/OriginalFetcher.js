@@ -39,7 +39,7 @@ const SITE = 'https://bdris.gov.bd';
 
 // v1-এর default ছিল 150s; v2-তে ৫ মিনিট (task requirement + hanging-bug fix)
 const DEFAULT_JOB_TIMEOUT_MS = 5 * 60 * 1000;
-const DEFAULT_WORKERS = 4;
+const DEFAULT_WORKERS = 1;
 const DEFAULT_CAND_CAP = 24;
 const DEFAULT_ROUNDS_PER_WORKER = 3;
 // শেষ হওয়া job কতক্ষণ status-এর জন্য থাকবে, তারপর Map থেকে মুছে যাবে
@@ -387,19 +387,52 @@ class OriginalFetcher {
   }
 
   async _openPrintForm(page) {
-    // Follow the public birth-print link. The birth and death menus
-    // link to the same URL, so select by label before opening its menu.
-    await page.goto(SITE, { waitUntil: 'commit', timeout: 25000 });
-    const printLink = page.locator('a[href="/application/print"]')
-      .filter({ hasText: /জন্ম\s+নিবন্ধন\s+আবেদন.*প্রিন্ট/ }).first();
-    await printLink.waitFor({ state: 'attached', timeout: 15000 });
-    if (!await printLink.isVisible()) {
-      const menu = page.locator('.navbar-collapse .dropdown.yamm-fw > a[href="/br/application"]').first();
-      await menu.hover({ timeout: 8000 });
+    let accessError;
+    let browserCheck = false;
+    const recordResponse = response => {
+      const request = response.request();
+      if (!request.isNavigationRequest()) return;
+      try {
+        if (request.frame() !== page.mainFrame()) return;
+      } catch {
+        return;
+      }
+      const url = new URL(response.url());
+      if (url.origin !== SITE) return;
+      if (response.status() === 429) accessError = 'UPSTREAM_RATE_LIMITED';
+      if (response.status() === 403) accessError = 'UPSTREAM_BROWSER_CHECK';
+      browserCheck = /^\/TSPD(?:\/|$)/i.test(url.pathname);
+    };
+    const checkAccess = (afterFailure = false) => {
+      const code = accessError || (afterFailure && browserCheck ? 'UPSTREAM_BROWSER_CHECK' : null);
+      if (code) throw Object.assign(new Error(code), { code });
+    };
+    page.on('response', recordResponse);
+    try {
+      // The birth and death menus share a URL. Pick the birth link by label.
+      await page.goto(SITE, { waitUntil: 'commit', timeout: 25000 });
+      checkAccess();
+      const printLink = page.locator('a[href="/application/print"]')
+        .filter({ hasText: /জন্ম\s+নিবন্ধন\s+আবেদন.*প্রিন্ট/ }).first();
+      await printLink.waitFor({ state: 'attached', timeout: 15000 });
+      checkAccess();
+      if (!await printLink.isVisible()) {
+        const menu = page.locator('.navbar-collapse .dropdown.yamm-fw > a[href="/br/application"]').first();
+        await menu.hover({ timeout: 8000 });
+      }
+      checkAccess();
+      await printLink.click({ timeout: 10000 });
+      checkAccess();
+      await page.waitForSelector('#appId', { timeout: 25000 });
+      checkAccess();
+      await page.waitForFunction(() => typeof window.callAjax === 'function', { timeout: 10000 });
+      checkAccess();
+    } catch (error) {
+      checkAccess(true);
+      throw error;
+    } finally {
+      page.off('response', recordResponse);
     }
-    await printLink.click({ timeout: 10000 });
-    await page.waitForSelector('#appId', { timeout: 25000 });
-    await page.waitForFunction(() => typeof window.callAjax === 'function', { timeout: 10000 });
   }
 
   async _fillForm(page, rec) {
@@ -446,6 +479,10 @@ class OriginalFetcher {
         try { await this._openPrintForm(page); }
         catch (e) {
           if (job.done) return null;
+          if (['UPSTREAM_BROWSER_CHECK', 'UPSTREAM_RATE_LIMITED'].includes(e.code)) {
+            job.done = true;
+            return { err: e.code };
+          }
           this.log('W' + wid, 'open-fail', String(e.message || e).split('\n')[0].slice(0, 80));
           await sleep(jitter(1200, 2500));
           continue;
@@ -512,7 +549,7 @@ class OriginalFetcher {
         workers.push(
           this._workerRun(rec, variants, job, w + 1, deadline)
             .then(result => {
-              if (!result?.b64) return null;
+              if (!result?.b64) return result?.err ? result : null;
               const pdf = Buffer.from(result.b64, 'base64');
               if (!isCompleteForm1Pdf(pdf)) return null;
               job.done = true;
@@ -523,7 +560,7 @@ class OriginalFetcher {
       }
       const results = await Promise.all(workers);
       if (job.abortController.signal.aborted) return { ok: false };
-      const hit = results.find(Boolean);
+      const hit = results.find(result => result?.pdf);
       if (hit) {
         this._progress(job, 'pdf');
         const buf = hit.pdf;
@@ -545,8 +582,9 @@ class OriginalFetcher {
         return { ok: true, url: '/' + file, path: target, bytes: buf.length, ms: Date.now() - t0, worker: hit.worker, round: hit.round };
       }
       job.done = true;
-      this.log('MISS appId=' + rec.appId, (Date.now() - t0) + 'ms');
-      return { ok: false, url: null, bytes: 0, ms: Date.now() - t0 };
+      const reason = results.find(result => result?.err)?.err || 'FETCH_FAILED';
+      this.log('Original PDF unavailable', 'appId=' + rec.appId, reason, (Date.now() - t0) + 'ms');
+      return { ok: false, url: null, bytes: 0, err: reason, ms: Date.now() - t0 };
     } finally {
       this.activeJobs--;
     }

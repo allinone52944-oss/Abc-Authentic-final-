@@ -6523,6 +6523,8 @@ socket.on('BOT_STATUS', (d) => {
         TIMEOUT: 'সরকারি সাইট থেকে সময়ের মধ্যে আসল PDF পাওয়া যায়নি।',
         NO_RECORD: 'এই আবেদনের সরকারি প্রিন্টের রেকর্ড সার্ভারে পাওয়া যায়নি।',
         STORAGE_UNAVAILABLE: 'আসল PDF সংরক্ষণে সমস্যা হয়েছে।',
+        UPSTREAM_BROWSER_CHECK: 'সরকারি সাইট ব্রাউজার যাচাই চাইছে। আসল PDF পেতে BDRIS-এর আবেদনপত্র প্রিন্ট সেবা সরাসরি খুলুন।',
+        UPSTREAM_RATE_LIMITED: 'সরকারি সাইট এখন অনুরোধ সীমিত করেছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।',
       };
       const message = Object.hasOwn(messages, d.error) ? messages[d.error] : 'আসল PDF পাওয়া যায়নি।';
       if (el || requested) note(message + ' আগে চার্জ হয়ে থাকলে আবার কাটবে না।', 'err');

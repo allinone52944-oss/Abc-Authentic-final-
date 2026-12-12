@@ -165,6 +165,38 @@ describe('PREMIUM ensureOriginal progress', () => {
     assert.deepEqual(calls, [['mint', 1], ['mint', 2], ['previewP', 2]]);
   });
 
+  it('ends a job when the official browser check prevents loading the print form', async () => {
+    const f = fetcher();
+    const frame = {};
+    let observe;
+    let navigations = 0;
+    let closed = 0;
+    const page = {
+      on: (_event, handler) => { observe = handler; },
+      off: () => { observe = null; },
+      mainFrame: () => frame,
+      goto: async () => {
+        navigations++;
+        observe({
+          request: () => ({ isNavigationRequest: () => true, frame: () => frame }),
+          url: () => 'https://bdris.gov.bd/TSPD/',
+          status: () => 200,
+        });
+      },
+      locator: () => ({
+        filter: () => ({
+          first: () => ({ waitFor: async () => { throw Error('Print link did not appear'); } }),
+        }),
+      }),
+    };
+    f._newWorkerPage = async () => ({ page, close: async () => { closed++; } });
+    const job = await f.ensureOriginal(rec);
+    assert.equal(job.result.err, 'UPSTREAM_BROWSER_CHECK');
+    assert.equal(navigations, 1);
+    assert.equal(closed, 1);
+    assert.equal(observe, null);
+  });
+
   it('closes a worker stuck on the print page as soon as the job times out', async () => {
     const f = fetcher();
     f.workers = 1;
