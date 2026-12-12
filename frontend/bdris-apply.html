@@ -445,7 +445,7 @@ input.bad, select.bad{border-color:var(--status-danger); box-shadow:0 0 0 3px rg
 <link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
 <script src="/js/service-navigation.js?v=20261210-1" defer></script>
 <script src="/js/engine-feedback.js?v=20261211-1" defer></script>
-<link rel="stylesheet" href="/css/bdris-application-clean.css?v=20261210-1">
+<link rel="stylesheet" href="/css/bdris-application-clean.css?v=20261212-1">
 <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
   <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
   <script src="/js/service-success.js?v=20261201-1" defer></script>
@@ -1567,9 +1567,10 @@ function collectAddressField(out, key, id, previous) {
 function paintOriginalButton(button, status) {
   button.dataset.form1Status = status;
   button.disabled = status === 'pending';
-  button.textContent = status === 'ready' ? '⬇️ প্রস্তুত · আসল PDF'
-    : status === 'pending' ? '⏳ আসল PDF আনা হচ্ছে'
+  const label = status === 'ready' ? '⬇️ আসল PDF · প্রস্তুত'
+    : status === 'pending' ? '⏳ আসল PDF আনা হচ্ছে…'
     : '↻ আসল PDF আবার চেষ্টা';
+  if (button.textContent !== label) button.textContent = label;
 }
 
 function applyOriginalStatuses(rows) {
@@ -1685,9 +1686,9 @@ function renderHome() {
     acks.slice(0, 3).map(a => '<div class="draft-card"><div class="di">🎫</div><div><div class="dt">' + esc(a.name || 'আবেদন') + '</div>' +
       '<div class="ds">নম্বর: ' + esc(a.no) + ' • ' + esc(fmtTime(a.at)) + '</div></div>' +
       '<div class="da">' +
-      (!isSentinelAck(a.no) ? '<button class="btn small" data-copy="' + esc(a.no) + '">📋 নম্বর কপি</button>' : '') +
-      (!isSentinelAck(a.no) ? '<button class="btn small" data-orig="' + esc(a.no) + '">⬇️ আসল PDF</button>' : '') +
-      '<button class="btn danger small" data-ackdel="' + esc(a.id) + '">🗑️ মুছুন</button></div></div>').join('') + '</div>') : '';
+      (!isSentinelAck(a.no) ? '<button type="button" class="btn small" aria-live="polite" data-orig="' + esc(a.no) + '">⬇️ আসল PDF</button>' : '') +
+      (!isSentinelAck(a.no) ? '<button type="button" class="btn small" data-copy="' + esc(a.no) + '">নম্বর কপি</button>' : '') +
+      '<button type="button" class="btn danger small" data-ackdel="' + esc(a.id) + '">মুছুন</button></div></div>').join('') + '</div>') : '';
   showBody(
     '<div class="hero compact" id="applicationHome">' +
       '<h1 class="htitle">জন্ম নিবন্ধন আবেদন</h1>' +
@@ -1794,9 +1795,9 @@ function renderHome() {
         }
         sec.insertAdjacentHTML('beforeend', extra.map(x => '<div class="draft-card"><div class="di">🎫</div><div><div class="dt">' + esc(x.applicant_name || 'আবেদন') + '</div>' +
           '<div class="ds">নম্বর: ' + esc(x.ack_no) + ' • ' + esc(fmtTime(x.created_at)) + ' • সার্ভার রেকর্ড</div></div>' +
-          '<div class="da"><button class="btn small" data-srvcopy="' + esc(x.ack_no) + '">📋 নম্বর কপি</button>' +
-          '<button class="btn small" data-srvorig="' + esc(x.ack_no) + '">⬇️ আসল PDF</button>' +
-          '<button class="btn danger small" data-srvdel="' + esc(x.ack_no) + '">🗑️ মুছুন</button></div></div>').join(''));
+          '<div class="da"><button type="button" class="btn small" aria-live="polite" data-srvorig="' + esc(x.ack_no) + '">⬇️ আসল PDF</button>' +
+          '<button type="button" class="btn small" data-srvcopy="' + esc(x.ack_no) + '">নম্বর কপি</button>' +
+          '<button type="button" class="btn danger small" data-srvdel="' + esc(x.ack_no) + '">মুছুন</button></div></div>').join(''));
         els('[data-srvcopy]').forEach(b => b.onclick = () => copyText(b.dataset.srvcopy));
         els('[data-srvorig]').forEach(b => b.onclick = () => fetchHomeOriginal(b, b.dataset.srvorig));
         if (applyOriginalStatuses(rows)) pollOriginalStatuses();

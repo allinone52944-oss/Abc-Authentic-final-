@@ -117,3 +117,81 @@
   .page-bdris-apply .hero.done-result .sitesms { font-size: 19px; }
   .page-bdris-apply .done-result .copyrow2 { display: grid; grid-template-columns: minmax(0,1fr); }
 }
+
+
+/* Recent applications: stable PDF action, quieter secondary controls. */
+.page-bdris-apply #recentSec .draft-card {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+}
+.page-bdris-apply #recentSec .draft-card .di {
+  width: 42px;
+  height: 42px;
+  background: var(--layout-soft);
+}
+.page-bdris-apply #recentSec .draft-card .dt { line-height: 1.45; }
+.page-bdris-apply #recentSec .draft-card .ds { margin-top: 3px; line-height: 1.6; }
+.page-bdris-apply #recentSec .draft-card .da {
+  display: grid;
+  grid-column: auto;
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  gap: 8px;
+  margin: 0;
+}
+.page-bdris-apply #recentSec .draft-card .da .btn {
+  min-height: 44px;
+  min-width: 0;
+  padding: 7px 12px;
+  line-height: 1.4;
+}
+.page-bdris-apply #recentSec .da :is([data-copy],[data-srvcopy]) {
+  color: var(--layout-ink);
+  background: var(--layout-paper);
+  border: 1px solid var(--layout-line);
+}
+.page-bdris-apply #recentSec .da :is([data-ackdel],[data-srvdel]) {
+  color: #9f3030;
+  background: var(--layout-paper);
+  border: 1px solid var(--layout-line);
+}
+.page-bdris-apply #recentSec .draft-card .da :is([data-orig],[data-srvorig]) { width: 198px; }
+.page-bdris-apply #recentSec .da :is([data-orig],[data-srvorig])[data-form1-status="pending"],
+.page-bdris-apply .done-result #akOrigPend[data-form1-status="pending"] {
+  color: #34465a;
+  background: #eef2f6;
+  border: 1px solid #d7e0ea;
+  opacity: 1;
+  cursor: default;
+}
+.page-bdris-apply #recentSec .da :is([data-orig],[data-srvorig])[data-form1-status="retry"],
+.page-bdris-apply .done-result #akOrigPend[data-form1-status="retry"]:not(:disabled) {
+  color: #744719;
+  background: #fff4e2;
+  border: 1px solid #dbbd8f;
+}
+.page-bdris-apply #recentSec .da .btn:focus-visible {
+  outline: 2px solid var(--layout-emerald);
+  outline-offset: 2px;
+}
+@media (max-width: 760px) {
+  .page-bdris-apply #recentSec .draft-card {
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px;
+  }
+  .page-bdris-apply #recentSec .draft-card .di { width: 36px; height: 36px; }
+  .page-bdris-apply #recentSec .draft-card .da {
+    grid-column: 1 / -1;
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .page-bdris-apply #recentSec .draft-card .da :is([data-orig],[data-srvorig]) {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+}

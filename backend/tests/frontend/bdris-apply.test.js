@@ -136,7 +136,7 @@ describe('recent applications delete (2026-10-15)', () => {
   test('ack card has delete button wired to delAck', () => {
     expect(html).toMatch(/data-ackdel/);
     expect(html).toMatch(/delAck\(b\.dataset\.ackdel\)/);
-    expect(html).toMatch(/🗑️ মুছুন/);
+    expect(html).toMatch(/data-ackdel[^\n]+মুছুন/);
   });
 });
 
