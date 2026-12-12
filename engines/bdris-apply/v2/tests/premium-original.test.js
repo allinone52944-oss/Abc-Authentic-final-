@@ -137,6 +137,34 @@ describe('PREMIUM ensureOriginal progress', () => {
     assert.deepEqual(fs.readFileSync(job.result.path), complete);
   });
 
+  it('moves to a fresh print page when the search request times out', async () => {
+    const f = fetcher();
+    f.roundsPerWorker = 2;
+    f.solve2 = { candidatesFromGray: () => ({ list: ['one', 'two'] }) };
+    f._templates = () => [];
+    f._newWorkerPage = async () => ({ page: {}, close: async () => {} });
+    let navigations = 0;
+    f._openPrintForm = async () => { navigations++; };
+    f._fillForm = async () => {};
+    f._readCaptchaReady = async () => ({ grayB64: 'AA==', w: 1, h: 1 });
+    const calls = [];
+    f._runOp = async (_page, op, args) => {
+      if (op === 'fields') return { data: 'fixture' };
+      calls.push([op, navigations]);
+      if (op === 'mint' && navigations === 1) return { err: 'timeout' };
+      if (op === 'mint') {
+        assert.ok(args[0].waitMs <= 20000);
+        return { ok: true, token: 'fixture' };
+      }
+      assert.ok(args[0].waitMs <= 30000);
+      return { ok: true, b64: 'fixture', len: 9000 };
+    };
+    const job = { abortController: new AbortController(), done: false };
+    const result = await f._workerRun(rec, [rec.nameEn], job, 1, Date.now() + 1000);
+    assert.equal(result.round, 2);
+    assert.deepEqual(calls, [['mint', 1], ['mint', 2], ['previewP', 2]]);
+  });
+
   it('closes a worker stuck on the print page as soon as the job times out', async () => {
     const f = fetcher();
     f.workers = 1;

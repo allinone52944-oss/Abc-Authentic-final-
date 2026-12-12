@@ -65,21 +65,30 @@ const __OPS = {
     if (typeof callAjax !== 'function') return { err: 'no-global-callAjax' };
     return await new Promise((res) => {
       let done = false;
-      const to = setTimeout(() => { if (!done) { done = true; res({ err: 'timeout' }); } }, A.waitMs || 20000);
+      let request;
+      const finish = (result) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        res(result);
+      };
+      const timer = setTimeout(() => {
+        finish({ err: 'timeout' });
+        try { request?.abort?.(); } catch {}
+      }, A.waitMs);
       try {
-        callAjax('/api/application/print', A.fields, 'POST',
-          (data) => { if (!done) { done = true; clearTimeout(to); res({ ok: true, token: (typeof data === 'string') ? data : JSON.stringify(data) }); } },
-          (xhr) => { if (!done) { done = true; clearTimeout(to); res({ ok: false, status: (xhr && xhr.status) || 0, txt: ((xhr && xhr.responseText) || '').slice(0, 160) }); } }
+        request = callAjax('/api/application/print', A.fields, 'POST',
+          (data) => finish({ ok: true, token: (typeof data === 'string') ? data : JSON.stringify(data) }),
+          (xhr) => finish({ ok: false, status: Number(xhr?.status) || 0 })
         );
-      } catch (e) { if (!done) { done = true; res({ err: 'throw ' + e.message }); } }
+      } catch { finish({ err: 'request-error' }); }
     });
   },
   async previewP(A) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), A.waitMs);
     try {
-      const ctl = new AbortController();
-      const to = setTimeout(() => ctl.abort(), 30000);
       const r = await fetch(A.url, { credentials: 'include', cache: 'no-store', signal: ctl.signal });
-      clearTimeout(to);
       const ct = r.headers.get('content-type') || '';
       if (r.status === 200 && ct.includes('pdf')) {
         const b = new Uint8Array(await r.arrayBuffer());
@@ -89,10 +98,12 @@ const __OPS = {
           return { ok: true, status: 200, len: b.length, b64: btoa(s) };
         }
       }
-      let txt = '';
-      try { txt = (await r.text()).slice(0, 160); } catch {}
-      return { ok: false, status: r.status, ct, txt };
-    } catch (e) { return { ok: false, err: 'fetch ' + e.message }; }
+      return { ok: false, status: r.status, err: 'not-pdf' };
+    } catch {
+      return { ok: false, err: ctl.signal.aborted ? 'timeout' : 'request-error' };
+    } finally {
+      clearTimeout(timer);
+    }
   },
   async readCaptcha() {
     const ims = Array.from(document.querySelectorAll('img'));
@@ -376,20 +387,19 @@ class OriginalFetcher {
   }
 
   async _openPrintForm(page) {
-    // v1 permanent fix (2026-10-15): WAF "Please type on browser" এড়াতে
-    // page.goto() দিয়ে সরাসরি /application/print-এ যাওয়া যায় না —
-    // সাইটের ভেতরে আসল link-এ click-ই স্থায়ী পথ।
-    await page.goto(SITE, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await page.waitForTimeout(1000);
-    const navItem = page.locator('.navbar-collapse .dropdown.yamm-fw:nth-child(2)').first();
-    await navItem.hover().catch(() => {});
-    await page.waitForTimeout(800);
-    const printLink = page.locator('a[href="/application/print"]').first();
+    // Follow the public birth-print link. The birth and death menus
+    // link to the same URL, so select by label before opening its menu.
+    await page.goto(SITE, { waitUntil: 'commit', timeout: 25000 });
+    const printLink = page.locator('a[href="/application/print"]')
+      .filter({ hasText: /জন্ম\s+নিবন্ধন\s+আবেদন.*প্রিন্ট/ }).first();
     await printLink.waitFor({ state: 'attached', timeout: 15000 });
-    await printLink.click().catch(async () => { await printLink.evaluate((el) => el.click()).catch(() => {}); });
-    await page.waitForSelector('#appId', { timeout: 25000 });
-    await page.waitForFunction(() => typeof window.callAjax === 'function', { timeout: 15000 }).catch(() => {});
-    await page.waitForTimeout(700);
+    if (!await printLink.isVisible()) {
+      const menu = page.locator('.navbar-collapse .dropdown.yamm-fw').filter({ has: printLink }).first();
+      await menu.hover({ timeout: 8000 });
+    }
+    await printLink.click({ timeout: 10000 });
+    await page.waitForSelector('#appId', { timeout: 15000 });
+    await page.waitForFunction(() => typeof window.callAjax === 'function', { timeout: 10000 });
   }
 
   async _fillForm(page, rec) {
@@ -459,8 +469,15 @@ class OriginalFetcher {
         this._progress(job, 'search');
         for (const c of cands) {
           if (job.done || Date.now() > deadline) return null;
-          const m = await this._runOp(page, 'mint', [{ fields: { ...base, captchaAns: c } }]);
+          const m = await this._runOp(page, 'mint', [{
+            fields: { ...base, captchaAns: c },
+            waitMs: Math.min(20000, Math.max(1, deadline - Date.now())),
+          }]);
           if (!m || !m.ok || !m.token) {
+            if (m?.err === 'timeout' || m?.status === 429 || m?.status >= 500) {
+              this.log('Original PDF search unavailable', 'worker', wid, 'round', round, m.err || m.status);
+              break;
+            }
             mintFails++;
             if (mintFails >= 6) { this.log('W' + wid, 'mint-fail streak — reload'); break; }
             await sleep(jitter(120, 320));
@@ -468,8 +485,12 @@ class OriginalFetcher {
           }
           mintFails = 0;
           const url = SITE + '/application/print/preview?data=' + encodeURIComponent(String(m.token).trim());
-          const p = await this._runOp(page, 'previewP', [{ url }]);
+          const p = await this._runOp(page, 'previewP', [{
+            url,
+            waitMs: Math.min(30000, Math.max(1, deadline - Date.now())),
+          }]);
           if (p && p.ok && p.b64) return { b64: p.b64, bytes: p.len, answer: c, worker: wid, round };
+          this.log('Original PDF preview unavailable', 'worker', wid, 'round', round, p?.status || (p?.err === 'timeout' ? 'timeout' : 'request-error'));
           await sleep(jitter(120, 320));
         }
       }
