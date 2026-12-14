@@ -46,6 +46,18 @@ describe('history.html — B2#8 kind label + status/next action per row', () => 
     .slice(read('frontend/history.html').lastIndexOf('<script>') + 8, read('frontend/history.html').lastIndexOf('</script>'))
     .replace(/\ninit\(\);/, '\n');
 
+  test('a signed-out visitor returns to the History link after login', async () => {
+    const location = {
+      pathname: '/history.html', search: '?kind=engine', hash: '#results', replace: jest.fn(),
+    };
+    const ABC = { api: jest.fn().mockResolvedValue({ status: 401 }) };
+    const ctx = vm.createContext({ location, ABC, document: { getElementById: () => ({}) } });
+    vm.runInContext(script, ctx);
+    await vm.runInContext('init()', ctx);
+    expect(location.replace).toHaveBeenCalledWith('/login.html?next=%2Fhistory.html%3Fkind%3Dengine%23results');
+    expect(ABC.api).toHaveBeenCalledTimes(1);
+  });
+
   function renderItems(items) {
     const els = {};
     const el = () => ({ style: {}, innerHTML: '' });

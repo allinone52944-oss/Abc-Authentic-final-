@@ -252,7 +252,11 @@ async function loadHistory(){
 
 async function init(){
   const auth = await ABC.api('/auth/me').catch(()=>null);
-  if(auth && auth.status===401){ location.href='/login.html'; return; }
+  if(auth && auth.status===401){
+    const next = location.pathname + location.search + location.hash;
+    location.replace('/login.html?next=' + encodeURIComponent(next));
+    return;
+  }
   await loadHistory();
   try{
     const me = await ABC.api('/auth/me');
