@@ -64,9 +64,7 @@ const telegramNotify = require('./telegramNotify'); // group notifications (2026
 // Telegram group notification for a birth/death verification
 // (2026-11-28). Fire-and-forget: runs after the charge commits and
 // can never fail the verify (all errors swallowed inside).
-// kind 'order' = charged verify (posts as a new order);
-// kind 'verify' = free verify (price 0, no order row).
-async function telegramGateNotify(db, engineId, serviceId, userId, price, orderId, kind) {
+async function telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey) {
   try {
     const r = await db.query(
       `SELECT u.name, u.phone, s.name_bn FROM users u
@@ -76,14 +74,10 @@ async function telegramGateNotify(db, engineId, serviceId, userId, price, orderI
     const row = r.rows[0];
     if (!row) return;
     const label = row.name_bn || engineId;
-    if (kind === 'verify') {
-      await telegramNotify.notifyVerify({ userName: row.name, userPhone: row.phone, type: label });
-    } else {
-      await telegramNotify.notifyOrder({
-        userName: row.name, userPhone: row.phone,
-        serviceLabel: label, fee: Number(price) || 0, orderId: String(orderId),
-      });
-    }
+    await telegramNotify.notifyVerify({
+      userName: row.name, userPhone: row.phone, type: label,
+      fee: price > 0 ? price : undefined, orderId: price > 0 ? attemptKey : undefined,
+    });
   } catch (_) { /* Telegram never fails a verify */ }
 }
 
@@ -405,7 +399,7 @@ function chargeGate(engineId, engineKind, mount, deps) {
         if (price <= 0 || !serviceId) {
           // Free verify (death, price 0): no order row, but the
           // verification still posts to the Telegram group.
-          telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey, 'verify').catch(() => {});
+          telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey).catch(() => {});
           return send.forward(status, body);
         }
         let orderStatus;
@@ -437,7 +431,7 @@ function chargeGate(engineId, engineKind, mount, deps) {
           });
         }
         // Telegram: paid verify posts to the group (fire-and-forget).
-        telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey, 'order').catch(() => {});
+        telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey).catch(() => {});
         if (generatedKey && parsed) {
           parsed.idempotency_key = attemptKey;
           return send.forward(status, Buffer.from(JSON.stringify(parsed)));

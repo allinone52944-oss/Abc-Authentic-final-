@@ -4,7 +4,7 @@
 // call. The bot token here is a fake test value, never a real one.
 
 const telegramNotify = require('../../lib/telegramNotify');
-const { notifyOrder, notifyRecharge, notifyVerify, notifySuccess, notifyPaidFailure, notifyReportReady, maskName, maskPhone, dhakaTime } = telegramNotify;
+const { notifyOrder, notifyVerify, notifySuccess, notifyPaidFailure, notifyReportReady, maskName, maskPhone, dhakaTime } = telegramNotify;
 const CHANNEL_ID = '-1009876543210';
 
 const FAKE_TOKEN = 'TESTTOKEN';
@@ -79,23 +79,22 @@ describe('telegramNotify sending', () => {
     expect(body.chat_id).toBe(CHANNEL_ID);
     expect(body.parse_mode).toBe('HTML');
     expect(body.reply_markup.inline_keyboard).toEqual([[{
-      text: '✦ সকল সেবা দেখুন ↗',
-      url: 'https://abc-authentic.store/services.html',
+      text: 'অর্ডার দেখুন ↗',
+      url: 'https://abc-authentic.store/orders.html',
       style: 'success',
     }]]);
     expect(body.text).not.toContain('https://abc-authentic.store');
-    expect(body.text).toContain('<b>নতুন অর্ডার</b>');
+    expect(body.text).toContain('<b>নতুন অর্ডার গ্রহণ করা হয়েছে</b>');
     expect(body.text).toContain('<b>জা***</b>');
     expect(body.text).toContain('01XXXXXXX78');
     expect(body.text).toContain('NID Server Copy (Premium)');
     expect(body.text).toContain('৳১৫০');
     expect(body.text).toContain('#abc-123');
-    const [heading, details, signature] = body.text.split('\n\n');
-    expect(heading).toBe('🛍️ <b>নতুন অর্ডার</b>');
+    const [heading, summary, details] = body.text.split('\n\n');
+    expect(heading).toBe('<b>ALL IN ONE</b>\n🛍️ <b>নতুন অর্ডার গ্রহণ করা হয়েছে</b>');
+    expect(summary).toContain('<blockquote>📌 <b>সেবা</b> · NID Server Copy (Premium)');
     expect(details).toContain('👤 <b>গ্রাহক</b> · <b>জা***</b> · 01XXXXXXX78');
-    expect(details).toContain('📥 <b>স্ট্যাটাস</b> · অর্ডার গ্রহণ করা হয়েছে');
     expect(details).toMatch(/🕒 <b>সময়<\/b> · <i>\d{2} [A-Za-z]+ \d{4}, .+ · ঢাকা<\/i>$/);
-    expect(signature).toBe('✦ <i>All In One ডিজিটাল সেবা</i>');
     // No full identifier ever leaves the server.
     expect(body.text).not.toContain('জাগাতপ্রিয়া');
     expect(body.text).not.toContain('01712345678');
@@ -121,33 +120,20 @@ describe('telegramNotify sending', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  test('recharge posts the recharge format with a mapped method', async () => {
-    process.env.TELEGRAM_BOT_TOKEN = FAKE_TOKEN;
-    const fetchImpl = okFetch();
-    await notifyRecharge({
-      userName: 'Rahim Uddin', userPhone: '01911112222',
-      amount: 500, method: 'bkash_personal',
-    }, fetchImpl);
-    const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
-    expect(body.text).toContain('<b>রিচার্জ সফল</b>');
-    expect(body.text).toContain('<b>Ra***</b>');
-    expect(body.text).toContain('৳৫০০');
-    expect(body.text).toContain('bKash');
-    expect(body.text).toContain('💰 <b>ওয়ালেটে যোগ হয়েছে</b> · <b>৳৫০০</b>\n📲 <b>পেমেন্ট</b> · bKash');
-    expect(body.text).not.toContain('Rahim Uddin');
-    expect(body.text).not.toContain('01911112222');
-  });
-
   test('verify posts the verify format', async () => {
     process.env.TELEGRAM_BOT_TOKEN = FAKE_TOKEN;
     const fetchImpl = okFetch();
     await notifyVerify({
-      userName: 'Fatema', userPhone: '01633334444', type: 'TIN Certificate',
+      userName: 'Fatema', userPhone: '01633334444', type: 'TIN Certificate', fee: 50, orderId: 'verify-123456',
     }, fetchImpl);
     const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
     expect(body.text).toContain('🛡️ <b>যাচাই সফল</b>');
     expect(body.text).toContain('<b>Fa***</b>');
     expect(body.text).toContain('TIN Certificate');
+    expect(body.reply_markup.inline_keyboard[0][0].url).toBe('https://abc-authentic.store/history.html');
+    expect(body.text).toContain('৳৫০');
+    expect(body.text).toContain('<b>রেফারেন্স</b> · <code>#verify-1…</code>');
+    expect(body.text).not.toContain('অর্ডার');
     expect(body.text).not.toContain('Fatema');
   });
 
@@ -161,16 +147,19 @@ describe('telegramNotify sending', () => {
 
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(body.reply_markup.inline_keyboard[0][0].url).toBe('https://abc-authentic.store/history.html');
     // Headline wording is owner-approved — exact, never reworded.
     expect(body.text).toContain('<b>অভিনন্দন! আপনার কাজটি সফলভাবে সম্পন্ন হয়েছে।</b>');
-    expect(body.text).toMatch(/^✦ <b>ALL IN ONE<\/b> · ডেলিভারি আপডেট\n\n/);
+    expect(body.text).toMatch(/^✦ <b>ALL IN ONE<\/b> · স্বয়ংক্রিয় সেবা\n\n/);
     expect(body.text).toContain('🎉');
     expect(body.text).toContain('👤 জা***');
     expect(body.text).not.toContain('01XXXXXXX78');
     expect(body.text).toContain('<blockquote>📄 <b>NID Server Copy (Premium)</b></blockquote>');
     expect(body.text).not.toContain('ফাইল ডাউনলোডের জন্য প্রস্তুত');
     expect(body.text).toContain('৳১৫০');
-    expect(body.text).toContain('#ord-9');
+    expect(body.text).toContain('রেফারেন্স · <code>#ord-9</code>');
+    expect(body.text).toMatch(/🕒 <b>সময়<\/b> · <i>\d{2} [A-Za-z]+ \d{4}, \d{2}:\d{2} (AM|PM) · ঢাকা<\/i>$/);
+    expect(body.text).not.toContain('অর্ডার');
     expect(body.text).not.toContain('জাগাতপ্রিয়া');
     expect(body.text).not.toContain('01712345678');
   });
@@ -227,8 +216,8 @@ describe('telegramNotify sending', () => {
 
     expect(failingFetch).toHaveBeenCalledTimes(1);
     const notOkFetch = jest.fn().mockResolvedValue({ ok: false, status: 403 });
-    await expect(notifyRecharge({
-      userName: 'Karim', userPhone: '01700000000', amount: 100, method: 'nagad',
+    await expect(notifyVerify({
+      userName: 'Karim', userPhone: '01700000000', type: 'TIN',
     }, notOkFetch)).resolves.toBe(false);
 
     // A failing sticker send must not fail the text send either.
@@ -255,7 +244,7 @@ describe('telegramNotify sending', () => {
     expect(body.text).toContain('চার্জ হয়েছে, রিপোর্ট পাওয়া যায়নি');
     expect(body.text).toContain('💳 <b>কাটা হয়েছে</b> · <b>৳১,২৩৪.৫</b>');
     expect(body.text).toContain('Test &lt;Service&gt;');
-    expect(body.text).toContain('#deadbeef…');
+    expect(body.text).toContain('<b>রেফারেন্স</b> · <code>#deadbeef…</code>');
     expect(body.text).not.toContain('deadbeef-1234');
     expect(body.link_preview_options).toEqual({ is_disabled: true });
   });
