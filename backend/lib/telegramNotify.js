@@ -126,7 +126,10 @@ function serviceMessage(headline, params, referenceLabel, amountTitle = 'ফি'
 async function postTelegram(method, body, fetchImpl) {
   const tok = token();
   const chatId = destinationId();
-  if (!tok || !chatId) return false;
+  if (!tok || !chatId) {
+    console.warn('[telegram-notify] skipped', method, 'missing configuration');
+    return false;
+  }
   try {
     const res = await fetchImpl(`https://api.telegram.org/bot${tok}/${method}`, {
       method: 'POST',
@@ -134,10 +137,17 @@ async function postTelegram(method, body, fetchImpl) {
       body: JSON.stringify({ chat_id: chatId, ...body }),
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
-    return Boolean(res && res.ok);
-  } catch (_) {
-    // Swallowed by design: Telegram must never fail an order,
-    // or verification. Nothing sensitive is logged.
+    if (!res?.ok) {
+      console.warn('[telegram-notify] rejected', method, Number(res?.status) || 0);
+      return false;
+    }
+    if (method === 'sendMessage') console.info('[telegram-notify] accepted', method);
+    return true;
+  } catch (error) {
+    // Provider errors can contain the request URL. Log only the outcome.
+    const reason = error?.name === 'TimeoutError' || error?.name === 'AbortError'
+      ? 'timeout' : 'network-error';
+    console.warn('[telegram-notify] failed', method, reason);
     return false;
   }
 }

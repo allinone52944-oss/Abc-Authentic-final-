@@ -231,6 +231,18 @@ describe('telegramNotify sending', () => {
     expect(flakyFetch).toHaveBeenCalledTimes(2);
   });
 
+  test('logs the Telegram rejection without logging the request URL or payload', async () => {
+    process.env.TELEGRAM_BOT_TOKEN = FAKE_TOKEN;
+    const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchImpl = jest.fn().mockResolvedValue({ ok: false, status: 429 });
+    try {
+      await expect(notifyVerify({ type: 'Sample' }, fetchImpl)).resolves.toBe(false);
+      expect(warning.mock.calls).toEqual([['[telegram-notify] rejected', 'sendMessage', 429]]);
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   test('a paid miss explains the outcome without a celebratory sticker or the full reference', async () => {
     process.env.TELEGRAM_BOT_TOKEN = FAKE_TOKEN;
     process.env.TELEGRAM_ANIMATED_STICKER_ID = FAKE_STICKER;
