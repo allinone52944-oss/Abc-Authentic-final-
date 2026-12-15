@@ -364,7 +364,6 @@ describe('BD-X NID adapter', () => {
   });
 
   test.each([
-    [{ status: 'not_found' }, {}, 200, 'record_not_found'],
     [{ status: 'not_found' }, { charged: 'false' }, 200, 'record_not_found'],
     [{ status: 'not_found' }, { charged: false, amount: 24 }, 200, 'record_not_found'],
     [{ status: 'not_found', data: identity }, { charged: false }, 200, 'record_not_found'],
@@ -377,6 +376,15 @@ describe('BD-X NID adapter', () => {
     const failed = lookupBdxNid({ ...input, type: 'premium' }, fetchImpl);
     await expect(failed).rejects.toMatchObject({ code });
     await expect(failed).rejects.not.toHaveProperty('providerCharged');
+    await expect(failed).rejects.not.toHaveProperty('confirmedEmptyResult');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  test('an empty Premium response without debit metadata permits a customer retry without automatic failover', async () => {
+    const fetchImpl = jest.fn().mockResolvedValueOnce(reply({ status: 'not_found' }, 200, 200));
+    await expect(lookupBdxNid({ ...input, type: 'premium' }, fetchImpl)).rejects.toMatchObject({
+      code: 'record_not_found', confirmedEmptyResult: true,
+    });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 

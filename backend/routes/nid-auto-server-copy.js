@@ -126,10 +126,10 @@ const paidFailure = (orderId, price, refunded = false) => ({
   },
 });
 
-async function settlePurchase(client, userId, lookup, option, { hash, key, pdf, addressLimited, pending }) {
+async function settlePurchase(client, userId, lookup, option, { hash, reportScope, key, pdf, addressLimited, pending }) {
   const filename = 'nid-' + lookup.type + '-report.pdf';
   const documents = [{ type: 'delivery', filename, originalname: filename, uploaded_by: 'admin', storage: 'auto-nid-report' }];
-  const data = { auto_nid_type: lookup.type };
+  const data = { auto_nid_type: lookup.type, auto_nid_report_scope: reportScope };
   if (addressLimited) data.auto_nid_address_limited = true;
   let orderId;
   if (pending) {
@@ -204,6 +204,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
   );
   if (!lock.rows[0]?.acquired) return reject(409, 'LOOKUP_BUSY');
   const hash = fingerprint(key, userId, lookup);
+  const reportScope = fingerprint(key, userId, { ...lookup, type: 'report-scope:' + lookup.type, price: 0 });
   const subjectHash = fingerprint(key, userId, { ...lookup, type: 'uncertain-provider-debit', price: 0 });
   const prior = await client.query(
     `SELECT o.id, o.status, o.price, o.service_id, o.idempotency_key, r.filename, p.encrypted_record,
@@ -239,11 +240,11 @@ async function deliver(client, userId, lookup, apiKey, key) {
       `SELECT o.id, r.filename, o.data->>'auto_nid_address_limited' = 'true' AS address_limited
          FROM orders o
          JOIN auto_nid_reports r ON r.order_id = o.id
-        WHERE o.user_id = $1 AND r.request_hash = $2
+        WHERE o.user_id = $1 AND (r.request_hash = $2 OR o.data->>'auto_nid_report_scope' = $3)
           AND o.status IN ('completed', 'delivered')
-          AND GREATEST(o.created_at, o.updated_at) >= NOW() - INTERVAL '10 minutes'
+          AND GREATEST(o.created_at, o.updated_at) >= NOW() - INTERVAL '24 hours'
         ORDER BY GREATEST(o.created_at, o.updated_at) DESC
-        LIMIT 1`, [userId, hash]
+        LIMIT 1`, [userId, hash, reportScope]
     );
     if (recent) return accepted(recent.id, recent.filename, recent.address_limited);
 
@@ -298,7 +299,10 @@ async function deliver(client, userId, lookup, apiKey, key) {
     try {
       record = await lookupBdxNid({ type: lookup.type, nid: lookup.nid, dob: lookup.dob, apiKey });
     } catch (err) {
-      if (err.providerCharged === false && err.code !== 'record_not_found') return reject(424, 'PROVIDER_NOT_CHARGED');
+      if (err.providerCharged === false || (err.confirmedEmptyResult === true && err.providerCharged !== true)) {
+        return err.code === 'record_not_found'
+          ? reject(422, 'RECORD_NOT_FOUND') : reject(424, 'PROVIDER_NOT_CHARGED');
+      }
       if (err.providerCharged === true || (err.reason && err.providerCharged === undefined)) {
         return recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, key);
       }
@@ -325,7 +329,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
     if (latestOption.price !== option.price) return reject(409, 'PRICE_CHANGED');
   }
   const addressLimited = premium && (!record.presentAddress || !record.permanentAddress);
-  return settlePurchase(client, userId, lookup, option, { hash, key, pdf, addressLimited, pending });
+  return settlePurchase(client, userId, lookup, option, { hash, reportScope, key, pdf, addressLimited, pending });
 }
 
 router.post('/lookup', async (req, res) => {

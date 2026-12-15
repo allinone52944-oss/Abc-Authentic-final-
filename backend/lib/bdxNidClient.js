@@ -317,11 +317,20 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
     const charged = providerDebitStatus(payload);
     if (charged === true) {
       error.providerCharged = true;
-    } else if (charged === false && (response.ok || response.status === payload.http_status)
+    } else if (recordObject(payload?.response) && (response.ok || response.status === payload.http_status)
         && payload.http_status < 500 && isEmptyRecordResponse(payload.response)) {
       const status = cleanText(payload.response.status).toLowerCase();
       const explicitFailure = ['error', 'failed', 'failure', 'rejected'].includes(status);
-      if (error.code === 'record_not_found' || explicitFailure) error.providerCharged = false;
+      if (charged === false && (error.code === 'record_not_found' || explicitFailure)) {
+        error.providerCharged = false;
+      }
+      // A complete, empty no-record response can be retried by the customer.
+      // Automatic Premium failover still requires an explicit zero debit.
+      if (error.code === 'record_not_found' && payload.response.success !== true
+          && (charged === false || (!Object.hasOwn(payload, 'charged')
+          && !Object.hasOwn(payload, 'amount') && !Object.hasOwn(payload, 'from_cache')))) {
+        error.confirmedEmptyResult = true;
+      }
     }
     throw error;
   }

@@ -66,9 +66,9 @@ function mockQueries({ services = serviceFixture(), balance = 100, acquired = tr
       const row = orders.get(user + ':' + key);
       return { rows: row ? [row] : [] };
     }],
-    ["GREATEST(o.created_at, o.updated_at) >= NOW() - INTERVAL '10 minutes'", (_, [user, hash]) => ({
+    ["GREATEST(o.created_at, o.updated_at) >= NOW() - INTERVAL '24 hours'", (_, [user, hash, reportScope]) => ({
       rows: reportIsRecent ? [...orders.values()].filter(row =>
-        row.user === user && row.request_hash === hash && row.status === 'completed' && row.filename
+        row.user === user && (row.request_hash === hash || row.report_scope === reportScope) && row.status === 'completed' && row.filename
       ) : [],
     })],
     ['AND COALESCE(o.data->>\'auto_nid_uncertain_subject\'', (_, [user, subject]) => ({
@@ -90,6 +90,7 @@ function mockQueries({ services = serviceFixture(), balance = 100, acquired = tr
         uncertain_subject: order.data.auto_nid_uncertain_subject || order.data.auto_nid_paid_subject,
         user: order.user,
         request_hash: order.data.auto_nid_request_hash || null,
+        report_scope: order.data.auto_nid_report_scope,
         address_limited: order.data.auto_nid_address_limited === true,
         filename: null,
       };
@@ -105,6 +106,7 @@ function mockQueries({ services = serviceFixture(), balance = 100, acquired = tr
       if (!reportOrder) return { rows: [] };
       Object.assign(reportOrder, {
         status: 'completed', price, pdf_failed: false, charge_uncertain: false, uncertain_subject: null,
+        report_scope: JSON.parse(data).auto_nid_report_scope,
         address_limited: JSON.parse(data).auto_nid_address_limited === true,
       });
       return { rows: [{ id }] };
@@ -225,6 +227,18 @@ test('an explicitly uncharged failure can be retried without waiting', async () 
     code: 'provider_unavailable', reason: 'provider_rejected', providerCharged: false,
   });
   await postLookup().expect(424, { error: 'PROVIDER_NOT_CHARGED' });
+  expect(inserts()).toHaveLength(0);
+  expect(payForService).not.toHaveBeenCalled();
+  await postLookup().expect(200);
+  expect(lookupBdxNid).toHaveBeenCalledTimes(2);
+  expect(payForService).toHaveBeenCalledTimes(1);
+});
+
+test('a confirmed empty result can be retried immediately without a wallet charge', async () => {
+  lookupBdxNid.mockRejectedValueOnce({
+    code: 'record_not_found', reason: 'provider_no_record', confirmedEmptyResult: true,
+  });
+  await postLookup().expect(422, { error: 'RECORD_NOT_FOUND' });
   expect(inserts()).toHaveLength(0);
   expect(payForService).not.toHaveBeenCalled();
   await postLookup().expect(200);
@@ -453,6 +467,14 @@ test.each(products)('%s recovers a recently paid report after a reload changes t
   expect(inserts()).toHaveLength(2);
   expect(lookupBdxNid).toHaveBeenCalledTimes(1);
   expect(buildAutoNidReportPdf).toHaveBeenCalledTimes(1);
+  expect(payForService).toHaveBeenCalledTimes(1);
+});
+
+test('a price change does not trigger a second provider call within the report reuse window', async () => {
+  const first = await postLookup().expect(200);
+  await postLookup({ price: 50, idempotencyKey: '911dc623-2361-4100-b24e-e845e9d5f1dd' })
+    .expect(200, first.body);
+  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
   expect(payForService).toHaveBeenCalledTimes(1);
 });
 
