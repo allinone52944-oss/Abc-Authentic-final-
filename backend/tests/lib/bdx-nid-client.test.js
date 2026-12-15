@@ -436,11 +436,18 @@ describe('BD-X NID adapter', () => {
     }
   });
 
-  test.each(['backup', 'half'])('retains the existing %s error contract even if the provider reports a debit', async type => {
+  test.each(['backup', 'half'])('retains the %s miss code and preserves a confirmed provider debit', async type => {
     const fetchImpl = async () => reply({ status: 'not_found' }, 404, 404, { charged: true });
     const failed = lookupBdxNid({ ...input, type }, fetchImpl);
-    await expect(failed).rejects.toThrow(/^record_not_found$/);
-    await expect(failed).rejects.not.toHaveProperty('providerCharged');
+    await expect(failed).rejects.toMatchObject({ code: 'record_not_found', providerCharged: true });
+  });
+
+  test.each(['backup', 'half', 'premium'])('%s exposes an explicit, uncharged rejection without silently repeating the call', async type => {
+    const fetchImpl = jest.fn().mockResolvedValueOnce(reply({ status: 'error' }, 400, 200, { charged: false, amount: 0 }));
+    await expect(lookupBdxNid({ ...input, type }, fetchImpl)).rejects.toMatchObject({
+      code: 'provider_unavailable', providerCharged: false,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   test('normalizes the nested record and exposes only the allowed fields', async () => {

@@ -59,27 +59,29 @@ function readOrderInsert([, [user, service, data, price, key, documents, status]
 
 function mockQueries({ services = serviceFixture(), balance = 100, acquired = true, reportIsRecent = true } = {}) {
   const orders = new Map();
-  let insertedOrder;
+  let reportOrder;
   db.__routeQuery([
     ['pg_try_advisory_xact_lock', { rows: [{ acquired }] }],
     ['LEFT JOIN auto_nid_reports', (_, [user, key]) => {
       const row = orders.get(user + ':' + key);
       return { rows: row ? [row] : [] };
     }],
-    ["AND o.created_at >= NOW() - INTERVAL '10 minutes'", (_, [user, hash]) => ({
+    ["GREATEST(o.created_at, o.updated_at) >= NOW() - INTERVAL '10 minutes'", (_, [user, hash]) => ({
       rows: reportIsRecent ? [...orders.values()].filter(row =>
         row.user === user && row.request_hash === hash && row.status === 'completed' && row.filename
       ) : [],
     })],
-    ['AND COALESCE(data->>\'auto_nid_uncertain_subject\'', (_, [user, subject]) => ({
-      rows: [...orders.values()].filter(row => row.user === user && row.uncertain_subject === subject),
+    ['AND COALESCE(o.data->>\'auto_nid_uncertain_subject\'', (_, [user, subject]) => ({
+      rows: [...orders.values()].filter(row => row.user === user && row.uncertain_subject === subject && row.status === 'failed'),
     })],
     ['FROM services s', typeof services === 'function' ? services : { rows: services }],
     ['SELECT balance FROM users', { rows: [{ balance }] }],
     ['INSERT INTO orders', (sql, params) => {
       const order = readOrderInsert([sql, params]);
-      insertedOrder = {
+      reportOrder = {
         id: orderId,
+        service_id: order.service,
+        idempotency_key: order.key,
         status: order.status,
         price: order.price,
         paid_failure: order.data.auto_nid_paid_failure === true,
@@ -91,12 +93,29 @@ function mockQueries({ services = serviceFixture(), balance = 100, acquired = tr
         address_limited: order.data.auto_nid_address_limited === true,
         filename: null,
       };
-      orders.set(order.user + ':' + order.key, insertedOrder);
+      orders.set(order.user + ':' + order.key, reportOrder);
       return { rows: [{ id: orderId }] };
     }],
+    ['INSERT INTO auto_nid_pending_reports', (_, [, encryptedRecord]) => {
+      reportOrder.encrypted_record = encryptedRecord;
+      return { rows: [] };
+    }],
+    ["UPDATE orders SET status = 'completed'", (_, [id, user, data, price]) => {
+      reportOrder = [...orders.values()].find(row => row.user === user && row.id === id && row.status === 'failed');
+      if (!reportOrder) return { rows: [] };
+      Object.assign(reportOrder, {
+        status: 'completed', price, pdf_failed: false, charge_uncertain: false, uncertain_subject: null,
+        address_limited: JSON.parse(data).auto_nid_address_limited === true,
+      });
+      return { rows: [{ id }] };
+    }],
     ['INSERT INTO auto_nid_reports', (_, [, requestHash, filename]) => {
-      insertedOrder.request_hash = requestHash;
-      insertedOrder.filename = filename;
+      reportOrder.request_hash = requestHash;
+      reportOrder.filename = filename;
+      return { rows: [] };
+    }],
+    ['DELETE FROM auto_nid_pending_reports', () => {
+      delete reportOrder.encrypted_record;
       return { rows: [] };
     }],
   ], (sql) => { throw new Error('Unexpected SQL: ' + sql); });
@@ -175,19 +194,42 @@ test('an ambiguous provider timeout records a zero-cost attempt and blocks a fre
   expect(readOrderInsert(inserts()[0])).toMatchObject({ price: 0, status: 'failed', documents: [] });
 });
 
-test.each(products)('%s blocks another lookup without charging when both PDF attempts fail', async (type, _, price) => {
+test.each(products)('%s retries PDF rendering from encrypted data and settles once', async (type, _, price) => {
+  const record = { ...syntheticRecord, portrait: Buffer.from('mock-portrait') };
+  lookupBdxNid.mockResolvedValueOnce(record);
   buildAutoNidReportPdf.mockRejectedValueOnce(new Error('PDF renderer failed'))
     .mockResolvedValueOnce(pdf.subarray(0, pdf.length - 30));
   const input = { type, price, acceptPremiumChargeOnLookup: type === 'premium' };
-  const failure = { error: 'PDF_GENERATION_FAILED', orderId };
+  const failure = { error: 'PDF_GENERATION_FAILED', orderId, retryFromSavedData: true };
   await postLookup(input).expect(424, failure);
-  await postLookup(input).expect(424, failure);
-  await postLookup({ idempotencyKey: '911dc623-2361-4100-b24e-e845e9d5f1dd' }).expect(409, failure);
-  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
-  expect(buildAutoNidReportPdf).toHaveBeenCalledTimes(2);
   expect(payForService).not.toHaveBeenCalled();
-  expect(inserts()).toHaveLength(1);
-  expect(readOrderInsert(inserts()[0])).toMatchObject({ status: 'failed', price: 0, documents: [] });
+  const [failedOrder, source] = inserts();
+  expect(readOrderInsert(failedOrder)).toMatchObject({ status: 'failed', price: 0, documents: [] });
+  expect(source[1][1].includes(Buffer.from(record.nameBn))).toBe(false);
+  const retryKey = '911dc623-2361-4100-b24e-e845e9d5f1dd';
+  const recovered = await postLookup({ ...input, idempotencyKey: retryKey }).expect(200);
+  expect(recovered.body.downloadUrl).toContain(orderId);
+  await postLookup(input).expect(200, recovered.body);
+  await postLookup({ ...input, idempotencyKey: retryKey }).expect(200, recovered.body);
+  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
+  expect(buildAutoNidReportPdf).toHaveBeenCalledTimes(3);
+  expect(buildAutoNidReportPdf).toHaveBeenLastCalledWith(expect.objectContaining({ record }));
+  expect(payForService).toHaveBeenCalledTimes(1);
+  expect(payForService).toHaveBeenCalledWith(db.__client, expect.objectContaining({
+    amount: price, ref: 'order-nid-auto-server-copy:' + idempotencyKey + '-' + userId,
+  }));
+});
+
+test('an explicitly uncharged failure can be retried without waiting', async () => {
+  lookupBdxNid.mockRejectedValueOnce({
+    code: 'provider_unavailable', reason: 'provider_rejected', providerCharged: false,
+  });
+  await postLookup().expect(424, { error: 'PROVIDER_NOT_CHARGED' });
+  expect(inserts()).toHaveLength(0);
+  expect(payForService).not.toHaveBeenCalled();
+  await postLookup().expect(200);
+  expect(lookupBdxNid).toHaveBeenCalledTimes(2);
+  expect(payForService).toHaveBeenCalledTimes(1);
 });
 
 test.each(products)('%s recovers a broken PDF from the same record and charges once', async (type, _, price, label) => {

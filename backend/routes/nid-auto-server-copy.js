@@ -9,7 +9,7 @@ const { lookupBdxNid } = require('../lib/bdxNidClient');
 const { buildAutoNidReportPdf } = require('../lib/autoNidReportPdf');
 const { isCompletePdf } = require('../lib/pdfResponse');
 const { PDFDocument } = require('pdf-lib');
-const { storageKey, fingerprint, encryptReport } = require('../lib/autoNidReportStore');
+const { storageKey, fingerprint, encryptReport, decryptReport } = require('../lib/autoNidReportStore');
 const { products, engineIds } = require('../lib/autoNidProducts');
 const telegramNotify = require('../lib/telegramNotify'); // group notifications (2026-11-28)
 
@@ -126,29 +126,48 @@ const paidFailure = (orderId, price, refunded = false) => ({
   },
 });
 
-async function settlePurchase(client, userId, lookup, option, { hash, key, pdf, addressLimited }) {
+async function settlePurchase(client, userId, lookup, option, { hash, key, pdf, addressLimited, pending }) {
   const filename = 'nid-' + lookup.type + '-report.pdf';
   const documents = [{ type: 'delivery', filename, originalname: filename, uploaded_by: 'admin', storage: 'auto-nid-report' }];
   const data = { auto_nid_type: lookup.type };
   if (addressLimited) data.auto_nid_address_limited = true;
-  const { rows: [order] } = await client.query(
-    `INSERT INTO orders (user_id, service_id, status, data, price, idempotency_key, documents)
-       VALUES ($1, $2, $7, $3, $4, $5, $6) RETURNING id`,
-    [userId, option.serviceId, JSON.stringify(data), option.price, lookup.key, JSON.stringify(documents), 'completed']
-  );
+  let orderId;
+  if (pending) {
+    const { rows: [order] } = await client.query(
+      `UPDATE orders SET status = 'completed', data = $3, price = $4, documents = $5, updated_at = NOW()
+         WHERE id = $1 AND user_id = $2 AND status = 'failed' RETURNING id`,
+      [pending.id, userId, JSON.stringify(data), option.price, JSON.stringify(documents)]
+    );
+    if (!order) throw new Error('Recovery order unavailable');
+    orderId = order.id;
+  } else {
+    const { rows: [order] } = await client.query(
+      `INSERT INTO orders (user_id, service_id, status, data, price, idempotency_key, documents)
+         VALUES ($1, $2, $7, $3, $4, $5, $6) RETURNING id`,
+      [userId, option.serviceId, JSON.stringify(data), option.price, lookup.key, JSON.stringify(documents), 'completed']
+    );
+    orderId = order.id;
+  }
   await client.query(
     'INSERT INTO auto_nid_reports (order_id, request_hash, filename, encrypted_pdf) VALUES ($1, $2, $3, $4)',
-    [order.id, hash, filename, encryptReport(key, order.id, pdf)]
+    [orderId, hash, filename, encryptReport(key, orderId, pdf)]
   );
   await payForService(client, {
-    userId, serviceId: option.serviceId, amount: option.price, ref: 'order-' + lookup.key + '-' + userId,
+    userId, serviceId: option.serviceId, amount: option.price,
+    ref: 'order-' + (pending?.idempotency_key || lookup.key) + '-' + userId,
   });
-  const out = accepted(order.id, filename, addressLimited);
+  if (pending) await client.query('DELETE FROM auto_nid_pending_reports WHERE order_id = $1', [orderId]);
+  const out = accepted(orderId, filename, addressLimited);
   out.fresh = true;
   return out;
 }
 
-async function recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, error) {
+const pdfFailure = (orderId, retryFromSavedData = false) => ({
+  status: 424,
+  body: { error: 'PDF_GENERATION_FAILED', orderId, ...(retryFromSavedData ? { retryFromSavedData } : {}) },
+});
+
+async function recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, key, record) {
   const { rows: [order] } = await client.query(
     `INSERT INTO orders (user_id, service_id, status, data, price, idempotency_key, documents)
        VALUES ($1, $2, $7, $3, $4, $5, $6) RETURNING id`,
@@ -156,10 +175,17 @@ async function recordUndeliveredLookup(client, userId, lookup, option, hash, sub
       auto_nid_type: lookup.type,
       auto_nid_request_hash: hash,
       auto_nid_uncertain_subject: subjectHash,
-      ...(error === 'PDF_GENERATION_FAILED' ? { auto_nid_pdf_failed: true } : {}),
+      ...(record ? { auto_nid_pdf_failed: true } : {}),
     }), 0, lookup.key, '[]', 'failed']
   );
-  return { status: 424, body: { error, orderId: order.id } };
+  if (record) {
+    const source = { ...record, portrait: record.portrait?.toString('base64') };
+    await client.query('INSERT INTO auto_nid_pending_reports (order_id, encrypted_record) VALUES ($1, $2)', [
+      order.id, encryptReport(key, 'nid-pending:' + order.id, Buffer.from(JSON.stringify(source))),
+    ]);
+    return pdfFailure(order.id, true);
+  }
+  return { status: 424, body: { error: 'PROVIDER_RESPONSE_UNCONFIRMED', orderId: order.id } };
 }
 
 async function renderReport(input) {
@@ -180,7 +206,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
   const hash = fingerprint(key, userId, lookup);
   const subjectHash = fingerprint(key, userId, { ...lookup, type: 'uncertain-provider-debit', price: 0 });
   const prior = await client.query(
-    `SELECT o.id, o.status, o.price, r.filename,
+    `SELECT o.id, o.status, o.price, o.service_id, o.idempotency_key, r.filename, p.encrypted_record,
             COALESCE(r.request_hash::text, o.data->>'auto_nid_request_hash') AS request_hash,
             o.data->>'auto_nid_paid_failure' = 'true' AS paid_failure,
             o.data->>'auto_nid_pdf_failed' = 'true' AS pdf_failed,
@@ -188,59 +214,71 @@ async function deliver(client, userId, lookup, apiKey, key) {
             o.data->>'auto_nid_address_limited' = 'true' AS address_limited
        FROM orders o
        LEFT JOIN auto_nid_reports r ON r.order_id = o.id
+       LEFT JOIN auto_nid_pending_reports p ON p.order_id = o.id
        WHERE o.user_id = $1 AND o.idempotency_key = $2`, [userId, lookup.key]
   );
+  let pending;
   if (prior.rows.length) {
     const row = prior.rows[0];
     if (row.request_hash !== hash) return reject(409, 'IDEMPOTENCY_CONFLICT');
-    if (row.pdf_failed) return { status: 424, body: { error: 'PDF_GENERATION_FAILED', orderId: row.id } };
-    if (row.charge_uncertain) return uncertainLookup(row.id);
+    if (row.pdf_failed) {
+      if (!row.encrypted_record || row.status !== 'failed') return pdfFailure(row.id);
+      pending = row;
+    } else if (row.charge_uncertain) return uncertainLookup(row.id);
     if (row.paid_failure) return paidFailure(row.id, row.price, row.status === 'refunded');
     if (['completed', 'delivered', 'refunded'].includes(row.status)) {
       return row.filename ? accepted(row.id, row.filename, row.address_limited)
         : { status: 409, body: { error: 'REPORT_UNAVAILABLE', orderId: row.id } };
     }
-    return reject(409, 'SERVICE_UNAVAILABLE');
+    if (!pending) return reject(409, 'SERVICE_UNAVAILABLE');
   }
 
-  // A reload can lose the browser's request key after the report was committed.
-  const { rows: [recent] } = await client.query(
-    `SELECT o.id, r.filename, o.data->>'auto_nid_address_limited' = 'true' AS address_limited
-       FROM orders o
-       JOIN auto_nid_reports r ON r.order_id = o.id
-      WHERE o.user_id = $1 AND r.request_hash = $2
-        AND o.status IN ('completed', 'delivered')
-        AND o.created_at >= NOW() - INTERVAL '10 minutes'
-      ORDER BY o.created_at DESC
-      LIMIT 1`, [userId, hash]
-  );
-  if (recent) return accepted(recent.id, recent.filename, recent.address_limited);
+  if (!pending) {
+    // A reload can lose the browser's key after the report was committed.
+    const { rows: [recent] } = await client.query(
+      `SELECT o.id, r.filename, o.data->>'auto_nid_address_limited' = 'true' AS address_limited
+         FROM orders o
+         JOIN auto_nid_reports r ON r.order_id = o.id
+        WHERE o.user_id = $1 AND r.request_hash = $2
+          AND o.status IN ('completed', 'delivered')
+          AND GREATEST(o.created_at, o.updated_at) >= NOW() - INTERVAL '10 minutes'
+        ORDER BY GREATEST(o.created_at, o.updated_at) DESC
+        LIMIT 1`, [userId, hash]
+    );
+    if (recent) return accepted(recent.id, recent.filename, recent.address_limited);
 
-  const unresolved = await client.query(
-    `SELECT id, data->>'auto_nid_paid_failure' = 'true' AS paid_failure,
-            data->>'auto_nid_pdf_failed' = 'true' AS pdf_failed
-      FROM orders WHERE user_id = $1 AND status IN ('failed', 'refunded')
-        AND COALESCE(data->>'auto_nid_uncertain_subject', data->>'auto_nid_paid_subject') = $2
-        AND created_at >= NOW() - INTERVAL '24 hours'
-      ORDER BY created_at DESC LIMIT 1`, [userId, subjectHash]
-  );
-  if (unresolved.rows.length) {
-    const row = unresolved.rows[0];
-    if (row.pdf_failed) return { status: 409, body: { error: 'PDF_GENERATION_FAILED', orderId: row.id } };
-    if (row.paid_failure) {
-      return { status: 409, body: { error: 'PREVIOUS_PAID_REPORT_FAILURE', orderId: row.id } };
+    const { rows: [row] } = await client.query(
+      `SELECT o.id, o.service_id, o.idempotency_key, o.status, p.encrypted_record,
+              o.data->>'auto_nid_request_hash' AS request_hash,
+              o.data->>'auto_nid_paid_failure' = 'true' AS paid_failure,
+              o.data->>'auto_nid_pdf_failed' = 'true' AS pdf_failed
+        FROM orders o LEFT JOIN auto_nid_pending_reports p ON p.order_id = o.id
+        WHERE o.user_id = $1 AND o.status IN ('failed', 'refunded')
+          AND COALESCE(o.data->>'auto_nid_uncertain_subject', o.data->>'auto_nid_paid_subject') = $2
+          AND (p.order_id IS NOT NULL OR o.created_at >= NOW() - INTERVAL '24 hours')
+        ORDER BY o.created_at DESC LIMIT 1`, [userId, subjectHash]
+    );
+    if (row) {
+      if (row.pdf_failed) {
+        if (!row.encrypted_record || row.status !== 'failed') return pdfFailure(row.id);
+        if (row.request_hash !== hash) return reject(409, 'PENDING_REPORT_MISMATCH');
+        pending = row;
+      } else if (row.paid_failure) {
+        return { status: 409, body: { error: 'PREVIOUS_PAID_REPORT_FAILURE', orderId: row.id } };
+      } else {
+        return uncertainLookup(row.id);
+      }
     }
-    return uncertainLookup(row.id);
   }
 
   const premium = lookup.type === 'premium';
   if (premium && !lookup.acceptedPremiumTerms) return reject(409, 'PREMIUM_TERMS_CHANGED');
   // Premium locks the quoted service and wallet before the upstream request.
-  const selectOption = async () => (await loadOptions(client, userId, Boolean(apiKey), premium))
+  const selectOption = async () => (await loadOptions(client, userId, Boolean(apiKey) || Boolean(pending), premium))
     .find(option => option.type === lookup.type);
   const option = await selectOption();
   if (!option.available) return reject(403, 'SERVICE_UNAVAILABLE');
-  if (option.price !== lookup.price) return reject(409, 'PRICE_CHANGED');
+  if (option.price !== lookup.price || (pending && pending.service_id !== option.serviceId)) return reject(409, 'PRICE_CHANGED');
   const balance = await walletBalance(client, userId, premium);
   const credit = premium
     ? await availableFor(client, userId, option.serviceId, { lock: true })
@@ -248,14 +286,24 @@ async function deliver(client, userId, lookup, apiKey, key) {
   if (Math.round((balance + credit) * 100) < Math.round(option.price * 100)) return reject(402, 'INSUFFICIENT_BALANCE');
 
   let record;
-  try {
-    record = await lookupBdxNid({ type: lookup.type, nid: lookup.nid, dob: lookup.dob, apiKey });
-  } catch (err) {
-    if (err.providerCharged === true ||
-        (err.code === 'provider_unavailable' && err.reason && err.providerCharged === undefined)) {
-      return recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, 'PROVIDER_RESPONSE_UNCONFIRMED');
+  if (pending) {
+    try {
+      record = JSON.parse(decryptReport(key, 'nid-pending:' + pending.id, pending.encrypted_record).toString('utf8'));
+      if (record.portrait) record.portrait = Buffer.from(record.portrait, 'base64');
+    } catch {
+      safeLog('[nid-auto-server-copy] saved report record could not be read');
+      return pdfFailure(pending.id);
     }
-    throw err;
+  } else {
+    try {
+      record = await lookupBdxNid({ type: lookup.type, nid: lookup.nid, dob: lookup.dob, apiKey });
+    } catch (err) {
+      if (err.providerCharged === false && err.code !== 'record_not_found') return reject(424, 'PROVIDER_NOT_CHARGED');
+      if (err.providerCharged === true || (err.reason && err.providerCharged === undefined)) {
+        return recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, key);
+      }
+      throw err;
+    }
   }
 
   let pdf;
@@ -267,7 +315,8 @@ async function deliver(client, userId, lookup, apiKey, key) {
       pdf = await renderReport({ type: lookup.type, label: option.label, record, useBasicLayout: true });
     } catch (fallbackError) {
       safeLog('[nid-auto-server-copy] fallback PDF creation failed after verification', lookup.type);
-      return recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, 'PDF_GENERATION_FAILED');
+      return pending ? pdfFailure(pending.id, true)
+        : recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, key, record);
     }
   }
   if (!premium) {
@@ -276,7 +325,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
     if (latestOption.price !== option.price) return reject(409, 'PRICE_CHANGED');
   }
   const addressLimited = premium && (!record.presentAddress || !record.permanentAddress);
-  return settlePurchase(client, userId, lookup, option, { hash, key, pdf, addressLimited });
+  return settlePurchase(client, userId, lookup, option, { hash, key, pdf, addressLimited, pending });
 }
 
 router.post('/lookup', async (req, res) => {

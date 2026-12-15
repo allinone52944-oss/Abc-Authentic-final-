@@ -205,7 +205,7 @@ function normalizeResult(payload, { type, nid, dob }) {
   const code = cleanText(response.code).toLowerCase();
   if ((payload.http_status === 200 || payload.http_status === 404)
       && (NO_RECORD_CODES.has(status) || NO_RECORD_CODES.has(code))) {
-    throw providerError('record_not_found');
+    throw providerError('record_not_found', 'provider_no_record');
   }
   if (payload.http_status !== 200 || (status && status !== 'success')) throw providerError(undefined, 'provider_rejected');
 
@@ -264,10 +264,6 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
   } catch {
     throw providerError(undefined, signal.aborted ? 'timeout' : 'connection_error');
   }
-  if (!response.ok && response.status !== 404 && type !== 'premium') {
-    await response.body?.cancel().catch(() => {});
-    throw providerError(undefined, 'provider_http_error');
-  }
   try {
     payload = JSON.parse((await readBoundedBody(response, MAX_RESPONSE_BYTES)).toString('utf8'));
   } catch {
@@ -318,11 +314,14 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
         'debit_flag=' + (typeof payload?.charged === 'boolean' ? 'present' : 'missing'),
       ].join(' ');
     }
-    if (type === 'premium') {
-      const charged = providerDebitStatus(payload);
-      if (charged === true || (charged === false && error.code === 'record_not_found' && isEmptyRecordResponse(payload.response))) {
-        error.providerCharged = charged;
-      }
+    const charged = providerDebitStatus(payload);
+    if (charged === true) {
+      error.providerCharged = true;
+    } else if (charged === false && (response.ok || response.status === payload.http_status)
+        && payload.http_status < 500 && isEmptyRecordResponse(payload.response)) {
+      const status = cleanText(payload.response.status).toLowerCase();
+      const explicitFailure = ['error', 'failed', 'failure', 'rejected'].includes(status);
+      if (error.code === 'record_not_found' || explicitFailure) error.providerCharged = false;
     }
     throw error;
   }
@@ -349,7 +348,7 @@ async function lookupBdxNid(input, fetchImpl = globalThis.fetch) {
   } catch (e) {
     if (e.code === 'provider_unavailable') {
       safeLog('[nid-auto-server-copy] provider lookup failed', type, e.reason || 'unclassified',
-        e.providerCharged === true ? 'debit_confirmed' : 'debit_unknown',
+        e.providerCharged === true ? 'debit_confirmed' : e.providerCharged === false ? 'debit_not_taken' : 'debit_unknown',
         'nid_digits=' + nid.length, 'elapsed_ms=' + (Date.now() - startedAt), ...(e.shape ? [e.shape] : []));
     }
     throw e;
