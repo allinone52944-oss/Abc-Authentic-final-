@@ -178,6 +178,7 @@
         PROVIDER_UNAVAILABLE: 'তথ্যের উৎস থেকে যাচাইযোগ্য জবাব পাওয়া যায়নি। টাকা কাটা দেখলে একই অনুরোধ আবার পাঠানোর আগে সাপোর্টে জানান।',
         PROVIDER_RESPONSE_UNCONFIRMED: 'তথ্যদাতার কাছ থেকে PDF তৈরির তথ্য পাওয়া যায়নি। সাইটের ওয়ালেট থেকে টাকা কাটা হয়নি। দুবার চার্জ এড়াতে আগের অনুরোধের চার্জ যাচাই করুন।',
         PROVIDER_CHARGE_UNCERTAIN: 'আগের অনুরোধের PDF পাওয়া যায়নি। সাইটের ওয়ালেট থেকে টাকা কাটা হয়নি। দুবার চার্জ এড়াতে তথ্যদাতার চার্জ যাচাই করুন।',
+        PROVIDER_DEBITED_NO_REPORT: 'তথ্যদাতা চার্জ করেছে, তবে PDF-এর জন্য তথ্য যাচাই করা যায়নি। সাইটের ওয়ালেট থেকে টাকা কাটা হয়নি। অনুরোধ নম্বর দিয়ে সাপোর্টে জানান।',
         PDF_GENERATION_FAILED: 'তথ্য যাচাই হয়েছে, তবে PDF তৈরি করা যায়নি। সাইটের ওয়ালেট থেকে টাকা কাটা হয়নি।',
         PREVIOUS_PAID_REPORT_FAILURE: 'এই তথ্য দিয়ে আগের পেইড চেষ্টায় রিপোর্ট তৈরি হয়নি। আবার চার্জ এড়াতে ২৪ ঘণ্টার মধ্যে নতুন অনুরোধ বন্ধ আছে। সাপোর্টে জানান।',
         REPORT_UNAVAILABLE: 'আগের অর্ডারের PDF পাওয়া যাচ্ছে না। নতুন অনুরোধ দেওয়ার আগে সাপোর্টে জানান।',
@@ -391,7 +392,7 @@
               ? 'যাচাই করা তথ্য সংরক্ষিত আছে। একই তথ্য দিয়ে আবার চাপলে BD-X এ দ্বিতীয় বার অনুরোধ না পাঠিয়ে PDF তৈরি হবে।'
               : Object.hasOwn(errorMessages, result?.error)
                 ? errorMessages[result.error] : ABC.httpErrBn(response.status, 'সার্ভার কপি তৈরি');
-            const supportReference = result?.error === 'PDF_GENERATION_FAILED' && /^[a-z0-9-]+$/i.test(result.orderId || '')
+            const supportReference = ['PDF_GENERATION_FAILED', 'PROVIDER_DEBITED_NO_REPORT'].includes(result?.error) && /^[a-z0-9-]+$/i.test(result.orderId || '')
               ? ' সাপোর্টের জন্য অনুরোধ নম্বর ' + result.orderId : '';
             showMessage('error', message + supportReference);
             if (result?.error === 'PRICE_CHANGED' || result?.error === 'SERVICE_UNAVAILABLE') {

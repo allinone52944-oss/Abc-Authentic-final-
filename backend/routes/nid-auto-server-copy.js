@@ -107,9 +107,9 @@ router.get('/options', async (req, res) => {
 });
 
 const reject = (status, error) => ({ status, body: { error } });
-const uncertainLookup = orderId => ({
+const uncertainLookup = (orderId, providerDebited) => ({
   status: 409,
-  body: { error: 'PROVIDER_CHARGE_UNCERTAIN', orderId },
+  body: { error: providerDebited ? 'PROVIDER_DEBITED_NO_REPORT' : 'PROVIDER_CHARGE_UNCERTAIN', orderId },
 });
 const accepted = (orderId, filename, addressLimited) => ({
   status: 200,
@@ -167,7 +167,7 @@ const pdfFailure = (orderId, retryFromSavedData = false) => ({
   body: { error: 'PDF_GENERATION_FAILED', orderId, ...(retryFromSavedData ? { retryFromSavedData } : {}) },
 });
 
-async function recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, key, record) {
+async function recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, key, record, providerDebited = false) {
   const { rows: [order] } = await client.query(
     `INSERT INTO orders (user_id, service_id, status, data, price, idempotency_key, documents)
        VALUES ($1, $2, $7, $3, $4, $5, $6) RETURNING id`,
@@ -175,6 +175,7 @@ async function recordUndeliveredLookup(client, userId, lookup, option, hash, sub
       auto_nid_type: lookup.type,
       auto_nid_request_hash: hash,
       auto_nid_uncertain_subject: subjectHash,
+      ...(providerDebited ? { auto_nid_provider_debited: true } : {}),
       ...(record ? { auto_nid_pdf_failed: true } : {}),
     }), 0, lookup.key, '[]', 'failed']
   );
@@ -185,7 +186,7 @@ async function recordUndeliveredLookup(client, userId, lookup, option, hash, sub
     ]);
     return pdfFailure(order.id, true);
   }
-  return { status: 424, body: { error: 'PROVIDER_RESPONSE_UNCONFIRMED', orderId: order.id } };
+  return { status: 424, body: { error: providerDebited ? 'PROVIDER_DEBITED_NO_REPORT' : 'PROVIDER_RESPONSE_UNCONFIRMED', orderId: order.id } };
 }
 
 async function renderReport(input) {
@@ -212,6 +213,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
             o.data->>'auto_nid_paid_failure' = 'true' AS paid_failure,
             o.data->>'auto_nid_pdf_failed' = 'true' AS pdf_failed,
             o.data->>'auto_nid_uncertain_subject' IS NOT NULL AS charge_uncertain,
+            o.data->>'auto_nid_provider_debited' = 'true' AS provider_debited,
             o.data->>'auto_nid_address_limited' = 'true' AS address_limited
        FROM orders o
        LEFT JOIN auto_nid_reports r ON r.order_id = o.id
@@ -225,7 +227,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
     if (row.pdf_failed) {
       if (!row.encrypted_record || row.status !== 'failed') return pdfFailure(row.id);
       pending = row;
-    } else if (row.charge_uncertain) return uncertainLookup(row.id);
+    } else if (row.charge_uncertain) return uncertainLookup(row.id, row.provider_debited);
     if (row.paid_failure) return paidFailure(row.id, row.price, row.status === 'refunded');
     if (['completed', 'delivered', 'refunded'].includes(row.status)) {
       return row.filename ? accepted(row.id, row.filename, row.address_limited)
@@ -251,6 +253,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
     const { rows: [row] } = await client.query(
       `SELECT o.id, o.service_id, o.idempotency_key, o.status, p.encrypted_record,
               o.data->>'auto_nid_request_hash' AS request_hash,
+              o.data->>'auto_nid_provider_debited' = 'true' AS provider_debited,
               o.data->>'auto_nid_paid_failure' = 'true' AS paid_failure,
               o.data->>'auto_nid_pdf_failed' = 'true' AS pdf_failed
         FROM orders o LEFT JOIN auto_nid_pending_reports p ON p.order_id = o.id
@@ -267,7 +270,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
       } else if (row.paid_failure) {
         return { status: 409, body: { error: 'PREVIOUS_PAID_REPORT_FAILURE', orderId: row.id } };
       } else {
-        return uncertainLookup(row.id);
+        return uncertainLookup(row.id, row.provider_debited);
       }
     }
   }
@@ -304,7 +307,7 @@ async function deliver(client, userId, lookup, apiKey, key) {
           ? reject(422, 'RECORD_NOT_FOUND') : reject(424, 'PROVIDER_NOT_CHARGED');
       }
       if (err.providerCharged === true || (err.reason && err.providerCharged === undefined)) {
-        return recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, key);
+        return recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, key, undefined, err.providerCharged === true);
       }
       throw err;
     }
@@ -329,7 +332,17 @@ async function deliver(client, userId, lookup, apiKey, key) {
     if (latestOption.price !== option.price) return reject(409, 'PRICE_CHANGED');
   }
   const addressLimited = premium && (!record.presentAddress || !record.permanentAddress);
-  return settlePurchase(client, userId, lookup, option, { hash, reportScope, key, pdf, addressLimited, pending });
+  // Preserve the verified source if a PDF write or wallet transaction fails.
+  // Rolling back the savepoint also removes any partial order or wallet debit.
+  await client.query('SAVEPOINT auto_nid_settlement');
+  try {
+    return await settlePurchase(client, userId, lookup, option, { hash, reportScope, key, pdf, addressLimited, pending });
+  } catch (err) {
+    await client.query('ROLLBACK TO SAVEPOINT auto_nid_settlement');
+    safeLog('[nid-auto-server-copy] report settlement failed after verification', lookup.type);
+    return pending ? pdfFailure(pending.id, true)
+      : recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, key, record);
+  }
 }
 
 router.post('/lookup', async (req, res) => {

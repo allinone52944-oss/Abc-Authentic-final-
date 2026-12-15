@@ -60,7 +60,19 @@ function readOrderInsert([, [user, service, data, price, key, documents, status]
 function mockQueries({ services = serviceFixture(), balance = 100, acquired = true, reportIsRecent = true } = {}) {
   const orders = new Map();
   let reportOrder;
+  let settlementOrders, settlementReportOrder;
   db.__routeQuery([
+    ["ROLLBACK TO SAVEPOINT auto_nid_settlement", () => {
+      orders.clear();
+      for (const [key, order] of settlementOrders) orders.set(key, order);
+      reportOrder = settlementReportOrder && orders.get(settlementReportOrder);
+      return { rows: [] };
+    }],
+    ["SAVEPOINT auto_nid_settlement", () => {
+      settlementOrders = new Map([...orders].map(([key, order]) => [key, { ...order }]));
+      settlementReportOrder = reportOrder && reportOrder.user + ':' + reportOrder.idempotency_key;
+      return { rows: [] };
+    }],
     ['pg_try_advisory_xact_lock', { rows: [{ acquired }] }],
     ['LEFT JOIN auto_nid_reports', (_, [user, key]) => {
       const row = orders.get(user + ':' + key);
@@ -87,6 +99,7 @@ function mockQueries({ services = serviceFixture(), balance = 100, acquired = tr
         paid_failure: order.data.auto_nid_paid_failure === true,
         pdf_failed: order.data.auto_nid_pdf_failed === true,
         charge_uncertain: Boolean(order.data.auto_nid_uncertain_subject),
+        provider_debited: order.data.auto_nid_provider_debited === true,
         uncertain_subject: order.data.auto_nid_uncertain_subject || order.data.auto_nid_paid_subject,
         user: order.user,
         request_hash: order.data.auto_nid_request_hash || null,
@@ -220,6 +233,18 @@ test.each(products)('%s retries PDF rendering from encrypted data and settles on
   expect(payForService).toHaveBeenCalledWith(db.__client, expect.objectContaining({
     amount: price, ref: 'order-nid-auto-server-copy:' + idempotencyKey + '-' + userId,
   }));
+});
+
+test('a wallet write failure preserves the verified source and retries without a provider call', async () => {
+  payForService.mockRejectedValueOnce(new Error('Wallet write failed'));
+  await postLookup(premiumLookup).expect(424, {
+    error: 'PDF_GENERATION_FAILED', orderId, retryFromSavedData: true,
+  });
+  expect(db.__client.query).toHaveBeenCalledWith('ROLLBACK TO SAVEPOINT auto_nid_settlement');
+  const downloaded = await postLookup(premiumLookup).expect(200);
+  await postLookup(premiumLookup).expect(200, downloaded.body);
+  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
+  expect(payForService).toHaveBeenCalledTimes(2);
 });
 
 test('an explicitly uncharged failure can be retried without waiting', async () => {
@@ -440,8 +465,8 @@ test.each(products)('%s does not charge when provider debits without returning v
     code: 'provider_unavailable', providerCharged: true,
   }));
   const input = { type, price, acceptPremiumChargeOnLookup: type === 'premium' };
-  await postLookup(input).expect(424, { error: 'PROVIDER_RESPONSE_UNCONFIRMED', orderId });
-  await postLookup(input).expect(409, { error: 'PROVIDER_CHARGE_UNCERTAIN', orderId });
+  await postLookup(input).expect(424, { error: 'PROVIDER_DEBITED_NO_REPORT', orderId });
+  await postLookup(input).expect(409, { error: 'PROVIDER_DEBITED_NO_REPORT', orderId });
   expect(lookupBdxNid).toHaveBeenCalledTimes(1);
   expect(buildAutoNidReportPdf).not.toHaveBeenCalled();
   expect(payForService).not.toHaveBeenCalled();
