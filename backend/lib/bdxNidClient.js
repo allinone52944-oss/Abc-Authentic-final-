@@ -218,7 +218,7 @@ function normalizeResult(payload, { type, nid, dob }) {
   const dateOfBirth = normalizeDob(data.dateOfBirth);
   const nameBn = cleanText(data.nameBn) || cleanText(data.name);
   const nameEn = cleanText(data.nameEn);
-  const matchesLegacyId = nid.length === 13 && oldNid === nid;
+  const matchesLegacyId = (nid.length === 13 || nid.length === 17) && oldNid === nid;
   if ((nationalId !== nid && pin !== nid && !matchesLegacyId) || dateOfBirth !== dob) {
     throw providerError(undefined, 'identity_not_matched');
   }
@@ -350,7 +350,7 @@ async function lookupBdxNid(input, fetchImpl = globalThis.fetch) {
     if (e.code === 'provider_unavailable') {
       safeLog('[nid-auto-server-copy] provider lookup failed', type, e.reason || 'unclassified',
         e.providerCharged === true ? 'debit_confirmed' : 'debit_unknown',
-        'elapsed_ms=' + (Date.now() - startedAt), ...(e.shape ? [e.shape] : []));
+        'nid_digits=' + nid.length, 'elapsed_ms=' + (Date.now() - startedAt), ...(e.shape ? [e.shape] : []));
     }
     throw e;
   }

@@ -85,6 +85,23 @@ describe('BD-X NID adapter', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  test.each(['backup', 'half', 'premium'])('%s matches a 17-digit legacy NID without changing the request number', async type => {
+    const oldNid = '19011234567890123';
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(reply({ status: 'success', data: { ...identity, oldNid } }))
+      .mockResolvedValueOnce(reply({ status: 'success', data: { ...identity, oldNid, dateOfBirth: '1901-02-04' } }));
+    const lookup = { ...input, type, nid: oldNid };
+    await expect(lookupBdxNid(lookup, fetchImpl)).resolves.toMatchObject({
+      nationalId: identity.nationalId, dateOfBirth: identity.dateOfBirth,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0][0].searchParams.get('nid')).toBe(oldNid);
+    await expect(lookupBdxNid(lookup, fetchImpl)).rejects.toMatchObject({
+      code: 'provider_unavailable', reason: 'identity_not_matched',
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   test('enriches the Premium address line with useful structured fields and keeps both addresses separate', async () => {
     const fetchImpl = jest.fn().mockResolvedValue(reply({ status: 'success', data: {
       ...identity,
