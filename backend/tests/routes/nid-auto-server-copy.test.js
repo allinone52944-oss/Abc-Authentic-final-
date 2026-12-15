@@ -235,6 +235,36 @@ test.each(products)('%s retries PDF rendering from encrypted data and settles on
   }));
 });
 
+test('Premium renders and downloads a real PDF from its saved record after both layouts fail', async () => {
+  const { buildAutoNidReportPdf: renderRealPdf } = jest.requireActual('../../lib/autoNidReportPdf');
+  lookupBdxNid.mockResolvedValueOnce({ ...syntheticRecord, nameEn: 'Synthetic Recovery Sample' });
+  buildAutoNidReportPdf.mockRejectedValueOnce(new Error('Primary renderer failed'))
+    .mockRejectedValueOnce(new Error('Fallback renderer failed'))
+    .mockImplementationOnce(renderRealPdf);
+
+  await postLookup(premiumLookup).expect(424, {
+    error: 'PDF_GENERATION_FAILED', orderId, retryFromSavedData: true,
+  });
+  expect(payForService).not.toHaveBeenCalled();
+  lookupBdxNid.mockImplementation(() => { throw new Error('Unexpected second provider call'); });
+
+  const recovered = await postLookup(premiumLookup).expect(200);
+  const [, [, , filename, encryptedPdf]] = inserts().find(([sql]) => sql.includes('INSERT INTO auto_nid_reports'));
+  db.__routeQuery([
+    ['SELECT status, documents FROM orders', { rows: [{
+      status: 'completed', documents: [{ filename, uploaded_by: 'admin', storage: 'auto-nid-report' }],
+    }] }],
+    ['SELECT r.encrypted_pdf', { rows: [{ encrypted_pdf: encryptedPdf }] }],
+  ]);
+  const download = await withUser(request(app).get(recovered.body.downloadUrl))
+    .expect(200).expect('Content-Type', 'application/pdf');
+  expect(download.body).toEqual(decryptReport(storageKey(), orderId, encryptedPdf));
+  const document = await require('pdf-lib').PDFDocument.load(download.body);
+  expect(document.getPageCount()).toBeGreaterThan(0);
+  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
+  expect(payForService).toHaveBeenCalledTimes(1);
+});
+
 test('a wallet write failure preserves the verified source and retries without a provider call', async () => {
   payForService.mockRejectedValueOnce(new Error('Wallet write failed'));
   await postLookup(premiumLookup).expect(424, {
