@@ -406,7 +406,7 @@ describe('BD-X NID adapter', () => {
 
   test('accepts a matching 6 June birth date and rejects a 6 January mismatch for a 17-digit Premium input', async () => {
     const nid = '19930000000000001';
-    const record = { ...identity, oldNid: nid, dateOfBirth: '06/06/1993' };
+    const record = { ...identity, pin: nid, dateOfBirth: '06 Jun 1993' };
     const fetchImpl = jest.fn(async () => reply({ status: 'success', data: record }));
 
     await expect(lookupBdxNid({ ...input, type: 'premium', nid, dob: '1993-06-06' }, fetchImpl))

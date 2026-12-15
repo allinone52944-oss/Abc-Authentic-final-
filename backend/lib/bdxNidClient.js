@@ -76,7 +76,14 @@ function isIsoDate(value) {
 function normalizeDob(value) {
   const date = normalizeDigits(cleanText(value));
   const dayFirst = /^(\d{2})([/-])(\d{2})\2(\d{4})$/.exec(date);
-  const isoDate = dayFirst ? `${dayFirst[4]}-${dayFirst[3]}-${dayFirst[1]}` : date;
+  const namedMonth = /^(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})$/i.exec(date);
+  let isoDate = dayFirst ? `${dayFirst[4]}-${dayFirst[3]}-${dayFirst[1]}` : date;
+  if (namedMonth) {
+    const [, day, month, year] = namedMonth;
+    const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    const monthNumber = String(months.indexOf(month.toLowerCase()) + 1).padStart(2, '0');
+    isoDate = `${year}-${monthNumber}-${day.padStart(2, '0')}`;
+  }
   return isIsoDate(isoDate) ? isoDate : '';
 }
 
