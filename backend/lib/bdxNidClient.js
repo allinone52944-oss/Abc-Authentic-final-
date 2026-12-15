@@ -249,6 +249,12 @@ function normalizeResult(payload, { type, nid, dob }) {
   return result;
 }
 
+function responseStatusLog(response, payload) {
+  const status = payload?.http_status;
+  const reported = Number.isInteger(status) && status >= 200 && status <= 599 ? status : 'unavailable';
+  return 'http_transport=' + response.status + ' provider_payload_status=' + reported;
+}
+
 async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signal) {
   let response;
   let payload;
@@ -264,11 +270,15 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
   } catch {
     throw providerError(undefined, signal.aborted ? 'timeout' : 'connection_error');
   }
+  let body;
   try {
-    payload = JSON.parse((await readBoundedBody(response, MAX_RESPONSE_BYTES)).toString('utf8'));
+    body = await readBoundedBody(response, MAX_RESPONSE_BYTES);
+    payload = JSON.parse(body.toString('utf8'));
   } catch {
-    // Keep provider URLs and raw response bodies out of the production logs.
-    throw providerError(undefined, signal.aborted ? 'timeout' : 'invalid_response_body');
+    // Log fixed metadata without including the response body or request URL.
+    const error = providerError(undefined, signal.aborted ? 'timeout' : 'invalid_response_body');
+    error.shape = responseStatusLog(response, payload) + ' body_read=' + (body ? 'complete' : 'failed');
+    throw error;
   }
 
   try {
@@ -302,11 +312,12 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
     return record;
   } catch (e) {
     const error = providerError(e.code === 'record_not_found' ? 'record_not_found' : undefined, e.reason);
+    error.shape = responseStatusLog(response, payload);
     if (e.reason === 'invalid_envelope') {
       // Fixed type names and flags only. Never log any provider field values.
       const kind = value => value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
       error.shape = [
-        'http=' + response.status, 'body=' + kind(payload),
+        error.shape, 'body=' + kind(payload),
         'response=' + kind(payload?.response), 'data=' + kind(payload?.data),
         'status=' + kind(payload?.status), 'success_flag=' + (typeof payload?.success === 'boolean' ? 'present' : 'missing'),
         'identity_fields=' + (recordObject(payload) &&

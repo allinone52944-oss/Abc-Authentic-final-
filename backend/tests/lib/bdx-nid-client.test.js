@@ -388,6 +388,34 @@ describe('BD-X NID adapter', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  test('separates transport and provider statuses without recording a private error body', async () => {
+    const validEnvelope = jest.fn(async () => reply({ status: 'error', message: 'private provider detail' }, 400, 404));
+    const unreadable = jest.fn(async () => new Response('private provider detail', { status: 404 }));
+
+    await expect(lookupBdxNid({ ...input, type: 'premium' }, validEnvelope)).rejects.toMatchObject({
+      reason: 'provider_http_error',
+      shape: 'http_transport=404 provider_payload_status=400',
+    });
+    await expect(lookupBdxNid({ ...input, type: 'premium' }, unreadable)).rejects.toMatchObject({
+      reason: 'invalid_response_body',
+      shape: 'http_transport=404 provider_payload_status=unavailable body_read=complete',
+    });
+    expect(validEnvelope).toHaveBeenCalledTimes(1);
+    expect(unreadable).toHaveBeenCalledTimes(1);
+  });
+
+  test('accepts a matching 6 June birth date and rejects a 6 January mismatch for a 17-digit Premium input', async () => {
+    const nid = '19930000000000001';
+    const record = { ...identity, oldNid: nid, dateOfBirth: '06/06/1993' };
+    const fetchImpl = jest.fn(async () => reply({ status: 'success', data: record }));
+
+    await expect(lookupBdxNid({ ...input, type: 'premium', nid, dob: '1993-06-06' }, fetchImpl))
+      .resolves.toMatchObject({ dateOfBirth: '1993-06-06' });
+    expect(fetchImpl.mock.calls[0][0].searchParams.get('dob')).toBe('1993-06-06');
+    await expect(lookupBdxNid({ ...input, type: 'premium', nid, dob: '1993-01-06' }, fetchImpl))
+      .rejects.toMatchObject({ reason: 'identity_not_matched' });
+  });
+
   test('checks Premium identity before returning the address result', async () => {
     const fetchImpl = async () => reply({ status: 'success', data: {
       ...identity, ...addresses, nationalId: '0000000001',
