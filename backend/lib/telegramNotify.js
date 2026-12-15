@@ -174,19 +174,24 @@ function notifyVerify(params = {}, fetchImpl = globalThis.fetch) {
 
 function notifySuccess(params = {}, fetchImpl = globalThis.fetch) {
   const service = label(params.serviceLabel, 'ডিজিটাল সেবা');
-  const fileStatus = params.fileReady === true ? '\n✅ আপনার ফাইল ডাউনলোডের জন্য প্রস্তুত' : '';
+  const fileStatus = params.fileReady === true ? 'ফাইল ডাউনলোডের জন্য প্রস্তুত' : '';
   const reference = formatReference(params.orderId);
+  const amount = formatAmount(params.fee);
   const details = [
-    reference && `🧾 রেফারেন্স · ${reference}`,
-    `👤 ${maskName(params.userName)}`,
-    formatAmount(params.fee),
-  ].filter(Boolean).join(' · ');
+    noticeRow('👤', 'গ্রাহক', maskName(params.userName)),
+    reference && noticeRow('🧾', 'রেফারেন্স', reference),
+    amount && noticeRow('💳', 'ফি', amount),
+  ].filter(Boolean).join('\n');
+  const result = [
+    `📄 <b>${service}</b>`,
+    '✅ <b>অভিনন্দন! আপনার কাজটি সফলভাবে সম্পন্ন হয়েছে।</b>',
+    fileStatus,
+  ].filter(Boolean).join('\n');
 
   return sendNotice([
     '✦ <b>ALL IN ONE</b> · স্বয়ংক্রিয় সেবা',
-    '🎉 <b>অভিনন্দন! আপনার কাজটি সফলভাবে সম্পন্ন হয়েছে।</b>',
-    `<blockquote>📄 <b>${service}</b>${fileStatus}</blockquote>`,
-    [details, timeRow()].join('\n'),
+    result,
+    `<blockquote>${details}</blockquote>\n${timeRow()}`,
   ].join('\n\n'), fetchImpl, actions.history);
 }
 

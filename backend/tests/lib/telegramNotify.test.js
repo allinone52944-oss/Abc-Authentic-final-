@@ -151,13 +151,12 @@ describe('telegramNotify sending', () => {
     // Headline wording is owner-approved — exact, never reworded.
     expect(body.text).toContain('<b>অভিনন্দন! আপনার কাজটি সফলভাবে সম্পন্ন হয়েছে।</b>');
     expect(body.text).toMatch(/^✦ <b>ALL IN ONE<\/b> · স্বয়ংক্রিয় সেবা\n\n/);
-    expect(body.text).toContain('🎉');
-    expect(body.text).toContain('👤 জা***');
+    expect(body.text).toContain('👤 <b>গ্রাহক</b> · জা***');
     expect(body.text).not.toContain('01XXXXXXX78');
-    expect(body.text).toContain('<blockquote>📄 <b>NID Server Copy (Premium)</b></blockquote>');
+    expect(body.text).toContain('📄 <b>NID Server Copy (Premium)</b>\n✅ <b>অভিনন্দন!');
     expect(body.text).not.toContain('ফাইল ডাউনলোডের জন্য প্রস্তুত');
     expect(body.text).toContain('৳১৫০');
-    expect(body.text).toContain('রেফারেন্স · <code>#ord-9</code>');
+    expect(body.text).toContain('<b>রেফারেন্স</b> · <code>#ord-9</code>\n💳 <b>ফি</b> · <b>৳১৫০</b></blockquote>');
     expect(body.text).toMatch(/🕒 <b>সময়<\/b> · <i>\d{2} [A-Za-z]+ \d{4}, \d{2}:\d{2} (AM|PM) · ঢাকা<\/i>$/);
     expect(body.text).not.toContain('অর্ডার');
     expect(body.text).not.toContain('জাগাতপ্রিয়া');
@@ -275,7 +274,7 @@ describe('telegramNotify sending', () => {
       expect(db.query).toHaveBeenCalledWith(expect.stringContaining("IS DISTINCT FROM 'true'"), ['report-id', 'u1', 'nid-server-report']);
       expect(fetchImpl).toHaveBeenCalledTimes(1);
       const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
-      expect(body.text).toContain('<blockquote>📄 <b>Report</b>\n✅ আপনার ফাইল ডাউনলোডের জন্য প্রস্তুত</blockquote>');
+      expect(body.text).toContain('📄 <b>Report</b>\n✅ <b>অভিনন্দন! আপনার কাজটি সফলভাবে সম্পন্ন হয়েছে।</b>\nফাইল ডাউনলোডের জন্য প্রস্তুত');
     } finally {
       global.fetch = originalFetch;
     }
