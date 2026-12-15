@@ -240,8 +240,11 @@
         byId('selectedPriceLabel').textContent = attempt?.type === type && price !== optionPrices.get(type)
           ? 'আগের চার্জ' : 'সেবা চার্জ';
         byId('selectedPrice').textContent = price === undefined ? '—' : money(price);
+        const isCurrentAttempt = attempt?.type === type;
+        const readyToRecover = isCurrentAttempt && attempt.retryFromSavedData;
+        const retryLabel = readyToRecover ? 'সেভ করা তথ্য থেকে PDF তৈরি করুন' : 'আগের অনুরোধ যাচাই করুন';
         submitButton.textContent = submitting ? 'সার্ভার কপি তৈরি হচ্ছে…'
-          : attempt?.type === type ? 'আগের অনুরোধ যাচাই করুন' : 'সার্ভার কপি তৈরি করুন';
+          : isCurrentAttempt ? retryLabel : 'সার্ভার কপি তৈরি করুন';
         premiumTerms.hidden = !showTerms;
         if (showTerms) submitButton.setAttribute('aria-describedby', premiumTerms.id);
         else submitButton.removeAttribute('aria-describedby');
@@ -388,7 +391,10 @@
               await loadOptions();
               return;
             }
-            const message = result?.error === 'PDF_GENERATION_FAILED' && result.retryFromSavedData === true
+            if (result?.error === 'PDF_GENERATION_FAILED') {
+              attempt.retryFromSavedData = result.retryFromSavedData === true;
+            }
+            const message = attempt.retryFromSavedData && result?.error === 'PDF_GENERATION_FAILED'
               ? 'যাচাই করা তথ্য সংরক্ষিত আছে। একই তথ্য দিয়ে আবার চাপলে BD-X এ দ্বিতীয় বার অনুরোধ না পাঠিয়ে PDF তৈরি হবে।'
               : Object.hasOwn(errorMessages, result?.error)
                 ? errorMessages[result.error] : ABC.httpErrBn(response.status, 'সার্ভার কপি তৈরি');
