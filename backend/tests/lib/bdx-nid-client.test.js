@@ -416,6 +416,23 @@ describe('BD-X NID adapter', () => {
       .rejects.toMatchObject({ reason: 'identity_not_matched' });
   });
 
+  test.each([
+    ['0000000001', input.dob, 'nid_match=false dob_match=true'],
+    [input.nid, '1901-02-04', 'nid_match=true dob_match=false'],
+    ['0000000001', '1901-02-04', 'nid_match=false dob_match=false'],
+  ])('reports only identity match flags when Premium rejects a record %#', async (nationalId, dateOfBirth, flags) => {
+    const fetchImpl = jest.fn(async () => reply({
+      status: 'success', data: { ...identity, nationalId, dateOfBirth },
+    }, 200, 200, { charged: true, amount: 24 }));
+
+    await expect(lookupBdxNid({ ...input, type: 'premium' }, fetchImpl)).rejects.toMatchObject({
+      reason: 'identity_not_matched',
+      providerCharged: true,
+      shape: 'http_transport=200 provider_payload_status=200 ' + flags,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   test('checks Premium identity before returning the address result', async () => {
     const fetchImpl = async () => reply({ status: 'success', data: {
       ...identity, ...addresses, nationalId: '0000000001',

@@ -219,8 +219,12 @@ function normalizeResult(payload, { type, nid, dob }) {
   const nameBn = cleanText(data.nameBn) || cleanText(data.name);
   const nameEn = cleanText(data.nameEn);
   const matchesLegacyId = (nid.length === 13 || nid.length === 17) && oldNid === nid;
-  if ((nationalId !== nid && pin !== nid && !matchesLegacyId) || dateOfBirth !== dob) {
-    throw providerError(undefined, 'identity_not_matched');
+  const nidMatched = nationalId === nid || pin === nid || matchesLegacyId;
+  const dobMatched = dateOfBirth === dob;
+  if (!nidMatched || !dobMatched) {
+    const error = providerError(undefined, 'identity_not_matched');
+    error.identityCheck = 'nid_match=' + nidMatched + ' dob_match=' + dobMatched;
+    throw error;
   }
   if (!nameBn && !nameEn) throw providerError(undefined, 'missing_name');
 
@@ -313,6 +317,7 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
   } catch (e) {
     const error = providerError(e.code === 'record_not_found' ? 'record_not_found' : undefined, e.reason);
     error.shape = responseStatusLog(response, payload);
+    if (e.identityCheck) error.shape += ' ' + e.identityCheck;
     if (e.reason === 'invalid_envelope') {
       // Fixed type names and flags only. Never log any provider field values.
       const kind = value => value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
