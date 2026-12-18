@@ -41,7 +41,11 @@ function toStepAck(result) {
     ok: r.ok,
     resumable: r.resumable || undefined,
     otpSent: r.otpSent,
-    code: r.code || (r.error === 'TIMEOUT' ? 'TIMEOUT' : undefined),
+    // Top-level failure code always: the result's own, else the
+    // first coded failure — OTP_SEND_DISABLED used to arrive
+    // undefined here, so no client could branch on it.
+    code: r.code || (failed.find((f) => f && f.code) || {}).code || (r.error === 'TIMEOUT' ? 'TIMEOUT' : undefined),
+    warnings: Array.isArray(r.warnings) ? r.warnings : undefined,
     relationBn: r.relationBn,
     verifyStatus: r.verifyStatus,
     verifyState: r.verifyState,

@@ -188,12 +188,12 @@ test('send: missing phone fails server-side, stale page number never clicked', a
   assert.ok(out.failed.some((f) => f.code === 'PHONE_MISSING'));
 });
 
-test('send: disabled button fails fast with the countdown; failed click never waits', async () => {
+test('send: disabled button (countdown never lifts) fails with the countdown, no click; failed click never waits', async () => {
   const a = sendHarness({ disabled: true, beforeEv: { toasts: [], interval: true, intervalText: '0:45' } });
   const outA = await a.h.submitS4Prep({ email: 't@example.com', phone: '01900000000', s1: {} });
   assert.equal(outA.ok, false);
   assert.equal(a.state.clicks.length, 0, 'a disabled DOM click is not a send');
-  assert.equal(a.state.evidenceCalls, 0, 'no 30s wait');
+  assert.equal(a.state.evidenceCalls, 0, 'no evidence wait without a click');
   assert.match(outA.failed.map((f) => f.reason).join(' '), /কাউন্টডাউন চলছে \(0:45\)/);
 
   const b = sendHarness({ clickOk: false });

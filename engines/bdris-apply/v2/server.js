@@ -241,12 +241,20 @@ function mergeStepParams(params = {}, session = {}, cmdName = '') {
   // submitS3 যেন পুরোনো payload ছাড়াও ব্লক ভরতে পারে।
   if (!merged.other && ctxData && ctxData.other) merged.other = ctxData.other;
   if (!merged.other && session.other) merged.other = session.other;
-  if (session.contact) {
+  {
+    // CHANGED-PHONE: nested s4prep follows the FLAT payload of
+    // this attempt first (a changed number must never leave the
+    // old one nested for the original record); with no flat
+    // attempt, an explicit nested copy still wins over the
+    // session contact (direct fallback), which fills gaps.
     const sp = (merged.s4prep && typeof merged.s4prep === 'object') ? merged.s4prep : {};
-    merged.s4prep = {
-      email: sp.email || session.contact.email || '',
-      phone: sp.phone || session.contact.phone || '',
-    };
+    const sc = session.contact || {};
+    if (session.contact || merged.s4prep || 'phone' in merged || 'email' in merged) {
+      merged.s4prep = {
+        email: 'email' in merged ? (merged.email || '') : (sp.email || sc.email || ''),
+        phone: 'phone' in merged ? (merged.phone || '') : (sp.phone || sc.phone || ''),
+      };
+    }
   }
   if (cmdName === 'SUBMIT_S4_PREP' && (!merged.docs || !merged.docs.length) && session.docs && session.docs.length) {
     merged.docs = session.docs;

@@ -683,6 +683,10 @@ class StepHandler {
     this.familyNamesOnly = options.familyNamesOnly || false; // family/180 advance already taken in this session
     this.gatePassedNames = options.gatePassedNames || false; // 1-name gate passed (S1)
     this.userId = options.userId || null;             // charge-token verification (S4)
+    // OTP send timing (tests shrink these; production defaults
+    // respect the 300s SUBMIT_S4_PREP op timeout — see the
+    // cooldown wait's reserve).
+    this._otpTiming = { cooldownMaxMs: 150000, cooldownPollMs: 2000, netGraceMs: 8000, netPollMs: 400, evidenceMs: 30000, ...(options.otpTiming || {}) };
   }
 
   // Plain progress stays a string internally (existing listeners);
@@ -1814,6 +1818,7 @@ class StepHandler {
   // that ARE the reason (type 40/41, 2MB, 180 days) survive.
   _scrubSiteReason(text) {
     return String(text || '')
+      .replace(/[^\s@]+@[^\s@]+/g, '•••@•••')
       .replace(/[0-9০-৯]+(?:[ \-][0-9০-৯]+)*/g, (m) => (
         (m.match(/[0-9০-৯]/g) || []).length >= 6 ? '•••' : m
       ))
@@ -2019,10 +2024,12 @@ class StepHandler {
             fieldErrs.push({ text: t.slice(0, 300), field });
           }
         });
-        const g = (s) => { const el = document.querySelector(s); return el ? String(el.value || '').slice(0, 30) : ''; };
-        return { valid: ok, errs: errs.slice(0, 5), fieldErrs: fieldErrs.slice(0, 8), phone: g('#phone'), email: g('#email') };
-      } catch (e) { return { valid: null, errs: [], fieldErrs: [], phone: '', email: '' }; }
-    }).catch(() => ({ valid: null, errs: [], fieldErrs: [], phone: '', email: '' }));
+        // Presence only — the phone/email VALUES never leave the
+        // page (they used to ride this probe straight into logs).
+        const g = (s) => { const el = document.querySelector(s); return el ? String(el.value || '') : ''; };
+        return { valid: ok, errs: errs.slice(0, 5), fieldErrs: fieldErrs.slice(0, 8), phoneDigits: g('#phone').replace(/\D/g, '').length, emailPresent: !!g('#email').trim() };
+      } catch (e) { return { valid: null, errs: [], fieldErrs: [], phoneDigits: 0, emailPresent: false }; }
+    }).catch(() => ({ valid: null, errs: [], fieldErrs: [], phoneDigits: 0, emailPresent: false }));
   }
 
   // Declaration + relation + applicantName: tick/refill exactly
@@ -3026,6 +3033,8 @@ class StepHandler {
     const failed = [];
     let resumable = false;
     let otpSent = false;
+    const _prepStartedAt = Date.now();
+    let _sendNet = null; let _cooldownWaitedMs = 0;
 
     this.progress('🔄 যোগাযোগের তথ্য বসানো হচ্ছে...');
     const CONTACT_ANCHORS = ['#email', 'input[name="email"]', '#phone', 'input[name="phone"]'];
@@ -3139,9 +3148,9 @@ class StepHandler {
       const probe = () => this._validateFormProbe();
       if (fd.singleName) await relaxEmptyLast(this.page, fd.singleName).catch(() => {});
       let p = await probe();
-      console.log('S4-PRE-PROBE:', JSON.stringify(p).slice(0, 300));
+      console.log('S4-PRE-PROBE:', this._scrubSiteReason(JSON.stringify(p)));
       if (p.valid === false) {
-        console.log('S4-PROBE-BLOCKED:', JSON.stringify(p));
+        console.log('S4-PROBE-BLOCKED:', this._scrubSiteReason(JSON.stringify(p)));
         const s1 = fd.s1 || {};
         const nmFallback = [s1.firstNameEn, s1.lastNameEn].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
         const fix = await this.page.evaluate((nmFb) => {
@@ -3178,7 +3187,7 @@ class StepHandler {
         console.log('S4PREP-SINGLE-FORCE-FILL:', f);
         await this.page.waitForTimeout(600);
         p = await probe();
-        console.log('S4-PRE-PROBE(after fill):', JSON.stringify(p).slice(0, 200));
+        console.log('S4-PRE-PROBE(after fill):', this._scrubSiteReason(JSON.stringify(p)));
       }
       if (p.valid === false && cinnosPre.length) {
         // cinno-র কারণেই আটকেছে — নাগরিক আটকাবে না: cinno বাদ দিয়ে আবার যাচাই
@@ -3186,7 +3195,7 @@ class StepHandler {
         console.log('S4PREP-CINNO-REVERT (validateForm blocked)');
         await this.page.waitForTimeout(400);
         p = await probe();
-        console.log('S4-PRE-PROBE(clean):', JSON.stringify(p).slice(0, 300));
+        console.log('S4-PRE-PROBE(clean):', this._scrubSiteReason(JSON.stringify(p)));
       }
       if (p.valid === false) {
         failed.push({ field: 'ফরম যাচাই', reason: `সাইটের নিজস্ব যাচাইয়ে বাকি: ${p.errs.join(' | ') || 'কিছু ঘর অসম্পূর্ণ'}` });
@@ -3222,37 +3231,56 @@ class StepHandler {
           // FINAL-SOLUTION (2026-10-30, problem-map #3): snapshot
           // the pre-click evidence state FIRST, so only FRESH
           // evidence can prove this click (see _waitOtpEvidence).
-          const beforeEv = await this._snapshotOtpEvidence();
+          let beforeEv = await this._snapshotOtpEvidence();
+          // COOLDOWN (2026-12-18): #sendOtp disabled behind the
+          // site's own countdown is a legitimate rate limit, not
+          // a dead end and never something to force-enable or
+          // dodge with a fresh session. Wait it out boundedly,
+          // with progress (which also keeps the frontend watchdog
+          // fed), then click ONCE. Still disabled at the bound =
+          // honest OTP_SEND_DISABLED with the remaining text.
+          const cooled = await this._waitSendEnabled(sendBtn, beforeEv, _prepStartedAt);
+          beforeEv = cooled.beforeEv;
+          _cooldownWaitedMs = cooled.waitedMs;
           const countdown = (beforeEv.interval && beforeEv.intervalText)
             ? ` — কাউন্টডাউন চলছে (${beforeEv.intervalText})` : '';
-          const btnState = await this._buttonState(sendBtn);
-          if (btnState.disabled) {
-            // A disabled DOM click is a silent no-op, never a
-            // send: fail fast with the countdown, no 30s wait.
-            console.log('S4-SENDOTP-DISABLED');
-            failed.push({ field: 'ওটিপি পাঠান', reason: `কোড পাঠানোর বাটন এখন নিষ্ক্রিয়${countdown} — কিছুক্ষণ পরে আবার চেষ্টা করুন`, code: 'OTP_SEND_DISABLED' });
+          if (cooled.disabled) {
+            console.log('S4-SENDOTP-DISABLED:', JSON.stringify({ waitedMs: cooled.waitedMs }));
+            failed.push({ field: 'ওটিপি পাঠান', reason: `কোড পাঠানোর বাটন এখন নিষ্ক্রিয়${countdown} — সাইটের অপেক্ষা শেষ হলে আবার চেষ্টা করুন, কোড পাঠানো হয়নি`, code: 'OTP_SEND_DISABLED' });
           } else {
-            const net = this._tapOtpSendNet();
-            const clickedOk = await this._robustClick(sendBtn, 'ওটিপি পাঠান', 8000);
-            console.log('S4-SENDOTP-CLICK:', clickedOk ? 'ok' : 'fail');
-            if (!clickedOk) {
-              net.detach();
-              failed.push({ field: 'ওটিপি পাঠান', reason: `কোড পাঠানোর বাটনে ক্লিক হয়নি${countdown} — আবার চেষ্টা করুন`, code: 'OTP_SEND_CLICK_FAILED' });
+            // The exact number again after any wait — nothing may
+            // have drifted while the countdown ran.
+            const stillExact = cooled.waitedMs ? await this._ensureExactPhone(data.phone) : { ok: true };
+            if (!stillExact.ok) {
+              failed.push({ field: 'মোবাইল নম্বর', reason: stillExact.reason, code: 'PHONE_READBACK_MISMATCH' });
             } else {
-              let ev;
-              try {
-                ev = await this._waitOtpEvidence(30000, beforeEv);
-              } finally {
+              const net = this._tapOtpSendNet();
+              _sendNet = net;
+              const clickedOk = await this._robustClick(sendBtn, 'ওটিপি পাঠান', 8000);
+              console.log('S4-SENDOTP-CLICK:', clickedOk ? 'ok' : 'fail');
+              if (!clickedOk) {
                 net.detach();
-              }
-              console.log('OTP-SEND-NET:', JSON.stringify(net.seen).slice(0, 400));
-              if (ev.ok) {
-                otpSent = true;
-                // সাইট কী বলল (মোবাইল/ইমেইল কোথায় পাঠাল) — operator log-এর জন্য
-                if (ev.note) console.log('OTP-SITE-MSG:', ev.note);
-                this.progress('📲 কোড পাঠানো হয়েছে — হাতে আসা কোড নিচে বসান');
+                failed.push({ field: 'ওটিপি পাঠান', reason: `কোড পাঠানোর বাটনে ক্লিক হয়নি${countdown} — আবার চেষ্টা করুন`, code: 'OTP_SEND_CLICK_FAILED' });
               } else {
-                failed.push({ field: 'ওটিপি পাঠান', reason: this._otpSendFailReason(net.seen, ev.reason) });
+                let ev;
+                try {
+                  ev = await this._waitOtpEvidence(this._otpTiming.evidenceMs, beforeEv);
+                  // UI evidence alone is not the verdict: the
+                  // network tap must not contradict it (non-2xx),
+                  // and a countdown the page started by itself,
+                  // with no send request at all, is not a send.
+                  ev = await this._otpSendVerdict(net, ev);
+                } finally {
+                  net.detach();
+                }
+                console.log('OTP-SEND-NET:', this._scrubSiteReason(JSON.stringify(net.seen)));
+                if (ev.ok) {
+                  otpSent = true;
+                  if (ev.note) console.log('OTP-SITE-MSG:', this._scrubSiteReason(ev.note));
+                  this.progress('📲 কোড পাঠানো হয়েছে — হাতে আসা কোড নিচে বসান');
+                } else {
+                  failed.push({ field: 'ওটিপি পাঠান', reason: ev.reason, code: ev.code || 'OTP_SEND_UNPROVEN' });
+                }
               }
             }
           }
@@ -3281,13 +3309,25 @@ class StepHandler {
     if (failed.length) {
       console.log('S4PREP-PAGESTATE:', JSON.stringify({ anchor: !!anchor, s4prepReplay: !!s4prepReplay, failedFields: failed.map((f) => f.field) }));
     }
+    const _topCode = !anchor ? 'CONTACT_ANCHORS_MISSING'
+      : ((failed.find((f) => f && f.code) || {}).code || undefined);
+    // One scrubbed outcome line per attempt: codes, statuses and
+    // timings only — never a phone, email or site sentence.
+    console.log('S4PREP-OUTCOME:', JSON.stringify({
+      otpSent, code: _topCode || null,
+      failedCodes: failed.map((f) => f.code || f.field),
+      warnings: warnings.map((f) => f.field),
+      tapAttached: !!(_sendNet && _sendNet.attached),
+      net: _sendNet ? _sendNet.seen.map((r) => ({ path: r.path, status: r.status })) : [],
+      cooldownWaitedMs: _cooldownWaitedMs,
+    }));
     return {
       ok: failed.length === 0,
       step: 6, otpSent, resumable,
       // Machine-readable failure code (frontend branches on this):
       // CONTACT_ANCHORS_MISSING = contact anchors still missing after
       // at most one replay; absent on success and on other failures.
-      code: !anchor ? 'CONTACT_ANCHORS_MISSING' : undefined,
+      code: _topCode, // first coded failure (OTP_SEND_DISABLED / _NO_REQUEST / _REJECTED / …), not undefined
       s4prepReplay,
       message: otpSent ? '📲 ওটিপি পাঠানো হয়েছে! কোডটি বসিয়ে জমা দিন।'
         : `⚠️ ওটিপি পাঠানো যায়নি — ${failed.length}টি কারণে।`,
@@ -3330,9 +3370,10 @@ class StepHandler {
         }
       } catch (_) { /* non-URL response — ignore */ }
     };
-    if (this.page && typeof this.page.on === 'function') this.page.on('response', tap);
+    const attached = !!(this.page && typeof this.page.on === 'function');
+    if (attached) this.page.on('response', tap);
     return {
-      seen,
+      seen, attached,
       detach: () => {
         if (this.page && typeof this.page.off === 'function') this.page.off('response', tap);
       },
@@ -3390,6 +3431,71 @@ class StepHandler {
   // selector), never only on a descendant; and a position:fixed
   // toast has offsetParent === null while fully visible, so
   // visibility is getClientRects(), not offsetParent.
+
+  // Bounded cooldown wait (see submitS4Prep). A countdown gets
+  // up to cooldownMaxMs (~150s); disabled with NO countdown is
+  // treated as transient and gets a short wait only. Either way
+  // the wait ends early enough to leave click + evidence + grace
+  // inside the 300s op timeout. The evidence baseline is
+  // re-snapshotted every poll, so only evidence fresh against
+  // the moment of the click can prove the send. No force-enable,
+  // no fresh session around the site's rate limit.
+  async _waitSendEnabled(btn, beforeEv, startedAt) {
+    const t = this._otpTiming;
+    let state = await this._buttonState(btn);
+    if (!state.disabled) return { disabled: false, waitedMs: 0, beforeEv };
+    const cap = (beforeEv && beforeEv.interval) ? t.cooldownMaxMs : Math.min(15000, t.cooldownMaxMs);
+    const begin = Date.now();
+    const until = Math.min(begin + cap, (startedAt || begin) + 240000);
+    let polls = 0;
+    const maxPolls = Math.ceil(Math.max(0, until - begin) / Math.max(1, t.cooldownPollMs)) + 2;
+    while (state.disabled && Date.now() < until && polls++ < maxPolls) {
+      const left = (beforeEv && beforeEv.intervalText) ? ` (${beforeEv.intervalText})` : '';
+      this.progress(`⏳ সাইটের কোড-পাঠানোর অপেক্ষা চলছে${left} — বাটন চালু হলেই এই নম্বরে কোড পাঠানো হবে`);
+      await this.page.waitForTimeout(Math.min(t.cooldownPollMs, Math.max(1, until - Date.now())));
+      beforeEv = await this._snapshotOtpEvidence();
+      state = await this._buttonState(btn);
+    }
+    return { disabled: !!state.disabled, waitedMs: Date.now() - begin, beforeEv };
+  }
+
+  // Send verdict = UI evidence AND the network tap. Tap
+  // reliability, checked in this file: it attaches via
+  // page.on('response') before the click and matches /otp/i on
+  // the pathname — the known live endpoint is /api/otp/sent
+  // (400s captured 2026-10-28), and entries are pushed
+  // synchronously before any body read. So with the tap attached,
+  // a UI "success" with zero otp responses after a grace poll
+  // (a slow response whose countdown the page started locally)
+  // is honestly OTP_SEND_NO_REQUEST, and a non-2xx with no later
+  // 2xx is the site's rejection, whatever the page painted.
+  // With NO tap (page without on()), UI evidence stands alone —
+  // a genuine send is never broken on a tap that never existed.
+  async _otpSendVerdict(net, ev) {
+    if (!net || !net.attached) {
+      return ev.ok ? ev : { ...ev, code: 'OTP_SEND_UNPROVEN' };
+    }
+    const t = this._otpTiming;
+    const grace = async (ms, done) => {
+      const until = Date.now() + ms;
+      let polls = 0;
+      while (!done() && Date.now() < until && polls++ < Math.ceil(ms / Math.max(1, t.netPollMs)) + 2) {
+        await this.page.waitForTimeout(Math.min(t.netPollMs, Math.max(1, until - Date.now())));
+      }
+    };
+    if (ev.ok && net.seen.length === 0) await grace(t.netGraceMs, () => net.seen.length > 0);
+    const badIdx = net.seen.map((r, i) => ((r.status < 200 || r.status >= 300) ? i : -1)).filter((i) => i >= 0).pop();
+    const bad = badIdx === undefined ? null : net.seen[badIdx];
+    const okAfter = bad && net.seen.slice(badIdx + 1).some((r) => r.status >= 200 && r.status < 300);
+    if (bad && !okAfter) {
+      if (!bad.msg) await grace(Math.min(2000, t.netGraceMs), () => !!bad.msg);
+      return { ok: false, code: 'OTP_SEND_REJECTED', reason: this._otpSendFailReason(net.seen, ev.reason || 'সাইট কোড পাঠাতে রাজি হয়নি') };
+    }
+    if (net.seen.length === 0) {
+      return { ok: false, code: 'OTP_SEND_NO_REQUEST', reason: 'ক্লিকের পর সাইট কোনো কোড-পাঠানোর রিকোয়েস্টই পাঠায়নি — কোড পাঠানো হয়নি, আবার চেষ্টা করুন' };
+    }
+    return ev.ok ? ev : { ...ev, code: 'OTP_SEND_UNPROVEN', reason: this._otpSendFailReason(net.seen, ev.reason) };
+  }
 
   // Same-number canonical form for the phone read-back: Bengali
   // digits folded, punctuation dropped, and a +880 rendering of
@@ -3635,15 +3741,18 @@ class StepHandler {
         if (before && beforeToasts.includes(t.txt)) continue;
         if (!freshToasts.some((x) => x.txt === t.txt)) freshToasts.push(t);
       }
+      // Error FIRST: a fresh error toast beside a fresh-looking
+      // countdown (the page can start one on click) is the site
+      // refusing — never a send.
+      const bad = freshToasts.find((t) => t.err);
+      if (bad) return { ok: false, reason: `সাইটের বার্তা: ${bad.txt}` };
       const good = freshToasts.find((t) => t.ok);
       if (freshInterval(st) || good) {
         return { ok: true, note: good ? good.txt : '' };
       }
-      const bad = freshToasts.find((t) => t.err);
-      if (bad) return { ok: false, reason: `সাইটের বার্তা: ${bad.txt}` };
       await this.page.waitForTimeout(600);
     }
-    console.log('OTP-EVIDENCE-TIMEOUT:', JSON.stringify(last).slice(0, 400));
+    console.log('OTP-EVIDENCE-TIMEOUT:', this._scrubSiteReason(JSON.stringify(last)));
     const kept = freshToasts[0] || (last.toasts || [])[0];
     return {
       ok: false,
