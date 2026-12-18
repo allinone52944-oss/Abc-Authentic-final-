@@ -128,10 +128,11 @@ describe('point 1+3: bot BRN normalisation and Verify-false handling', () => {
     assert.strictEqual(brnWarning('12345678901234567'), '');
     assert.match(brnWarning('123'), /১৭ ডিজিট/);
   });
-  it('a failed verification blocks both parents before clicking Next', async () => {
+  it('a failed verification still attempts Next; non-advancing site is the honest failure', async () => {
     const h = baseHandler();
     const typed = [];
-    h._clickNextAndWait = async () => { throw new Error('Next must wait for both verifications'); };
+    let nextCalls = 0;
+    h._clickNextAndWait = async () => { nextCalls++; return { ok: true }; };
     h._typeInto = async (sels, value, label) => { typed.push(label); return { ok: true }; };
     h._clickVerify = async () => ({ verified: false, reason: 'No birth record found' });
     h._detectValidationBlock = async () => ({ blocked: false });
@@ -139,7 +140,8 @@ describe('point 1+3: bot BRN normalisation and Verify-false handling', () => {
     const out = await h.submitS2(parentArgs('2020-01-01'));
     assert.strictEqual(out.ok, false, 'site never advanced, so still honest failure');
     assert.strictEqual(out.blocked, true);
-    assert.strictEqual(out.failed.length, 2);
+    assert.strictEqual(nextCalls, 1, 'legitimate Next attempted despite mismatch');
+    assert.strictEqual(out.failed.length, 1, 'only the not-advanced Next entry');
     assert.strictEqual(out.verifyStatus.father, false);
     assert.strictEqual(out.verifyStatus.mother, false);
     assert.strictEqual(out.verifyReason.father, 'No birth record found');
@@ -188,13 +190,19 @@ describe('BRN required from the first day of 2013', () => {
     assert.strictEqual(out.ok, false);
     assert.deepStrictEqual(out.verifyStatus, { father: true, mother: false });
   });
-  it('a 2026 applicant cannot advance when only one parent verifies', async () => {
+  it('a 2026 applicant: one mismatch is not our gate — Next runs, site decides', async () => {
     const h = baseHandler();
     h._clickVerify = async index => index === 0 ? { verified: true } : { verified: false, reason: 'No birth record found' };
     h._readParentLanded = async () => ({ brn: '12345678901234567', dob: '01/01/1982' });
-    h._clickNextAndWait = async () => { throw new Error('Next must not run'); };
+    let nextCalls = 0;
+    h._clickNextAndWait = async () => { nextCalls++; return { ok: true }; };
+    h._detectValidationBlock = async () => ({ blocked: false });
+    h._waitVisible = async (sels) => (Array.isArray(sels) ? sels : [sels])
+      .some((x) => /permAddr|prsntAddr/.test(String(x))) ? { fill: async () => {} } : null;
     const out = await h.submitS2(parentArgs('2026-01-01'));
-    assert.strictEqual(out.ok, false);
+    assert.strictEqual(nextCalls, 1);
+    assert.strictEqual(out.ok, true, 'site advanced');
+    assert.strictEqual(out.verifyState.mother, 'mismatch');
     assert.deepStrictEqual(out.verifyStatus, { father: true, mother: false });
     assert.strictEqual(out.verifyReason.mother, 'No birth record found');
   });

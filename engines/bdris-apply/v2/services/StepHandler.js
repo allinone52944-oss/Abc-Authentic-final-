@@ -649,8 +649,11 @@ class StepHandler {
     this.userId = options.userId || null;             // charge-token verification (S4)
   }
 
-  progress(message) {
-    this.emit('PROGRESS', message);
+  // Plain progress stays a string internally (existing listeners);
+  // with meta ({parent, verifyState, reason}) it is an object the
+  // server socket boundary translates to BOT_STATUS PROGRESS.
+  progress(message, meta) {
+    this.emit('PROGRESS', meta ? { message, ...meta } : message);
   }
 
   /**
@@ -1049,7 +1052,11 @@ class StepHandler {
    * Migrated faithfully from v1 applyS2Core:
    * - 2013-rule: pre-2013 DOB → BRN optional (site family-validation "180 days"
    *   live-verified 2026-10-11), BRN field cleared, verify skipped
-   * - From 2013: each parent's BRN and date of birth must verify on BDRIS before Next.
+   * - From 2013: a real 17-digit BRN + DOB per parent is required
+   *   (missing/invalid stops here, Next is never attempted unfilled),
+   *   but a verify outcome alone NEVER hard-gates: bounded quiet
+   *   recovery with the exact same data, then the legitimate Next
+   *   attempt always runs and BDRIS itself decides (2026-12-18).
    * - masked DOB fields: char-by-char type + exact read-back, 3 attempts
    * - next-click → validation-block detect → "advanced" check (parents fields gone)
    */
@@ -1058,6 +1065,11 @@ class StepHandler {
     const failed = [];
     const verifyStatus = {};
     const verifyReason = {}; // per-parent site reason text (verbatim) for failed attempts
+    // Per-parent machine state: verified|mismatch|inconclusive|
+    // unreachable|missing|skipped-pre2013. Legacy verifyStatus:
+    // true=verified, false=mismatch/missing-required, null=
+    // inconclusive/unreachable (null is NEVER collapsed to false).
+    const verifyState = {};
     const keep = (r) => { if (!r.ok && !r.skipped) failed.push({ field: r.field, reason: r.reason }); };
 
     // STEP-GATE (cycle 1, A2): prove the parents step before filling
@@ -1070,7 +1082,7 @@ class StepHandler {
       gate2 = await this._ensureSiteStep(3, 'BOT_PAGE_NOT_ON_PARENTS_STEP', 'পিতামাতার');
     }
     if (!gate2.ok) {
-      return { ok: false, step: 3, blocked: true, reason: gate2.reason, message: '❌ ' + gate2.reason, failed: [{ field: 'পিতামাতার ধাপ', reason: gate2.reason }], verifyStatus, verifyReason, code: gate2.code };
+      return { ok: false, step: 3, blocked: true, reason: gate2.reason, message: '❌ ' + gate2.reason, failed: [{ field: 'পিতামাতার ধাপ', reason: gate2.reason }], verifyStatus, verifyState, verifyReason, code: gate2.code };
     }
 
     // ২০১৩-নিয়ম (live-verified 2026-10-11, সংশোধিত): সাইট applicant-DOB দেখে নিজেই ঠিক
@@ -1087,7 +1099,7 @@ class StepHandler {
     if (!dobIso) {
       const dobReason = 'আবেদনকারীর জন্ম তারিখ পাওয়া যায়নি — ২০১৩-পূর্ব/পর নিয়ম ঠিক করা যাচ্ছে না, তাই পিতামাতার BRN চাওয়া হচ্ছে না। জন্ম তারিখ ঠিক করে আবার চেষ্টা করুন।';
       this.progress('❌ ' + dobReason);
-      return { ok: false, step: 3, blocked: true, reason: dobReason, message: '❌ ' + dobReason, failed: [{ field: 'আবেদনকারীর জন্ম তারিখ', reason: dobReason }], verifyStatus, verifyReason, applicantDobMissing: true };
+      return { ok: false, step: 3, blocked: true, reason: dobReason, message: '❌ ' + dobReason, failed: [{ field: 'আবেদনকারীর জন্ম তারিখ', reason: dobReason }], verifyStatus, verifyState, verifyReason, applicantDobMissing: true };
     }
     // 2013-gate, researched (user correction 2026-10-29 ~17:17):
     // the server keys its parent-verify decision off the applicant
@@ -1102,7 +1114,7 @@ class StepHandler {
       if (siteDob && isParentBrnExempt(siteDob) !== brnExempt) {
         const raceReason = 'সাইটে থাকা আবেদনকারীর জন্ম তারিখ ড্রাফটের সঙ্গে মিলছে না — ২০১৩-ছাড়ের সিদ্ধান্ত এই পেজে ভুল হবে, তাই পিতামাতার ধাপে এগোনো হচ্ছে না। জন্ম তারিখ সাইটে ঠিকভাবে বসেছে কিনা মিলিয়ে আবার চেষ্টা করুন।';
         this.progress('❌ ' + raceReason);
-        return { ok: false, step: 3, blocked: true, reason: raceReason, message: '❌ ' + raceReason, failed: [{ field: 'আবেদনকারীর জন্ম তারিখ', reason: raceReason }], verifyStatus, verifyReason, applicantDobMismatch: true };
+        return { ok: false, step: 3, blocked: true, reason: raceReason, message: '❌ ' + raceReason, failed: [{ field: 'আবেদনকারীর জন্ম তারিখ', reason: raceReason }], verifyStatus, verifyState, verifyReason, applicantDobMismatch: true };
       }
       // Pre-fill relax: the site's required markers for ubrn /
       // personBirthDate are removed BEFORE Next is ever clicked,
@@ -1137,7 +1149,9 @@ class StepHandler {
       const familyAdvance = !!this.familyNamesOnly;
       if (!brnExempt && (!/^\d{17}$/.test(brn) || !data[p]?.dob)) {
         verifyStatus[p] = false;
+        verifyState[p] = 'missing';
         verifyReason[p] = '১৭ ডিজিটের জন্ম নিবন্ধন নম্বর ও জন্ম তারিখ দিন।';
+        this.progress(`⚠ ${who}-এর ${verifyReason[p]}`, { parent: p, verifyState: 'missing', reason: verifyReason[p] });
         return;
       }
       if (brnExempt || familyAdvance) {
@@ -1150,6 +1164,8 @@ class StepHandler {
         const brnEl = await this._waitVisible(brnSel, 2500);
         if (brnEl) await brnEl.fill('').catch(() => {});
         verifyStatus[p] = 'skipped-pre2013';
+        verifyState[p] = 'skipped-pre2013';
+        verifyReason[p] = null;
         // ছাড়ের নিয়ম থাকল, নীরবতা গেল (point 4): সাইটে BRN
         // না পাঠানোর কথা progress + ack-এর brnNote-এ জানানো
         // হয়। ড্রাফটের BRN বদলায় না, শুধু সাইট-ফর্মে যায় না।
@@ -1163,41 +1179,69 @@ class StepHandler {
       keep(await this._typeInto([`#${p}NameBn`, `input[name="${base}personNameBn"]`], transitName((data[p] || {}).nameBn), `${who}-এর নাম (বাংলা)`, { required: true }));
       keep(await this._typeInto([`#${p}NameEn`, `input[name="${base}personNameEn"]`], transitName((data[p] || {}).nameEn), `${who}-এর নাম (English)`, { required: true }));
       if (!brnExempt && !familyAdvance && brn) {
-        // Keep each BDRIS result with its reason before deciding whether to advance.
-        const attempt = async () => this._clickVerify(verifyIndex, who, brnSel);
+        // NO-STOP VERIFY (2026-12-18): the real BRN+DOB are present,
+        // so no verify outcome is our own hard gate. Bounded quiet
+        // recovery with the EXACT same data (only empty-landed fields
+        // are refilled; names/single/cinno are never touched here,
+        // only digit/date format was normalised above), at most one
+        // retry, then the caller always attempts the legitimate Next
+        // and BDRIS decides. No fake verified, no validator change,
+        // no forcing a genuine rejection.
+        //   mismatch + data landed  -> no repeated pressing
+        //   mismatch/null + empty   -> refill empty once + retry once
+        //   null (button missing / click or session feedback error)
+        //                           -> retry the search/click once
+        //   null timeout, data landed -> no second 15s wait (step
+        //     timeout/RAM safety); Next is the arbiter
+        const scrub = (t) => {
+          let out = String(t || '');
+          // Site reason verbatim, minus identifier values.
+          for (const v of [brn, data[p] && data[p].dob, data[p] && isoToBdFormat(data[p].dob)]) {
+            if (v) out = out.split(String(v)).join('…');
+          }
+          return out.replace(/\d{13,}/g, '…');
+        };
+        const attempt = async () => {
+          try {
+            return await this._clickVerify(verifyIndex, who, brnSel);
+          } catch {
+            // Session/feedback error: inconclusive, never a mismatch
+            // and never a crashed step. Existing replay (catch-up /
+            // _replayToContact) rebuilds a broken session later; no
+            // sprawling rebuild is invented inside this step.
+            return { verified: null, missing: false, kind: 'unreachable',
+              reason: `${who}-এর যাচাইয়ে সংযোগ/সেশনের সমস্যা হয়েছে — তথ্য অপরিবর্তিত রেখে এগোনো হচ্ছে।` };
+          }
+        };
         let v = await attempt();
-        if (v.verified === true) {
-          verifyStatus[p] = true;
-          verifyReason[p] = null;
-        } else if (v.verified === false) {
-          // Registry mismatch — but first rule out a fill problem:
-          // if the BRN/DOB fields landed empty, the lookup ran on
-          // empty fields, not on the given data. Refill once and
-          // re-attempt once; only a second fresh mismatch is a
-          // verdict. No BRN/DOB is ever invented or altered here.
-          const landed = await this._readParentLanded(p);
+        if (v.verified !== true) {
+          const landed = await this._readParentLanded(p).catch(() => ({ brn: null, dob: null }));
           const needRefill = landed.brn === '' || (landed.dob === '' && data[p] && data[p].dob);
-          if (needRefill) {
+          const kind = v.kind || (v.missing ? 'missing' : null);
+          if (needRefill || (v.verified === null && kind !== 'timeout')) {
             if (landed.brn === '') keep(await this._typeInto(brnSel, brn, `${who}-এর BRN`, { required: true }));
             if (landed.dob === '' && data[p] && data[p].dob) keep(await this._typeMaskedDate(dobSel, isoToBdFormat(data[p].dob), `${who}-এর জন্ম তারিখ`));
             const v2 = await attempt();
-            if (v2.verified === true) {
-              verifyStatus[p] = true;
-              verifyReason[p] = null;
-            } else {
-              verifyStatus[p] = false;
-              verifyReason[p] = v2.reason || v.reason || 'সাইটের রেকর্ড মেলেনি (কারণ-বার্তা পাওয়া যায়নি)';
-              this.progress(`⚠ ${who}-এর BRN যাচাই হয়নি — ${verifyReason[p]}`);
-            }
-          } else {
-            verifyStatus[p] = false;
-            verifyReason[p] = v.reason || 'সাইটের রেকর্ড মেলেনি (কারণ-বার্তা পাওয়া যায়নি)';
-            this.progress(`⚠ ${who}-এর BRN যাচাই হয়নি — ${verifyReason[p]}`);
+            // A retry verdict replaces the first; a reasonless retry
+            // keeps the first attempt's real reason.
+            v = { ...v2, reason: v2.reason || v.reason };
           }
-        } else {
+        }
+        if (v.verified === true) {
+          verifyStatus[p] = true;
+          verifyState[p] = 'verified';
+          verifyReason[p] = null;
+          this.progress(`✔ ${who}-এর BRN যাচাই সফল`, { parent: p, verifyState: 'verified', reason: null });
+        } else if (v.verified === false) {
           verifyStatus[p] = false;
-          verifyReason[p] = v.reason || 'যাচাই করা যায়নি (কারণ পাওয়া যায়নি)';
-          this.progress(`⚠ ${who}-এর BRN যাচাই করা যায়নি — ${verifyReason[p]}`);
+          verifyState[p] = 'mismatch';
+          verifyReason[p] = scrub(v.reason) || 'সাইটের রেকর্ড মেলেনি (কারণ-বার্তা পাওয়া যায়নি)';
+          this.progress(`⚠ ${who}-এর BRN যাচাই হয়নি — ${verifyReason[p]}`, { parent: p, verifyState: 'mismatch', reason: verifyReason[p] });
+        } else {
+          verifyStatus[p] = null; // inconclusive is NOT false
+          verifyState[p] = (v.kind === 'unreachable' || v.kind === 'click-failed') ? 'unreachable' : 'inconclusive';
+          verifyReason[p] = scrub(v.reason) || 'যাচাই করা যায়নি (কারণ পাওয়া যায়নি)';
+          this.progress(`⚠ ${who}-এর BRN যাচাই নিশ্চিত হয়নি — ${verifyReason[p]}`, { parent: p, verifyState: verifyState[p], reason: verifyReason[p] });
         }
       }
       keep(await this._selectFirstMatch([`#${p}Nationality`, `select[name="${base}personNationality"]`],
@@ -1207,15 +1251,22 @@ class StepHandler {
     await fillParent('father', 'পিতা', 0);
     await fillParent('mother', 'মাতা', 1);
     if (!brnExempt) {
-      for (const [parent, label] of [['father', 'পিতা'], ['mother', 'মাতা']]) {
-        if (verifyStatus[parent] !== true) failed.push({ field: label + '-এর জন্ম নিবন্ধন', reason: verifyReason[parent] });
-      }
-      if (failed.length) {
-        return { ok: false, step: 3, blocked: true, failed, verifyStatus, verifyReason,
-          message: 'পিতামাতার জন্ম নিবন্ধন যাচাই সম্পন্ন হয়নি — তথ্য মিলিয়ে আবার চেষ্টা করুন।' };
+      // Only missing/invalid required BRN+DOB stops here — Next is
+      // never attempted with unfilled parents, and no number/date
+      // is invented. Mismatch/inconclusive/unreachable and even a
+      // fill failure do NOT pre-block: the legitimate Next attempt
+      // below runs, and the advanced proof still refuses success
+      // when a fill failure is carried (data integrity unchanged).
+      const missing = [['father', 'পিতা'], ['mother', 'মাতা']]
+        .filter(([parent]) => verifyState[parent] === 'missing');
+      if (missing.length) {
+        for (const [parent, label] of missing) {
+          failed.push({ field: label + '-এর জন্ম নিবন্ধন', reason: verifyReason[parent] });
+        }
+        return { ok: false, step: 3, blocked: true, failed, verifyStatus, verifyState, verifyReason,
+          message: 'পিতামাতার ১৭ ডিজিটের জন্ম নিবন্ধন নম্বর ও জন্ম তারিখ দিন।' };
       }
     }
-
     // ডায়াগনস্টিক (2026-10-11, স্থায়ী): নামে ফোটা/ডট/সিনো সাইটের ইনপুটে আসলে কী দাঁড়াল —
     // read-back করে শুধু লগে রাখি (UI-তে দেখা যায় না)।
     try {
@@ -1327,7 +1378,11 @@ class StepHandler {
         ok: false, step: 3, blocked: true, reason: siteError,
         message: firstChildExists ? msg : msg + ' — ঘরটি পূরণ করে আবার চেষ্টা করুন।',
         code: firstChildExists ? 'BDRIS_FIRST_CHILD_EXISTS' : undefined,
-        failed: [...failed, { field: 'পরবর্তী (ধাপ ৩)', reason: siteError }], verifyStatus, verifyReason, brnNote,
+        failed: [...failed, { field: 'পরবর্তী (ধাপ ৩)', reason: siteError }], verifyStatus, verifyState, verifyReason, brnNote,
+        // Genuine BDRIS block, real reason above — never fake success.
+        // verifyUncertain only lets a later replay continue if the
+        // parents fields are actually gone (site advanced) by then.
+        verifyUncertain: failed.length === 0 && Object.values(verifyStatus).some((v) => v === false || v === null),
       };
     }
     // parents ঘর আর নেই = সাইট নিশ্চিতভাবে পরের ধাপে → verify-নেগেটিভ মিথ্যা, বাদ
@@ -1349,12 +1404,12 @@ class StepHandler {
       if (!addrAnchor) {
         const reason = 'পিতামাতার ঘর চলে গেছে কিন্তু ঠিকানার ধাপের ঘর দেখা যাচ্ছে না — সাইট কোন ধাপে আছে নিশ্চিত নয়, তাই ধাপ ৩ সম্পন্ন ধরা হচ্ছে না।';
         this.progress('❌ ' + reason);
-        return { ok: false, step: 3, blocked: true, reason, message: '❌ ' + reason, failed: [...failed, { field: 'ঠিকানার ধাপ', reason }], verifyStatus, verifyReason, brnNote };
+        return { ok: false, step: 3, blocked: true, reason, message: '❌ ' + reason, failed: [...failed, { field: 'ঠিকানার ধাপ', reason }], verifyStatus, verifyState, verifyReason, brnNote };
       }
       if (failed.length) {
         const reason = `${failed.length}টি ফিল্ড পূরণ হয়নি — সাইট এগিয়ে গেলেও ধাপ ৩ সম্পন্ন ধরা হচ্ছে না।`;
         this.progress('❌ ' + reason);
-        return { ok: false, step: 3, blocked: true, reason, message: '❌ ' + reason, failed, verifyStatus, verifyReason, brnNote };
+        return { ok: false, step: 3, blocked: true, reason, message: '❌ ' + reason, failed, verifyStatus, verifyState, verifyReason, brnNote };
       }
       // 2013-gate note, only after the fields-gone proof: the
       // in-page gate was relaxed and the site advanced. This is
@@ -1375,7 +1430,7 @@ class StepHandler {
       return {
         ok: true, step: 4, blocked: false,
         message: '✅ ধাপ ৩ সম্পন্ন! স্থায়ী ও বর্তমান ঠিকানা দিন।',
-        failed: [], verifyStatus, verifyReason, brnNote, familyNamesOnly: !!this.familyNamesOnly,
+        failed: [], verifyStatus, verifyState, verifyReason, brnNote, familyNamesOnly: !!this.familyNamesOnly,
       };
     }
     // Submit-debug (2026-10-26): the old tail returned ok:true
@@ -1401,13 +1456,13 @@ class StepHandler {
       const verifyUncertain = Object.values(verifyStatus).some((v) => v === false || v === null);
       const reason = 'BDRIS এগোতে দিচ্ছে না — সাইটের নতুন কোনো ভুল-বার্তা পাওয়া যায়নি। পিতামাতার তথ্য (BRN, জন্ম তারিখ, নাম) মিলিয়ে আবার চেষ্টা করুন।';
       this.progress('❌ ' + reason);
-      return { ok: false, step: 3, blocked: true, reason, message: '❌ ' + reason, failed, verifyStatus, verifyReason, verifyUncertain, brnNote };
+      return { ok: false, step: 3, blocked: true, reason, message: '❌ ' + reason, failed: [...failed, { field: 'পরবর্তী (ধাপ ৩)', reason }], verifyStatus, verifyState, verifyReason, verifyUncertain, brnNote };
     }
 
     return {
       ok: failed.length === 0, step: 4, blocked: false,
       message: `⚠️ ধাপ ৩ শেষ — ${failed.length}টি সমস্যা।`,
-      failed, verifyStatus, verifyReason, brnNote,
+      failed, verifyStatus, verifyState, verifyReason, brnNote,
     };
   }
 
@@ -3452,12 +3507,14 @@ class StepHandler {
   //    site's text verbatim (the line carrying the failure pattern,
   //    capped), never invented.
   //  - null: no control found (missing:true) or no definitive
-  //    signal within the wait (missing:false). Both are recorded
-  //    by the caller as unconfirmed and block mandatory verification.
+  //    signal within the wait (missing:false), with kind
+  //    'missing'|'click-failed'|'timeout'. The caller records null
+  //    as inconclusive/unreachable and still attempts Next.
   // The wait itself (15s poll) is the genuine verify wait; the
   // caller retries the step on failure, never guesses an outcome.
   async _clickVerify(index, who, brnSel) {
     const idSel = index === 0 ? '#father-check' : (index === 1 ? '#mother-check' : null);
+    const parent = index === 0 ? 'father' : 'mother';
     const brnList = (Array.isArray(brnSel) ? brnSel : [brnSel]).filter(Boolean);
     // Read inline errors and the parent-specific success toast in one snapshot.
     const readNear = (how) => this.page.evaluate((a) => {
@@ -3565,8 +3622,8 @@ class StepHandler {
     }
     if (!how) {
       const reason = `${who}-এর Verify নিয়ন্ত্রণ সাইটে পাওয়া যায়নি (খোঁজা হয়েছে: ${idSel || 'স্থির আইডি'}, BRN ঘরের পাশের যাচাই বাটন, Verify/যাচাই বাটন) — সাইটের পরের ধাপই ঠিক করবে এগোনো যাবে কিনা।`;
-      this.progress(`⚠ ${reason}`);
-      return { verified: null, reason, missing: true };
+      this.progress(`⚠ ${reason}`, { parent });
+      return { verified: null, reason, missing: true, kind: 'missing' };
     }
     const before = how.kind === 'near' ? nearBefore : await readNear(how);
     if (btn) {
@@ -3574,11 +3631,11 @@ class StepHandler {
         await btn.click({ timeout: 5000 });
       } catch {
         const reason = `${who}-এর যাচাই বাটন কাজ করেনি — আবার চেষ্টা করুন।`;
-        this.progress(`⚠ ${reason}`);
-        return { verified: null, reason, missing: false };
+        this.progress(`⚠ ${reason}`, { parent });
+        return { verified: null, reason, missing: false, kind: 'click-failed' };
       }
     }
-    this.progress(`⏳ ${who}-এর BRN যাচাই হচ্ছে…`);
+    this.progress(`⏳ ${who}-এর BRN যাচাই হচ্ছে…`, { parent });
     let sawProgress = false;
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
@@ -3612,8 +3669,8 @@ class StepHandler {
       await this.page.waitForTimeout(250);
     }
     const reason = `${who}-এর BRN যাচাইয়ের ফলাফল সময়মতো পাওয়া যায়নি — আবার চেষ্টা করুন`;
-    this.progress(`⚠ ${reason}`);
-    return { verified: null, reason, missing: false };
+    this.progress(`⚠ ${reason}`, { parent });
+    return { verified: null, reason, missing: false, kind: 'timeout' };
   }
 
   // ১-নাম: প্রতিটি ধাপের "পরবর্তী"-র আগে required-রুল শিথিল রাখি (সাইট কোনো ধাপে
