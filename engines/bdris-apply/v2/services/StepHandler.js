@@ -17,6 +17,7 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const { signApplication } = require('../../../../shared/bdrisApplicationProof');
+const { scrubLogText } = require('../core/logScrub');
 
 // ═══════════════════════════════════════════════════════════════
 // Charge receipt verification — copied faithfully from v1
@@ -274,7 +275,13 @@ function cleanName(s) {
   // ছাড়া বাকি সব চিহ্ন বাদ; চিহ্ন-শুধু থাকলে ফাঁকা (১-নামের লজিকে
   // এগিয়ে যাবে, ভুয়া নাম বানানো নয়)। 2026-12-18: dot-ও নামের
   // অক্ষর — "Mst. Fatema", "Rahim`.", এক-নামে dot, সবই আটকাবে না।
-  const t = String(s || '').replace(/[^A-Za-z\u0980-\u09FF\u200C\u200D`. ]/g, '').replace(/\s+/g, ' ').trim();
+  // AUDIT #16 hyphen: 'Abdul-Karim' used to become 'AbdulKarim' —
+  // two words welded into a different name. The site's name rules
+  // are Letters rules, so a hyphen cannot be typed or restored
+  // without relaxing its validator, and no new relaxation is added
+  // here. The draft/preview keep 'Abdul-Karim' exactly (frontend
+  // hint says so); the site gets the honest spaced form.
+  const t = String(s || '').replace(/[-\u2010-\u2015]/g, ' ').replace(/[^A-Za-z\u0980-\u09FF\u200C\u200D`. ]/g, '').replace(/\s+/g, ' ').trim();
   return hasLetters(t) ? t : '';
 }
 // 2026-10-11 (live-verified): BDRIS নামে ` (cinno) একদমই নেয় না — সাইটে টাইপ হয়
@@ -285,6 +292,22 @@ function transitName(s) {
   return cleanName(s).replace(/[`\.]/g, '').replace(/\s+/g, ' ').trim();
 }
 function hasNameMarks(s) { return /[`\.]/.test(String(s || '')); }
+// AUDIT #16 house/road read-back: _typeInto reported success
+// whatever the site kept, so a maxlength truncation filed a cut
+// address silently. Pure verdict: exact (whitespace/case aside) =
+// null; empty, truncated or changed = the real Bengali reason,
+// draft untouched, nothing shortened for the user.
+function houseRoadReadBack(want, got, label) {
+  const norm = (x) => String(x || '').replace(/\s+/g, ' ').trim();
+  const w = norm(want); const g = norm(got);
+  if (!w) return null;
+  if (!g) return `${label} সরকারি সাইটের ঘরে বসেনি — খসড়ায় পুরো ঠিকানা অক্ষত আছে, আবার চেষ্টা করুন।`;
+  if (w.toLowerCase() === g.toLowerCase()) return null;
+  if (g.length < w.length && w.toLowerCase().startsWith(g.toLowerCase())) {
+    return `${label} সরকারি সাইট ${g.length} অক্ষরে কেটে দিয়েছে (আপনার লেখা ${w.length} অক্ষর) — কাটা ঠিকানা জমা দেওয়া হয়নি। খসড়ায় পুরো ঠিকানা আছে; ওই ঘরটা ছোট করে আবার পাঠান।`;
+  }
+  return `${label} সরকারি সাইটে হুবহু বসেনি — খসড়ায় আপনার লেখা অক্ষত আছে, ঘরটা মিলিয়ে আবার পাঠান।`;
+}
 // ── GUARDIAN/OTHERS NAME (audit item 8, 2026-12-18) ──
 // The own form already collects the other person (BRN + DOB +
 // English name, the only fields the site block has — no Bangla
@@ -1963,7 +1986,7 @@ class StepHandler {
       const addrStill = async () => this._waitVisible(['select[name="permAddrDiv"]', 'input[name="permAddrHouseRoadEn"]'], 4000);
       if (await addrStill()) {
         const b1 = await this._detectValidationBlock(null);
-        console.log('S2B-BLOCK-1:', b1.reason);
+        console.log('S2B-BLOCK-1:', scrubLogText(b1.reason));
         // OPTIONAL retry — বাজেট প্রায় শেষ হলে পুনঃচেষ্টা নয়:
         // ব্লকের কারণসহ আসল ack ফেরাই (executor-kill-এর বদলে),
         // আর frontend-এর fresh-op retry (resendFrom) নতুন
@@ -1981,7 +2004,7 @@ class StepHandler {
           s2bPhase('retry-done');
           if (!nxtA.ok || (await addrStill())) {
             const b2 = await this._detectValidationBlock(['input[name="files"]']);
-            console.log('S2B-BLOCK-2:', b2.reason);
+            console.log('S2B-BLOCK-2:', scrubLogText(b2.reason));
             failed.push({
               field: 'ঠিকানার ধাপ',
               reason: (b2.blocked && b2.reason) || (b1.blocked && b1.reason) || 'সাইট পরের ধাপে যায়নি — তথ্য একবার মিলিয়ে নিন',
@@ -2711,7 +2734,7 @@ class StepHandler {
         anchor = await this._waitVisible(['input[name="relationWithApplicant"]', 'input[name="files"]'], 15000);
       } else {
         replay = await this._catchUpToDocs(det.step, data);
-        console.log('S3-REPLAY:', replay.ok ? 'ok' : 'fail ' + (replay.reason || ''));
+        console.log('S3-REPLAY:', replay.ok ? 'ok' : 'fail ' + scrubLogText(replay.reason || ''));
         anchor = await this._waitVisible(
           ['input[name="relationWithApplicant"]', 'input[name="files"]'],
           replay.ok ? 12000 : 3000,
@@ -3009,7 +3032,7 @@ class StepHandler {
     let attempt = await attemptDocsNext('পরবর্তী (ধাপ ৪)');
     if (!attempt.advanced) {
       const block = await blockReason(attempt);
-      console.log('S3-BLOCK:', this._scrubSiteReason(block.text || 'সাইট কোনো ভুল-বার্তা দেখায়নি'));
+      console.log('S3-BLOCK:', scrubLogText(block.text || 'সাইট কোনো ভুল-বার্তা দেখায়নি'));
       // ── Exactly ONE bounded recovery, then Next once more. No
       // loops, no invented document, no duplicate of a proven
       // upload, and a genuine BDRIS block is reported, not forced.
@@ -3075,7 +3098,7 @@ class StepHandler {
         }
       }
       if (docsBlockedReason) {
-        console.log('S3-BLOCK:', this._scrubSiteReason(docsBlockedReason));
+        console.log('S3-BLOCK:', scrubLogText(docsBlockedReason));
         failed.push({ field: 'ডকুমেন্ট ধাপ', reason: docsBlockedReason, code: 'DOCS_NEXT_BLOCKED' });
       }
     }
@@ -3229,7 +3252,7 @@ class StepHandler {
       if (!attempt.advanced && attempt.fresh.visible.length) {
         const reason = 'BDRIS এগোতে দিচ্ছে না — ' + [...new Set(attempt.fresh.visible.map(
           (e) => this._scrubSiteReason(e.text) + (e.field ? ` [${e.field}]` : '')))].slice(0, 3).join(' | ');
-        console.log('S3-BLOCK:', this._scrubSiteReason(reason));
+        console.log('S3-BLOCK:', scrubLogText(reason));
         // REQUIRED-FILE (live 2026-12-18): this code-send path had
         // NO attachment recovery — "docs already on the site" was an
         // assumption, and the site's "প্রয়োজনীয় ফাইল আপলোড করা
@@ -3273,7 +3296,7 @@ class StepHandler {
       }
       if (!attempt.advanced && attempt.fresh.hiddenFields.length) {
         const reason = `BDRIS এগোতে দিচ্ছে না — লুকানো ঘরে ভুল আছে: ${attempt.fresh.hiddenFields.slice(0, 5).join(', ')}`;
-        console.log('S3-BLOCK:', this._scrubSiteReason(reason));
+        console.log('S3-BLOCK:', scrubLogText(reason));
         return { ok: false, reason, code: 'DOCS_NEXT_BLOCKED' };
       }
       return { ok: true, replayed: 'docs-next' };
@@ -3384,7 +3407,7 @@ class StepHandler {
       }
       console.log('S4PREP-REPLAY: start step=' + det.step);
       const replay = await this._replayToContact(det.step, data);
-      console.log('S4PREP-REPLAY:', replay.ok ? 'ok ' + (replay.replayed || '') : 'fail ' + (replay.reason || ''));
+      console.log('S4PREP-REPLAY:', replay.ok ? 'ok ' + (replay.replayed || '') : 'fail ' + scrubLogText(replay.reason || ''));
       s4prepReplay = { siteStep: det.step, ok: replay.ok, replayed: replay.replayed || null, reason: replay.reason || null, code: replay.code || null };
       if (replay.ok) {
         anchor = await this._waitVisible(CONTACT_ANCHORS, 12000);
@@ -3468,9 +3491,9 @@ class StepHandler {
       const probe = () => this._validateFormProbe();
       if (fd.singleName) await relaxEmptyLast(this.page, fd.singleName).catch(() => {});
       let p = await probe();
-      console.log('S4-PRE-PROBE:', this._scrubSiteReason(JSON.stringify(p)));
+      console.log('S4-PRE-PROBE:', scrubLogText(JSON.stringify(p)));
       if (p.valid === false) {
-        console.log('S4-PROBE-BLOCKED:', this._scrubSiteReason(JSON.stringify(p)));
+        console.log('S4-PROBE-BLOCKED:', scrubLogText(JSON.stringify(p)));
         // GUARDIAN/OTHERS (audit item 8): an empty applicant name
         // is refilled with the FILER's name, never the subject's.
         const nmFallback = applicantNameTransit(data);
@@ -3505,7 +3528,7 @@ class StepHandler {
         console.log('S4PREP-SINGLE-FORCE-FILL:', f);
         await this.page.waitForTimeout(600);
         p = await probe();
-        console.log('S4-PRE-PROBE(after fill):', this._scrubSiteReason(JSON.stringify(p)));
+        console.log('S4-PRE-PROBE(after fill):', scrubLogText(JSON.stringify(p)));
       }
       if (p.valid === false && cinnosPre.length) {
         // cinno-র কারণেই আটকেছে — নাগরিক আটকাবে না: cinno বাদ দিয়ে আবার যাচাই
@@ -3513,7 +3536,7 @@ class StepHandler {
         console.log('S4PREP-CINNO-REVERT (validateForm blocked)');
         await this.page.waitForTimeout(400);
         p = await probe();
-        console.log('S4-PRE-PROBE(clean):', this._scrubSiteReason(JSON.stringify(p)));
+        console.log('S4-PRE-PROBE(clean):', scrubLogText(JSON.stringify(p)));
       }
       if (p.valid === false) {
         failed.push({ field: 'ফরম যাচাই', reason: `সাইটের নিজস্ব যাচাইয়ে বাকি: ${p.errs.join(' | ') || 'কিছু ঘর অসম্পূর্ণ'}` });
@@ -3591,10 +3614,10 @@ class StepHandler {
                 } finally {
                   net.detach();
                 }
-                console.log('OTP-SEND-NET:', this._scrubSiteReason(JSON.stringify(net.seen)));
+                console.log('OTP-SEND-NET:', scrubLogText(JSON.stringify(net.seen)));
                 if (ev.ok) {
                   otpSent = true;
-                  if (ev.note) console.log('OTP-SITE-MSG:', this._scrubSiteReason(ev.note));
+                  if (ev.note) console.log('OTP-SITE-MSG:', scrubLogText(ev.note));
                   this.progress('📲 কোড পাঠানো হয়েছে — হাতে আসা কোড নিচে বসান');
                 } else {
                   failed.push({ field: 'ওটিপি পাঠান', reason: ev.reason, code: ev.code || 'OTP_SEND_UNPROVEN' });
@@ -4080,7 +4103,7 @@ class StepHandler {
       }
       await this.page.waitForTimeout(600);
     }
-    console.log('OTP-EVIDENCE-TIMEOUT:', this._scrubSiteReason(JSON.stringify(last)));
+    console.log('OTP-EVIDENCE-TIMEOUT:', scrubLogText(JSON.stringify(last)));
     const kept = freshToasts[0] || (last.toasts || [])[0];
     return {
       ok: false,
@@ -4499,7 +4522,7 @@ class StepHandler {
     try {
       const buf = await this.page.screenshot({ fullPage: false, timeout: 15000 });
       screenshot = 'data:image/png;base64,' + buf.toString('base64');
-    } catch (e) { console.warn('Screenshot failed:', e.message.slice(0, 80)); }
+    } catch (e) { console.warn('Screenshot failed:', scrubLogText(e.message, 80)); }
 
     // one-click main-copy PDF: সাফল্যের পেজে PDF/ডাউনলোড বাটন খুঁজে ধরা
     let pdf = null;
@@ -4535,7 +4558,7 @@ class StepHandler {
       } else {
         this.progress('⊘ এই পেজে PDF ডাউনলোড বাটন পাওয়া যায়নি');
       }
-    } catch (e) { console.warn('PDF capture:', e.message.slice(0, 80)); }
+    } catch (e) { console.warn('PDF capture:', scrubLogText(e.message, 80)); }
 
     if (pdf && !isValidPdf(Buffer.from(pdf.base64, 'base64'))) {
       this.progress('⚠️ সাইট থেকে সম্পূর্ণ PDF পাওয়া যায়নি');
@@ -4851,7 +4874,7 @@ class StepHandler {
         console.log('ROBUST-CLICK (dom):', label);
         return true;
       } catch (e2) {
-        console.error('robustClick failed:', label, e2.message.slice(0, 120));
+        console.error('robustClick failed:', label, scrubLogText(e2.message, 120));
         return false;
       }
     }
@@ -4877,10 +4900,15 @@ class StepHandler {
       if (opts.typeCharByChar) await el.type(String(value), { delay: 60 });
       else await el.fill(String(value));
       if (opts.pressTab !== false) { await this.page.keyboard.press('Tab').catch(() => {}); }
+      if (opts.readBack && typeof el.inputValue === 'function') {
+        const got = await el.inputValue().catch(() => null);
+        const reason = got == null ? null : houseRoadReadBack(value, got, label);
+        if (reason) { this.progress(`⚠ ${reason}`); return { ok: false, field: label, reason, code: 'HOUSE_ROAD_READBACK' }; }
+      }
       this.progress(`✔ ${label} পূরণ হয়েছে`);
       return { ok: true };
     } catch (e) {
-      console.error(`${label} fill:`, e.message);
+      console.error(`${label} fill:`, scrubLogText(e.message, 200)); // #18: Playwright errors carry the typed value
       const reason = `${label} ঘরে লেখা যায়নি — আবার চেষ্টা করুন`;
       this.progress(`⚠ ${reason}`);
       return { ok: false, field: label, reason };
@@ -5722,9 +5750,9 @@ class StepHandler {
       }
     }
     } // end BD cascade (#11)
-    const addr = async (idPart, value, label, required) => {
+    const addr = async (idPart, value, label, required, readBack) => {
       if (!value && !required) return;
-      keep(await this._typeInto([`#${idPart}`, `input[name="${idPart}"]`], value, label, { required }));
+      keep(await this._typeInto([`#${idPart}`, `input[name="${idPart}"]`], value, label, { required, readBack: !!readBack }));
     };
     // #11: abroad, a post office the user did not state is not
     // invented from the city — optional here, the site decides.
@@ -5740,9 +5768,9 @@ class StepHandler {
     // was typed — the user's own city, never an invented place.
     await addr(prefix + 'VilAreaTownBn', d.villageBn || d.vilBn || d.birthCityBn, 'গ্রাম/পাড়া/মহল্লা', true);
     await addr(prefix + 'VilAreaTownEn', d.villageEn || d.vilEn || d.birthCityEn, 'গ্রাম/পাড়া/মহল্লা (ইংরেজি)', true);
-    await addr(prefix + 'HouseRoadBn', d.houseRoadBn || d.houseBn, 'বাসা ও সড়ক (বাংলা)', false);
-    await addr(prefix + 'HouseRoadEn', d.houseRoadEn || d.houseEn, 'বাসা ও সড়ক (ইংরেজি)', false);
+    await addr(prefix + 'HouseRoadBn', d.houseRoadBn || d.houseBn, 'বাসা ও সড়ক (বাংলা)', false, true);
+    await addr(prefix + 'HouseRoadEn', d.houseRoadEn || d.houseEn, 'বাসা ও সড়ক (ইংরেজি)', false, true);
   }
 }
 
-module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS, isOtherPersonRelation, applicantNameTransit, docMagicKind, validateDocUpload, DOC_MAX_BYTES, isForeignCountry, MISSION_FIELDS };
+module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS, isOtherPersonRelation, applicantNameTransit, docMagicKind, validateDocUpload, DOC_MAX_BYTES, isForeignCountry, MISSION_FIELDS, houseRoadReadBack };

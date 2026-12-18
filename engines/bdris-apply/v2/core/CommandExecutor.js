@@ -19,6 +19,7 @@
 // fully hashed, and the key itself is never logged (it can carry
 // phone/name material in hashed form only, and even that is
 // never printed).
+const { BDRIS_TIMEOUT_BN } = require('./bdrisReachability');
 const { SessionLock } = require('./sessionLock');
 
 // AUDIT #9 (2026-12-18): commands that drive (or read) the session's
@@ -221,7 +222,7 @@ class CommandExecutor {
           return {
             ok: false,
             error: 'TIMEOUT',
-            message: `${commandName} timed out after ${timeoutMs}ms`,
+            message: BDRIS_TIMEOUT_BN, // #17: code stays TIMEOUT for the frontend branches; the customer never reads English
           };
         }
         // Same silence rule for failures: command + code only.

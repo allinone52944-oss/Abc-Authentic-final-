@@ -32,4 +32,29 @@ function saveAddresses(userId, list) {
   }
 }
 
-module.exports = { loadAddresses, saveAddresses };
+
+// AUDIT #15: saving the same named address again (double click,
+// retry after a lost ack, re-adding what is already there) used to
+// mint a new id every time — one entry appeared four times. An
+// exact name+address match (whitespace/case-normalised) reuses the
+// existing record; a different address or a different name is a
+// different entry and is never merged or deleted.
+const ADDRESS_IDENTITY_KEYS = ['name', 'division', 'district', 'cityCorpUpazila',
+  'paurasavaUnion', 'ward', 'zone', 'postBn', 'postEn', 'vilBn', 'vilEn', 'houseBn', 'houseEn'];
+function addressIdentity(a) {
+  return JSON.stringify(ADDRESS_IDENTITY_KEYS.map((k) =>
+    String((a && a[k]) || '').replace(/\s+/g, ' ').trim().toLowerCase()));
+}
+function upsertAddress(list, addr) {
+  const out = Array.isArray(list) ? list.slice() : [];
+  const byId = addr && addr.id ? out.findIndex((x) => String(x.id) === String(addr.id)) : -1;
+  if (byId >= 0) { out[byId] = Object.assign({}, addr, { id: out[byId].id }); return { list: out, record: out[byId], deduped: false }; }
+  const ident = addressIdentity(addr);
+  const same = out.find((x) => addressIdentity(x) === ident);
+  if (same) return { list: out, record: same, deduped: true };
+  const rec = Object.assign({}, addr, { id: String((addr && addr.id) || ('addr-' + Date.now().toString(36) + randomUUID().slice(0, 8))) });
+  out.push(rec);
+  return { list: out, record: rec, deduped: false };
+}
+
+module.exports = { loadAddresses, saveAddresses, addressIdentity, upsertAddress };

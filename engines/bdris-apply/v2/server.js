@@ -20,7 +20,7 @@ const os = require('node:os');
 const path = require('path');
 // PREIUM-PRIVATE (2026-11-13): shared rule for the private original-PDF store.
 const { originalsDir: sharedOriginalsDir } = require('../../../shared/originalsDir');
-const { loadAddresses, saveAddresses } = require('../../../shared/bdrisAddressBook');
+const { loadAddresses, saveAddresses, upsertAddress } = require('../../../shared/bdrisAddressBook');
 const { BrowserManager } = require('./core/BrowserManager');
 
 function verifyJwtHS256(token, secret) {
@@ -92,14 +92,22 @@ function saveDraftRecord(uid, data) {
   // a filing with no name+DOB yet cannot be identified, so it is
   // never merged blindly — it mints as before.
   let raw = (data && data.draftId) || '';
-  if (!raw) {
+  // AUDIT #14: the client now ALWAYS mints an id per filing scope,
+  // so the old no-id-only dedupe never fired — the same filing in
+  // two tabs became two drafts. Identity dedupe therefore also
+  // applies when the supplied id does not exist yet. An existing
+  // id is never redirected, and a nameless draft is never merged.
+  // Reusing the id does NOT mean overwriting it: the base-version
+  // guard below refuses a stale tab's copy.
+  {
     const ident = draftFilingIdentity(data);
-    if (ident) {
+    const supplied = String(raw || '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 80);
+    const dir0 = draftsDirFor(uid);
+    if (ident && !(supplied && fs.existsSync(path.join(dir0, supplied + '.json')))) {
       try {
-        const dir = draftsDirFor(uid);
-        for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.json'))) {
+        for (const f of fs.readdirSync(dir0).filter(x => x.endsWith('.json')).sort()) {
           try {
-            const r = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+            const r = JSON.parse(fs.readFileSync(path.join(dir0, f), 'utf8'));
             if (r && r.draftId && draftFilingIdentity(r) === ident) { raw = r.draftId; break; }
           } catch {}
         }
@@ -118,6 +126,17 @@ function saveDraftRecord(uid, data) {
     let saved;
     try { saved = JSON.parse(fs.readFileSync(target, 'utf8')); }
     catch (err) { if (err.code !== 'ENOENT' && !(err instanceof SyntaxError)) throw err; }
+    // AUDIT #14 old-tab guard: writeVersion alone is a clock, so a
+    // tab opened hours ago saving NOW minted the newest version and
+    // overwrote the other tab's newer edits. baseWriteVersion is
+    // the version this tab's copy was based on; a saved record
+    // beyond it means someone else saved in between — refuse,
+    // keep the saved record byte-for-byte, report obsolete.
+    if (saved && Number.isSafeInteger(saved.writeVersion)
+        && Number.isSafeInteger(data.baseWriteVersion)
+        && saved.writeVersion > data.baseWriteVersion) {
+      return { draftId: id, savedAt: saved.savedAt, obsolete: true };
+    }
     if (saved?.writeVersion >= data.writeVersion) {
       return { draftId: id, savedAt: saved.savedAt, obsolete: saved.writeVersion > data.writeVersion };
     }
@@ -144,6 +163,8 @@ function draftFilingIdentity(data) {
 const { SessionManager } = require('./core/SessionManager');
 const { CommandExecutor } = require('./core/CommandExecutor');
 const { toStepAck, shouldDropSession, translateProgressEmit, opStamp } = require('./core/stepAck');
+const { BdrisCircuitBreaker, BDRIS_UNREACHABLE_BN } = require('./core/bdrisReachability');
+const { scrubLogText } = require('./core/logScrub');
 const { BdrisNavigator } = require('./services/BdrisNavigator');
 const { AddressService } = require('./services/AddressService');
 const { StepHandler, verifyChargeToken, _setConsumedTokensFile } = require('./services/StepHandler');
@@ -306,6 +327,7 @@ class BdrisEngineV2 {
   constructor(io, options = {}) {
     this.io = io;
     this.options = options;
+    this.bdrisBreaker = new BdrisCircuitBreaker(options.bdrisBreaker || {}); // AUDIT #17
 
     // Core components
     this.browserManager = new BrowserManager({
@@ -390,6 +412,29 @@ class BdrisEngineV2 {
   // the warm-up away. Re-verify content cheaply; only a page that no
   // longer holds the form navigates again. Failure still throws, so
   // every caller's destroy-on-failure trap keeps working unchanged.
+  // AUDIT #17: one guarded navigation to the government site.
+  // Breaker open = immediate Bengali answer, no navigation; an
+  // unreachable failure is reported in Bengali, never as the raw
+  // English Playwright line. Other failures keep their own error.
+  async _bdrisNavigation(fn) {
+    if (!this.bdrisBreaker.allow()) throw this.bdrisBreaker.unreachableError();
+    try {
+      const r = await fn();
+      this.bdrisBreaker.recordSuccess();
+      return r;
+    } catch (e) {
+      if (this.bdrisBreaker.recordFailure(e)) {
+        this.log('BDRIS-UNREACHABLE:', scrubLogText(e && e.message, 160));
+        throw this.bdrisBreaker.unreachableError();
+      }
+      throw e;
+    }
+  }
+  _customerSessionError(e) {
+    if (e && e.code === 'BDRIS_UNREACHABLE') return BDRIS_UNREACHABLE_BN;
+    const m = String((e && e.message) || '');
+    return /[\u0980-\u09FF]/.test(m) ? m : 'সংযোগ তৈরি হয়নি — আবার চেষ্টা করুন। আপনার তথ্য ও খসড়া অক্ষত আছে।';
+  }
   async _loadSessionForm(sess) {
     const r = await this.sessionManager.lock.withLock(sess.id, 'LOAD_FORM', async () => {
       if (sess._formLoaded) return;
@@ -398,7 +443,7 @@ class BdrisEngineV2 {
         const state = await nav.getPageState().catch(() => null);
         if (state && state.formContent) { sess._formLoaded = true; return; }
       }
-      await nav.gotoForm();
+      await this._bdrisNavigation(() => nav.gotoForm());
       sess._formLoaded = true;
     }, { waitMs: 180000 });
     if (!r.locked) throw new Error('এই আবেদনের আরেকটি কাজ এখনো চলছে — সেটা শেষ হলে আবার চেষ্টা করুন।');
@@ -432,21 +477,24 @@ class BdrisEngineV2 {
       try {
         await this.loadWarmPage();
       } catch (e) {
-        this.log('Warm-up page skipped (sessions will launch normally):', e.message);
+        this.log('Warm-up page skipped (sessions will launch normally):', scrubLogText(e.message, 200));
       }
     }
     this.log(`Warm-up pool ready: ${this.browserManager.warmPoolSize()}/${target} pages pre-loaded`);
   }
 
   async loadWarmPage() {
-    const page = await this.browserManager.newPage();
-    try {
-      await new BdrisNavigator(page).gotoForm();
-      this.browserManager.setWarmPage(page);
-    } catch (error) {
-      await this.browserManager.closePage(page).catch(() => {});
-      throw error;
-    }
+    // #17: breaker open = no browser page, no RAM, on a down route.
+    return this._bdrisNavigation(async () => {
+      const page = await this.browserManager.newPage();
+      try {
+        await new BdrisNavigator(page).gotoForm();
+        this.browserManager.setWarmPage(page);
+      } catch (error) {
+        await this.browserManager.closePage(page).catch(() => {});
+        throw error;
+      }
+    });
   }
 
   // Refill exactly one page after a take. Concurrent calls are skipped
@@ -464,7 +512,7 @@ class BdrisEngineV2 {
       await this.loadWarmPage();
       this.log(`Warm-up pool replenished: ${this.browserManager.warmPoolSize()} pages`);
     } catch (e) {
-      this.log('Warm-up replenish skipped:', e.message);
+      this.log('Warm-up replenish skipped:', scrubLogText(e.message, 200));
     } finally {
       this._replenishingWarmPool = false;
     }
@@ -828,9 +876,9 @@ class BdrisEngineV2 {
           try {
             const geo = new HttpGeoService();
             if (await geo.seedFromPage(session.page)) httpClient = geo.client;
-            else this.log('HTTP seed skipped:', geo.lastSeedError ? geo.lastSeedError.message : 'unknown');
+            else this.log('HTTP seed skipped:', scrubLogText(geo.lastSeedError ? geo.lastSeedError.message : 'unknown', 200));
           } catch (e) {
-            this.log('HTTP seed failed:', e.message);
+            this.log('HTTP seed failed:', scrubLogText(e.message, 200));
           }
         }
 
@@ -1004,7 +1052,7 @@ class BdrisEngineV2 {
           socket.emit('BOT_STATUS', { status: 'READY', message: '✅ BDRIS সেশন প্রস্তুত।', fresh, reused: !fresh, sessionId: sid });
           socket.emit('SESSION_READY', { sessionId: sid, fresh, reused: !fresh });
         } catch (e) {
-          socket.emit('BOT_STATUS', { status: 'ERROR', code: e.code || undefined, message: e.code === 'SESSION_QUEUE_TIMEOUT' ? '⏳ ' + e.message : '❌ সংযোগ তৈরি হয়নি — আবার চেষ্টা করুন।' });
+          socket.emit('BOT_STATUS', { status: 'ERROR', code: e.code || undefined, message: e.code === 'SESSION_QUEUE_TIMEOUT' ? '⏳ ' + e.message : '❌ ' + this._customerSessionError(e) });
         }
       });
 
@@ -1051,9 +1099,9 @@ class BdrisEngineV2 {
           if (callback) callback({ ok: true, sessionId, reused: false });
           socket.emit('SESSION_READY', { sessionId });
         } catch (e) {
-          this.log(`INIT_SESSION failed: ${e.message}`);
-          if (callback) callback({ ok: false, error: e.message });
-          socket.emit('SESSION_ERROR', { message: e.message });
+          this.log('INIT_SESSION failed:', scrubLogText(e.message, 200));
+          if (callback) callback({ ok: false, error: this._customerSessionError(e), code: e.code || undefined });
+          socket.emit('SESSION_ERROR', { message: this._customerSessionError(e), code: e.code || undefined });
         }
       });
 
@@ -1261,7 +1309,7 @@ class BdrisEngineV2 {
                 sessionId = null;
                 await this.sessionManager.destroy(failedId).catch(() => {});
               }
-              socket.emit('STEP_CHANGE_ACK', { ...opStamp(evName, data && data._opId), step: 0, failed: [{ reason: e.message }] });
+              socket.emit('STEP_CHANGE_ACK', { ...opStamp(evName, data && data._opId), step: 0, failed: [{ reason: this._customerSessionError(e), code: e.code || undefined }] });
               return;
             }
           }
@@ -1344,13 +1392,10 @@ class BdrisEngineV2 {
         try {
           if (!addr || !addr.name) { if (callback) callback({ ok: false, error: 'নাম দিন' }); return; }
           const uid = socket.abcUser?.id || userId || 'anon';
-          const list = loadAddresses(uid);
-          const id = String(addr.id || ('addr-' + Date.now().toString(36)));
-          const rec = Object.assign({}, addr, { id });
-          const i = list.findIndex(x => String(x.id) === id);
-          if (i >= 0) list[i] = rec; else list.push(rec);
-          saveAddresses(uid, list);
-          if (callback) callback({ ok: true, addresses: list });
+          // AUDIT #15: exact name+address re-save reuses the entry.
+          const r = upsertAddress(loadAddresses(uid), addr);
+          if (!r.deduped) saveAddresses(uid, r.list);
+          if (callback) callback({ ok: true, addresses: r.list, deduped: r.deduped });
         } catch (e) { if (callback) callback({ ok: false, error: 'সেভ করা যায়নি' }); }
       });
       socket.on('DELETE_ADDRESS', (id, callback) => {
@@ -1422,7 +1467,7 @@ class BdrisEngineV2 {
           if (typeof d.saved === 'boolean') parts.push('saved=' + d.saved);
           if (typeof d.repump === 'boolean') parts.push('repump=' + d.repump);
           if (typeof d.blocked === 'boolean') parts.push('blocked=' + d.blocked);
-          if (typeof d.dropped === 'string' && d.dropped) parts.push('dropped=' + d.dropped.slice(0, 120));
+          if (typeof d.dropped === 'string' && /^[A-Za-z0-9_.,:+-]{1,120}$/.test(d.dropped)) parts.push('dropped=' + d.dropped); // #18: client text is never logged free-form
           console.log(parts.join(' '));
         } catch (e) {}
       });
@@ -1995,10 +2040,10 @@ if (require.main === module) {
   });
 
   process.on('unhandledRejection', (e) => {
-    console.error('UNHANDLED-REJECTION:', (e && e.stack) ? String(e.stack).slice(0, 500) : String(e).slice(0, 500));
+    console.error('UNHANDLED-REJECTION:', scrubLogText((e && e.stack) || e, 500));
   });
   process.on('uncaughtException', (e) => {
-    console.error('UNCAUGHT-EXCEPTION:', (e && e.stack) ? String(e.stack).slice(0, 500) : String(e).slice(0, 500));
+    console.error('UNCAUGHT-EXCEPTION:', scrubLogText((e && e.stack) || e, 500));
   });
 
   // GRACEFUL SHUTDOWN (#13 service timeout loop, 2026-10-30): the old

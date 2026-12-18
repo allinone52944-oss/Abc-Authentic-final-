@@ -452,7 +452,7 @@ describe('item 11: foreign birthplace (own form)', () => {
     const ctx = feCtx({
       S: { d: { s0: { addressType: 'BIRTHPLACE' }, s2b: {} } },
       $: (id) => fields[id] || null,
-      readDobIso: () => '2020-01-01', readPersonAuto: () => ({}),
+      readDobIso: () => '2020-01-01', dobCollect: () => ({ dob: '2020-01-01' }), readPersonAuto: () => ({}),
       readAddrFields: () => ({}), normalizePhoneBd: (v) => v,
     });
     vm.runInContext([extractFn('readMissionFields'), extractFn('collectAuto')].join('\n'), ctx);

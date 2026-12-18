@@ -91,7 +91,7 @@ function load() {
     'normVerifyState', 'parentBadgeHtml', 'paintParentBadges', 'applyVerifyMeta',
     'settlePendingVerify', 's2InFlight', 'lockStep3', 'unlockStep3',
     'parentSyncPending', 'beginParentVerifyUi', 'opLockActive', 'armBusyWatchdog', 'refreshOpWatchdog', 'ackMatchesInFlight', 'progressMatchesInFlight', 'handleOpProgress', 'opFinish', 'opAbort',
-    'isParentBrnExemptClient', 'submitStep3',
+    'isParentBrnExemptClient', 'bnDigits', 'dobErrorBn', 'submitStep3',
   ].map(extractFn).join('\n'), ctx);
   return { ctx, S, elsById, buttons, calls };
 }

@@ -64,6 +64,7 @@
 
 const { BdrisHttpClient, parentBrnDirectDecision, submitSummaryText, submitErrorWording, submitResponseFingerprint } = require('../http/client');
 const { verifyChargeToken, bnToArab, consumeSubmitToken, isSubmitTokenConsumed } = require('./StepHandler');
+const { scrubLogText } = require('../core/logScrub');
 
 const HTTP_CANDIDATE_LABEL = 'CANDIDATE (submit/verify shapes from the pasted form source, NOT live-verified)';
 const HTTP_BASE = 'https://bdris.gov.bd';
@@ -366,7 +367,7 @@ function isFallbackSafe(step, err) {
 
 function candidateLog(log, step, message) {
   // Every HTTP-path log line carries the CANDIDATE label (requirement).
-  log(`[HTTP-CANDIDATE] ${step}: ${message} — ${HTTP_CANDIDATE_LABEL}`);
+  log(`[HTTP-CANDIDATE] ${step}: ${scrubLogText(message, 400)} — ${HTTP_CANDIDATE_LABEL}`); // #18
 }
 
 /**

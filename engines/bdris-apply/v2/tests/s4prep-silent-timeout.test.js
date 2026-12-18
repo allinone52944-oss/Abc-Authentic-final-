@@ -91,10 +91,11 @@ describe('toStepAck failure shaping', () => {
     assert.strictEqual(ack.failed[0].reason, 'SUBMIT_S4_PREP timed out after 300000ms');
   });
 
-  it('gives a bare failure a failed reason from error', () => {
+  it('gives a bare failure a Bengali failed reason, never the English code (#17)', () => {
     const ack = toStepAck({ ok: false, error: 'EXECUTION_FAILED' });
     assert.strictEqual(ack.failed.length, 1);
-    assert.strictEqual(ack.failed[0].reason, 'EXECUTION_FAILED');
+    assert.match(ack.failed[0].reason, /খসড়া অক্ষত/);
+    assert.doesNotMatch(ack.failed[0].reason, /EXECUTION_FAILED/);
   });
 
   it('passes success shapes through unchanged', () => {

@@ -792,14 +792,15 @@ function otherPersonSection() {
     '<p class="hint">সম্পর্ক অন্যান্য বা অভিভাবক হলে মূল সাইট এই ব্যক্তির জন্ম নিবন্ধন নম্বর, জন্ম তারিখ ও English নাম চায় — তিনটিই বাধ্যতামূলক। নাম হুবহু লিখুন: এক-শব্দের নাম একবারই চলবে; মূল সাইট নামে ডট/চিহ্ন নেয় না বলে সাইটে চিহ্ন-ছাড়া রূপটাই যাবে, আপনার লেখা নাম খসড়ায় হুবহু থাকবে।</p>' +
     '<div class="row2">' +
     '<div class="fld"><label for="other_brn">জন্ম নিবন্ধন নম্বর (BRN) <b>*</b></label><input type="text" id="other_brn" value="' + esc(o.brn || '') + '" placeholder="১৭ ডিজিটের নম্বর"></div>' +
-    dobFieldHtml('other_dob', 'জন্ম তারিখ (খ্রিঃ)', o.dob || '', true) +
+    dobFieldHtml('other_dob', 'জন্ম তারিখ (খ্রিঃ)', o.dob || o.dobRaw || '', true) +
     '<div class="fld"><label for="other_en">নাম (English) <b>*</b></label><input type="text" id="other_en" value="' + esc(o.en || '') + '"></div>' +
     '</div></div>';
 }
 function syncOtherFromDom() {
   S.d.other = S.d.other || {};
   const b = $('other_brn'); if (b) S.d.other.brn = normalizeBrnField(b.value);
-  const d = $('other_dob'); if (d) S.d.other.dob = dobExtract(d.value);
+  const d = $('other_dob');
+  if (d) { const _iso = dobExtract(d.value); S.d.other.dob = _iso; S.d.other.dobRaw = _iso ? undefined : (String(d.value || '').trim() || undefined); }
   const e = $('other_en'); if (e) S.d.other.en = e.value.trim();
 }
 function wireOtherSec() {
@@ -816,7 +817,7 @@ function otherPersonErrors() {
   const errs = [];
   const digits = normalizeBrnField(o.brn);
   if (!/^\d{17}$/.test(digits)) errs.push({ msg: 'অন্য ব্যক্তির জন্ম নিবন্ধন নম্বর (১৭ ডিজিট)', id: 'other_brn' });
-  if (!o.dob) errs.push({ msg: 'অন্য ব্যক্তির জন্ম তারিখ (DD/MM/YYYY)', id: 'other_dob' });
+  if (!o.dob) errs.push({ msg: dobErrorBn(o.dobRaw, 'অন্য ব্যক্তির জন্ম তারিখ'), id: 'other_dob' });
   // Marks-only ('..', '``') passed the old length check and died
   // at the site; a name needs letters. Single word is fine, dot/
   // cinno stay exactly as typed in the draft; the site gets the mark-free form it accepts.
@@ -1919,6 +1920,37 @@ function dobParse(raw) {
 function readDobIso(id) {
   return dobParse($(id) ? $(id).value : '');
 }
+/* AUDIT #16 wrong date: dobParse returning '' used to erase what
+   the user typed and report the field merely missing. The typed
+   text now rides in dobRaw (draft + field, exactly as typed) and
+   the message names the real problem in Bengali. dob itself stays
+   ISO-or-empty, so nothing downstream ever sees a wrong date. */
+function dobCollect(id) {
+  const raw = String(($(id) && $(id).value) || '').trim();
+  const iso = dobParse(raw);
+  return iso ? { dob: iso } : { dob: '', dobRaw: raw || undefined };
+}
+function dobErrorBn(raw, label) {
+  const t = String(raw || '').trim();
+  if (!t) return label + ' দিন (দিন/মাস/বছর, যেমন 10/10/2008)';
+  const b = bnDigits(t);
+  const f = b.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/) ;
+  const iso = b.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+  let d, mo, y;
+  if (f) { d = +f[1]; mo = +f[2]; y = +f[3]; }
+  else if (iso) { d = +iso[3]; mo = +iso[2]; y = +iso[1]; }
+  else { const g = b.replace(/\D/g, ''); if (g.length === 8) { d = +g.slice(0, 2); mo = +g.slice(2, 4); y = +g.slice(4); } }
+  const keep = ' — লেখাটা ঘরেই আছে, ঠিক করে দিন';
+  if (!d || !mo || !y) return label + ': "' + t + '" তারিখ হিসেবে পড়া যায়নি — দিন/মাস/বছর আকারে লিখুন (যেমন 10/10/2008)' + keep;
+  if (mo > 12) return label + ': "' + t + '" — মাস ১২-এর বেশি হতে পারে না (দিন আগে, তারপর মাস)' + keep;
+  if (y < 1900 || y > 2100) return label + ': "' + t + '" — বছরটি মিলিয়ে দেখুন' + keep;
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) {
+    return label + ': "' + t + '" — এই দিনটি ওই মাসে নেই' + keep;
+  }
+  if (dt.getTime() > Date.now()) return label + ': "' + t + '" — ভবিষ্যতের তারিখ জন্ম তারিখ হতে পারে না' + keep;
+  return label + ': "' + t + '" মিলিয়ে দেখুন' + keep;
+}
 function dobInputNormalize(t) {
   // Native date picker (type=date) — browser নিজেই validate করে, normalize লাগে না।
   // DD/MM/YYYY বসালে field clear হয়ে যেত (invalid format for date input)।
@@ -1960,7 +1992,7 @@ document.addEventListener('paste', (e) => {
 function dobFieldHtml(id, lbl, isoVal, req) {
   /* Text input (not native date) — user pastes all data via copy-paste.
      dobExtract handles DD/MM/YYYY, YYYY-MM-DD, Bengali digits, extra text. */
-  const disp = isoVal ? dobDisplay(isoVal) : '';
+  const disp = isoVal ? (dobDisplay(isoVal) || String(isoVal)) : ''; // #16: a wrong typed date shows as typed, never erased
   return '<div class="fld"><label for="' + id + '">' + esc(lbl) + (req ? ' <b>*</b>' : '') + '</label>' +
     '<input type="text" id="' + id + '" value="' + esc(disp) + '" placeholder="দিন/মাস/বছর (যেমন 10/10/2008)" autocomplete="off"></div>';
 }
@@ -2756,7 +2788,17 @@ function renderAddrBook(pickFn, backFn) {
   setBtns([{ html: '← ফিরে যান', cls: 'ghost', fn: () => S.addrBack() }]);
   const btn = $('abSave');
   const bookIsCurrent = () => $('abSave') === btn;
-  loadGeoData().then(() => { if (bookIsCurrent()) addrBookWire(); }).catch(e => { if (bookIsCurrent()) warmFailNote(e); });
+  // AUDIT #15: static geo data failing left dead empty selects.
+  // Degrade the book's cascade to plain text fields (the engine
+  // matches labels live at filing time) and say so — never a crash,
+  // never a silent empty list.
+  loadGeoData().then((g) => {
+    if (!bookIsCurrent()) return;
+    if (g) { addrBookWire(); return; }
+    [['ab_division', 'বিভাগ'], ['ab_district', 'জেলা'], ['ab_cityCorpUpazila', 'সিটি কর্পোরেশন / উপজেলা'], ['ab_paurasavaUnion', 'পৌরসভা / ইউনিয়ন'], ['ab_ward', 'ওয়ার্ড']]
+      .forEach(([id, lbl]) => degradeToText(id, lbl, ''));
+    note('⚠️ ঠিকানার তালিকা আসেনি — ঘরগুলোতে লিখে সেভ করুন, আবেদনের সময় সাইটের তালিকার সাথে মিলিয়ে নেওয়া হবে', 'warn');
+  }).catch(e => { if (bookIsCurrent()) warmFailNote(e); });
   btn.onclick = () => {
     if (['ab_paurasavaUnion', 'ab_ward'].some(id => $(id)?.getAttribute('aria-busy') === 'true')) {
       note('ঠিকানার তালিকা আসছে — তালিকা এলে ঠিকানা বেছে সেভ করুন', 'warn');
@@ -3040,8 +3082,15 @@ function saveDraft(uiStep, cb, automatic = false) {
   const draft = draftPayload(uiStep);
   const payload = JSON.stringify(draft);
   const token = curAccessToken();
-  if (scope.closed || (automatic && payload === scope.signature)) return scope.queue;
+  if (scope.closed || scope.conflict || (automatic && payload === scope.signature)) {
+    if (scope.conflict && cb) cb({ ok: false, error: 'DRAFT_UPDATED' });
+    return scope.queue;
+  }
   scope.signature = payload;
+  // AUDIT #14: the version this tab's copy is based on. The server
+  // refuses the save when the stored draft is already beyond it —
+  // an old tab can never overwrite a newer tab's edits by clock.
+  draft.baseWriteVersion = scope.version;
   scope.version = Math.max(scope.version + 1, Date.now());
   draft.writeVersion = scope.version;
   const sendHttp = async () => {
@@ -3065,6 +3114,10 @@ function saveDraft(uiStep, cb, automatic = false) {
   });
   scope.queue = task.then(r => {
     if ((!r?.ok || r.obsolete) && scope.signature === payload) scope.signature = null;
+    if (r?.obsolete && !scope.conflict) {
+      scope.conflict = true; // stop autosaving a stale copy; saved draft wins
+      note('⚠️ এই খসড়া অন্য ট্যাব/ডিভাইসে এর চেয়ে নতুন অবস্থায় সেভ করা আছে — এই ট্যাবের পুরনো কপি দিয়ে তা বদলানো হয়নি। “খসড়া” থেকে খসড়াটি আবার খুলুন।', 'warn');
+    }
     if (S.d !== form || scope.closed || token !== curAccessToken()) return r;
     if (r?.ok && !r.obsolete) {
       setDraftId(r.draftId);
@@ -3090,9 +3143,55 @@ function saveDraft(uiStep, cb, automatic = false) {
    a pile of copies). Restore proof: the home draft list shows
    this id with a fresh savedAt afterwards. Silent: no note, no
    banner — the draft-count update is the only trace. */
+/* #15: the typed separate address is own-flow state only — the
+   engine payload keeps exactly the old shape (copy flag + perm/
+   pres), so no server logic can read it as a separate address. */
+function s2bEnginePayload() {
+  const z = Object.assign({}, S.d.s2b || {});
+  delete z.permSeparate; delete z.presSeparate;
+  return z;
+}
 function autoSaveDraft(uiStep) {
   try { saveDraft(uiStep, null, true); } catch { /* auto-save never blocks the flow */ }
 }
+/* AUDIT #14 manual typing autosave: the auto form had a debounced
+   input save, the step-by-step form had none — typing a whole step
+   and closing the tab lost it (saves ran only on Next/buttons).
+   Same rules as auto: debounced, signature-guarded, only the live
+   manual step is collected (an absent field is never read as
+   empty), and the base-version guard means this can never
+   overwrite a newer saved copy. */
+function collectStep1() {
+  const _emb = $('s1emb');
+  S.d.s0 = Object.assign({ addressType: (S.d.s0 && S.d.s0.addressType) || 'BIRTHPLACE', embassy: _emb ? !!_emb.checked : !!(S.d.s0 && S.d.s0.embassy) }, readMissionFields('mb', S.d.s0));
+  return S.d.s0;
+}
+function collectManualStep(n) {
+  if (n === 1 && $('rcBirth')) collectStep1();
+  else if (n === 2 && $('s1_f_bn')) collectStep2();
+  else if (n === 3 && $('father_brn')) collectStep3();
+  else if (n === 4 && $('sp_same')) collectStep4();
+  else if (n === 5) syncOtherFromDom();
+  else if (n === 6 && $('c_phone')) collectStep6();
+  else return false;
+  return true;
+}
+let _manualInputSaveT = null;
+function scheduleManualAutosave(e) {
+  if (S.mode !== 'manual' || S.view !== 'flow' || !S.cur) return;
+  const body = $('stepBody');
+  if (!body || !e.target || !body.contains(e.target)) return;
+  const filing = S.d;
+  clearTimeout(_manualInputSaveT);
+  _manualInputSaveT = setTimeout(() => {
+    try {
+      if (S.d !== filing || S.mode !== 'manual' || S.view !== 'flow') return;
+      if (collectManualStep(S.cur)) autoSaveDraft(S.cur);
+    } catch (err) { /* autosave never blocks typing */ }
+  }, 3000);
+}
+document.addEventListener('input', scheduleManualAutosave);
+document.addEventListener('change', scheduleManualAutosave);
 /* ধাপ-রেকর্ড (2026-10-11): কোন ধাপ সাইটে সত্যিই গেছে + শেষ পাঠানো তথ্য।
    ব্যবহারকারী পিছনে গিয়ে তথ্য বদলে আবার “পরবর্তী” চাপলে কেবল সেই এক ধাপই আবার
    যায় (resendFrom) — ব্যাকএন্ড নিজে সাইটকে সঠিক ধাপে ফিরিয়ে নেয়, বট কখনো
@@ -3618,8 +3717,7 @@ function submitStep1() {
   // ALL-BUGS (e): the embassy checkbox may be absent when this
   // handler fires after a body re-render (btnRow outlives
   // stepBody) — never throw on it; keep the stored value.
-  const _emb = $('s1emb');
-  S.d.s0 = Object.assign({ addressType: S.d.s0.addressType || 'BIRTHPLACE', embassy: _emb ? !!_emb.checked : !!(S.d.s0 && S.d.s0.embassy) }, readMissionFields('mb', S.d.s0));
+  collectStep1();
   if ((S.d.uiStep || 0) >= 2) {
     // ফিরে এসে কিছু বদলালে কেবল এই এক ধাপই আবার সাইটে বসাই (লকস্টেপ)
     if (stepChanged('SUBMIT_S0', payloadFor('SUBMIT_S0'))) { resendFrom('SUBMIT_S0'); return; }
@@ -3702,7 +3800,9 @@ function fillSelOpts(id, opts, wantText) {
   const node = $(id); if (!node || node.tagName !== 'SELECT') return;
   // ডুপ্লিকেট বাদ দাও (engine থেকে ডুপ্লিকেট আসতে পারে, যেমন মাদাগাস্কার)
   const seen = new Set();
-  const uniq = (opts || []).filter(o => { const k = String(o.name || '').trim(); return !seen.has(k) && seen.add(k); });
+  const norm = (Array.isArray(opts) ? opts : []).map(o => (typeof o === 'string' ? { id: o, name: o } : (o || {})))
+    .filter(o => String(o.name || '').trim());
+  const uniq = norm.filter(o => { const k = String(o.name || '').trim(); return !seen.has(k) && seen.add(k); });
   node.innerHTML = '<option value="">--- নির্বাচন করুন ---</option>' +
     uniq.map(o => '<option value="' + esc(o.id) + '">' + esc(o.name) + '</option>').join('');
   if (wantText) setSelByText(id, wantText);
@@ -3824,9 +3924,16 @@ async function geoLoad(k, Ls, data, wantOv) {
         // is session death, not a list glitch — say "session
         // refresh needed" plainly instead of only "re-select".
         const zoneErr = addrRes.error || 'error';
-        showBanner('err', /SESSION_EXPIRED/.test(zoneErr)
-          ? 'সেশন শেষ হয়ে গেছে — আবার লগইন করে সেশন refresh করুন, তারপর উপরের ঘরটা আবার বাছুন (SESSION_EXPIRED)'
-          : L.lbl + ' তালিকা আসেনি (' + esc(zoneErr) + ')', () => {
+        // AUDIT #17: the customer reads the real reason in Bengali,
+        // never a bare English code (TIMEOUT / EXECUTION_FAILED).
+        const zoneBn = /SESSION_EXPIRED/.test(zoneErr)
+          ? 'সেশন শেষ হয়ে গেছে — আবার লগইন করে তারপর উপরের ঘরটা আবার বাছুন'
+          : /TIMEOUT|সময়মতো উত্তর|timed out/i.test(zoneErr)
+            ? L.lbl + ' তালিকা আসেনি — সরকারি সাইট সময়মতো উত্তর দেয়নি। সংরক্ষিত মান অক্ষত আছে।'
+            : /BDRIS_UNREACHABLE|খুলছে না|net::|ERR_|ECONN|ENOTFOUND/i.test(zoneErr)
+              ? L.lbl + ' তালিকা আসেনি — সরকারি সাইট এখন এই সার্ভার থেকে খুলছে না। সংরক্ষিত মান অক্ষত আছে।'
+              : L.lbl + ' তালিকা আসেনি (' + esc(zoneErr) + ')';
+        showBanner('err', zoneBn, () => {
             hideBanner();
             geoLoad(k, Ls, data, wantOv).catch(warmFailNote);
           }, 'আবার চেষ্টা করুন');
@@ -3864,7 +3971,9 @@ async function geoLoad(k, Ls, data, wantOv) {
     // আটকে যেত। অন্য level-এর পুরনো আচরণ অপরিবর্তিত।
     if (k === 'division' || k === 'district' || k === 'cityCorpUpazila') {
       setGeoState(k, Ls, 'error');
-      showBanner('err', 'ঠিকানার তালিকা আসেনি — উপরের ঘরটা আবার বাছলে চেষ্টা হবে');
+      showBanner('err', 'ঠিকানার তালিকা আসেনি — সরকারি সাইট থেকে তালিকা পাওয়া যাচ্ছে না। সংরক্ষিত মান অক্ষত আছে।', () => {
+        hideBanner(); geoLoad(k, Ls, data, wantOv).catch(warmFailNote);
+      }, 'আবার চেষ্টা করুন');
       return;
     }
     setGeoState(k, Ls, 'empty');
@@ -3885,7 +3994,7 @@ async function geoLoad(k, Ls, data, wantOv) {
 async function geoMirror(k, Ls) {
   const L = levelOf(k, Ls); if (!L || !L.childSite) return;
   const node = $(L.ui); if (!node || node.tagName !== 'SELECT' || !node.value) return;
-  const label = node.selectedOptions[0].text;
+  const label = (node.selectedOptions && node.selectedOptions[0] ? node.selectedOptions[0].text : '');
   const selectedId = node.value;
   // চলমান ধাপ শেষ হওয়া পর্যন্ত অপেক্ষা (রিয়েল-টাইম লকস্টেপ — সাইটে হাত তখনই)
   const t0 = Date.now();
@@ -3908,7 +4017,7 @@ async function geoChanged(k, Ls, data) {
   Ls = Ls || GEO_LEVELS; data = data || (S.d.s1 = S.d.s1 || {});
   const L = levelOf(k, Ls); if (!L) return;
   const node = $(L.ui);
-  const label = (node && node.tagName === 'SELECT' && node.value) ? node.selectedOptions[0].text :
+  const label = (node && node.tagName === 'SELECT' && node.value && node.selectedOptions && node.selectedOptions[0]) ? node.selectedOptions[0].text :
     (node ? String(node.value || '').trim() : '');
   // CASCADE-FIX (2026-11-01): error state-এর retry option ("⚠️ আবার
   // চেষ্টা করুন", value "") বাছলে পুরোনো কোড data[k] মুছে ফেলে
@@ -4182,7 +4291,7 @@ function renderStep2() {
       '<div class="fld"><label for="s1_l_bn">নামের শেষ অংশ (বাংলা)</label><input type="text" id="s1_l_bn" aria-describedby="singleNameHint" value="' + esc(s1.lastNameBn || '') + '"></div>' +
       '<div class="fld"><label for="s1_f_en">First Name (English) <b>*</b></label><input type="text" id="s1_f_en" value="' + esc(s1.firstNameEn || '') + '"></div>' +
       '<div class="fld"><label for="s1_l_en">Last Name (English)</label><input type="text" id="s1_l_en" aria-describedby="singleNameHint" value="' + esc(s1.lastNameEn || '') + '"></div>' +
-      dobFieldHtml('s1_dob', 'জন্ম তারিখ (খ্রিঃ)', s1.dob, true) +
+      dobFieldHtml('s1_dob', 'জন্ম তারিখ (খ্রিঃ)', s1.dob || s1.dobRaw, true) +
       // GENDER/ORDER-EXACT (audit item 4): নির্বাচন করুন empty
       // first — no empty option meant unchosen silently read as
       // ১ম/পুরুষ. A saved value canonicalises (১১ম → ১১তম, Female
@@ -4246,7 +4355,7 @@ function collectStep2() {
     lastNameBn: ($('s1_l_bn').value || '').trim(),
     firstNameEn: ($('s1_f_en').value || '').trim(),
     lastNameEn: ($('s1_l_en').value || '').trim(),
-    dob: readDobIso('s1_dob'),
+    ...dobCollect('s1_dob'),
     thChild: $('s1_child').value || '',
     gender: $('s1_gender').value || '',
     country: _country,
@@ -4270,7 +4379,7 @@ function submitStep2() {
   [['s1_f_bn', 'নামের প্রথম অংশ (বাংলা)'], ['s1_f_en', 'First Name (English)']].forEach(([id, lbl]) => {
     if (!s1[id === 's1_f_bn' ? 'firstNameBn' : 'firstNameEn']) { bad.push(lbl); $('' + id).classList.add('bad'); }
   });
-  if (!s1.dob) { bad.push('জন্ম তারিখ (DD/MM/YYYY)'); $('s1_dob').classList.add('bad'); }
+  if (!s1.dob) { bad.push(dobErrorBn(s1.dobRaw, 'জন্ম তারিখ')); $('s1_dob').classList.add('bad'); }
   // Asked at the field, never defaulted (audit item 4).
   if (!s1.thChild) { bad.push('পিতা ও মাতার কততম সন্তান বেছে নিন'); $('s1_child').classList.add('bad'); }
   if (!s1.gender) { bad.push('লিঙ্গ বেছে নিন'); $('s1_gender').classList.add('bad'); }
@@ -4320,7 +4429,7 @@ function renderStep3(firstChildConflict = false) {
     '<div class="addrwrap"><div class="ah"><span class="t">' + (p === 'father' ? 'পিতার তথ্য' : 'মাতার তথ্য') + '</span><span id="' + p + '_vbadge">' + parentBadgeHtml(v, r) + '</span></div>' +
     '<div class="row2">' +
       '<div class="fld"><label for="' + p + '_brn">জন্ম নিবন্ধন নম্বর (BRN) ' + (brnExempt ? '' : '<b>*</b>') + '</label><input type="text" id="' + p + '_brn" value="' + esc(o.brn || '') + '" placeholder="১৭ ডিজিটের নম্বর"></div>' +
-      dobFieldHtml(p + '_dob', 'জন্ম তারিখ (খ্রিঃ)', o.dob, !brnExempt) +
+      dobFieldHtml(p + '_dob', 'জন্ম তারিখ (খ্রিঃ)', o.dob || o.dobRaw, !brnExempt) +
       '<div class="fld"><label for="' + p + '_bn">নাম (বাংলায়) <b>*</b></label><input type="text" id="' + p + '_bn" value="' + esc(o.nameBn || '') + '"></div>' +
       '<div class="fld"><label for="' + p + '_en">নাম (English) <b>*</b></label><input type="text" id="' + p + '_en" value="' + esc(o.nameEn || '') + '"></div>' +
       '<div class="fld"><label for="' + p + '_nat">জাতীয়তা</label><select id="' + p + '_nat">' +
@@ -4357,7 +4466,7 @@ function renderStep3(firstChildConflict = false) {
 function readPerson(p) {
   return {
     brn: normalizeBrnField($(p + '_brn').value || ''),
-    dob: readDobIso(p + '_dob'),
+    ...dobCollect(p + '_dob'),
     nameBn: ($(p + '_bn').value || '').trim(),
     nameEn: ($(p + '_en').value || '').trim(),
     nationality: $(p + '_nat').value || 'বাংলাদেশী'
@@ -4377,7 +4486,7 @@ function submitStep3() {
     if (!o.nameBn) { bad.push(who + '-এর নাম (বাংলায়)'); $(p + '_bn').classList.add('bad'); }
     if (!o.nameEn) { bad.push(who + '-এর নাম (English)'); $(p + '_en').classList.add('bad'); }
     if (!brnExempt && !/^\d{17}$/.test(o.brn || '')) { bad.push(who + '-এর ১৭ ডিজিটের BRN'); $(p + '_brn').classList.add('bad'); }
-    if (!brnExempt && !o.dob) { bad.push(who + '-এর জন্ম তারিখ (DD/MM/YYYY)'); $(p + '_dob').classList.add('bad'); }
+    if ((!brnExempt || o.dobRaw) && !o.dob) { bad.push(dobErrorBn(o.dobRaw, who + '-এর জন্ম তারিখ')); $(p + '_dob').classList.add('bad'); }
   });
   if (bad.length) { showFail(bad); note('⚠️ কিছু ঘর পূরণ করুন', 'warn'); return; }
   hideFail();
@@ -4434,10 +4543,20 @@ function collectStep4() {
   const spEl = $('sp_same'), rpEl = $('rp_same');
   const permCopy = spEl ? spEl.checked : !!prev.permCopy;
   const presCopy = rpEl ? rpEl.checked : !!prev.presCopy;
+  // AUDIT #15: ticking "same" used to null the typed separate
+  // address in the draft — reload + untick found empty fields.
+  // It now rides in permSeparate/presSeparate (never in perm/pres:
+  // the engine ignores the copy flag when perm data exists, the
+  // 2026-10-15 rule), so unticking restores exactly what was typed
+  // and the copy logic is byte-unchanged.
+  const permTyped = spEl ? readAddrFields('sp', prev.perm || prev.permSeparate || {}) : (prev.perm || prev.permSeparate || {});
+  const presTyped = rpEl ? readAddrFields('rp', prev.pres || prev.presSeparate || {}) : (prev.pres || prev.presSeparate || {});
   S.d.s2b = {
     permCopy, presCopy,
-    perm: permCopy ? null : (spEl ? readAddrFields('sp', prev.perm || {}) : (prev.perm || {})),
-    pres: presCopy ? null : (rpEl ? readAddrFields('rp', prev.pres || {}) : (prev.pres || {}))
+    perm: permCopy ? null : permTyped,
+    pres: presCopy ? null : presTyped,
+    permSeparate: permCopy ? permTyped : undefined,
+    presSeparate: presCopy ? presTyped : undefined
   };
   return S.d.s2b;
 }
@@ -4483,7 +4602,7 @@ function renderStep4() {
   const presCopy = z.presCopy != null ? !!z.presCopy : false;
   const secAddr = (prefix, title, extraBtnHtml) => (
     '<div class="addrwrap"><div class="ah"><span class="t">' + esc(title) + '</span>' + (extraBtnHtml || '') + '</div>' +
-    '<div class="row2">' + addrGeoInputs(prefix, (z[prefix === 'sp' ? 'perm' : 'pres']) || {}) + '</div></div>'
+    '<div class="row2">' + addrGeoInputs(prefix, (z[prefix === 'sp' ? 'perm' : 'pres'] || z[prefix === 'sp' ? 'permSeparate' : 'presSeparate']) || {}) + '</div></div>'
   );
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">৪</span> স্থায়ী ও বর্তমান ঠিকানা</div>' +
@@ -4542,8 +4661,8 @@ function renderStep4() {
     } else if (rpPreview) {
       rpPreview.style.display = 'none';
     }
-    if (!spChecked) { addrWireOnly('sp'); if ($('sp_division') && $('sp_division').options.length <= 1) addrWarm('sp', z.perm || {}).catch(warmFailNote); }
-    if (!rpChecked) { addrWireOnly('rp'); if ($('rp_division') && $('rp_division').options.length <= 1) addrWarm('rp', z.pres || {}).catch(warmFailNote); }
+    if (!spChecked) { addrWireOnly('sp'); if ($('sp_division') && $('sp_division').options.length <= 1) addrWarm('sp', z.perm || z.permSeparate || {}).catch(warmFailNote); }
+    if (!rpChecked) { addrWireOnly('rp'); if ($('rp_division') && $('rp_division').options.length <= 1) addrWarm('rp', z.pres || z.presSeparate || {}).catch(warmFailNote); }
   };
   $('sp_same').onchange = toggle;
   $('rp_same').onchange = toggle;
@@ -4578,7 +4697,7 @@ function submitStep4() {
     if (stepChanged('SUBMIT_S2B', payloadFor('SUBMIT_S2B'))) { resendFrom('SUBMIT_S2B'); return; }
     goStep(5); return;
   }
-  advanceAndSend(5, 'SUBMIT_S2B', Object.assign({}, z));
+  advanceAndSend(5, 'SUBMIT_S2B', s2bEnginePayload());
 }
 
 /* ═══════════ step 5: ডকুমেন্ট (ধরন ৪০ ও ৪১) ═══════════ */
@@ -5670,6 +5789,13 @@ function pvSheetHtml(editable, { contactInputsBelow = false } = {}) {
   const f = s2.father || {}, m = s2.mother || {};
   const nmBn = [s1.firstNameBn, s1.lastNameBn].filter(Boolean).join(' ') || '—';
   const nmEn = [s1.firstNameEn, s1.lastNameEn].filter(Boolean).join(' ') || '—';
+  // AUDIT #16: hyphen stays exact here and in the draft; the site's
+  // Letters rules cannot take it, so say plainly what the site gets.
+  const hyphenNames = [s1.firstNameBn, s1.lastNameBn, s1.firstNameEn, s1.lastNameEn,
+    f.nameBn, f.nameEn, m.nameBn, m.nameEn].filter((x) => /[-\u2010-\u2015]/.test(String(x || '')));
+  const hyphenHint = hyphenNames.length
+    ? '<p class="hint" id="hyphenHint">ℹ️ নামে হাইফেন আছে (' + esc(hyphenNames.join(', ')) + ') — খসড়া ও প্রিভিউতে হুবহু আছে। সরকারি সাইট নামে হাইফেন নেয় না বলে সাইটে হাইফেনের জায়গায় স্পেস দিয়ে যাবে (দুটি শব্দ জোড়া লেগে যাবে না)।</p>'
+    : '';
   const birth = {
     division: s1.division, district: s1.district, cityCorpUpazila: s1.cityCorpUpazila,
     paurasavaUnion: s1.paurasavaUnion, ward: s1.ward,
@@ -5696,7 +5822,7 @@ function pvSheetHtml(editable, { contactInputsBelow = false } = {}) {
         ? r('মিশন', [s0.missionOffice, s0.missionCity, s0.missionCountry].filter(Boolean).join(', ')) : '') +
       sec('২। নিবন্ধনাধীন ব্যক্তির তথ্য', 2) +
       r('নাম (বাংলায়)', nmBn) +
-      r('নাম (English)', nmEn) +
+      r('নাম (English)', nmEn) + hyphenHint +
       r('জন্ম তারিখ', s1.dob || '') +
       r('লিঙ্গ', s1.gender || '') +
       r('সন্তান নম্বর', s1.thChild || '') +
@@ -6347,7 +6473,7 @@ function renderAuto() {
       fldI('a_l_bn', 'নামের শেষ অংশ (বাংলা)', s1.lastNameBn) +
       fldI('a_f_en', 'First Name (English)', s1.firstNameEn, '', true) +
       fldI('a_l_en', 'Last Name (English)', s1.lastNameEn) +
-      dobFieldHtml('a_dob', 'জন্ম তারিখ (খ্রিঃ)', s1.dob, true) +
+      dobFieldHtml('a_dob', 'জন্ম তারিখ (খ্রিঃ)', s1.dob || s1.dobRaw, true) +
       '<div class="fld"><label for="a_child">পিতা ও মাতার কততম সন্তান <b>*</b></label>' + reqSel('a_child', FB.thChild, thChildFromText(s1.thChild)) + '</div>' +
       '<div class="fld"><label for="a_gender">লিঙ্গ <b>*</b></label>' + reqSel('a_gender', FB.gender, genderFromText(s1.gender)) + '</div>' +
       fldI('a_country', 'দেশ', s1.country || 'বাংলাদেশ', 'যেমন: বাংলাদেশ', true) +
@@ -6376,11 +6502,11 @@ function renderAuto() {
     addressCopyChoice('sp', permCopy, 'জন্মস্থানের ঠিকানা ও স্থায়ী ঠিকানা একই', 'বই থেকে স্থায়ী ঠিকানা নিন') +
     '<div id="permSec"' + (permCopy ? ' style="display:none"' : '') + '><div class="addrwrap"><div class="ah"><span class="t">স্থায়ী ঠিকানা</span>' +
       '<button class="btn ghost small" id="spFromBirth" style="margin-left:auto">📍 জন্মস্থান থেকে বসান</button></div>' +
-      '<div class="row2">' + addrTextInputs('sp', z.perm || {}) + '</div></div></div>' +
+      '<div class="row2">' + addrTextInputs('sp', z.perm || z.permSeparate || {}) + '</div></div></div>' +
     addressCopyChoice('rp', presCopy, 'স্থায়ী ঠিকানা ও বর্তমান ঠিকানা একই', 'বই থেকে বর্তমান ঠিকানা নিন') +
     '<div id="presSec"' + (presCopy ? ' style="display:none"' : '') + '><div class="addrwrap"><div class="ah"><span class="t">বর্তমান ঠিকানা</span>' +
       '<button class="btn ghost small" id="rpFromPerm" style="margin-left:auto">📍 স্থায়ী ঠিকানা থেকে বসান</button></div>' +
-      '<div class="row2">' + addrTextInputs('rp', z.pres || {}) + '</div></div></div>' +
+      '<div class="row2">' + addrTextInputs('rp', z.pres || z.presSeparate || {}) + '</div></div></div>' +
 
     '<div class="sec"><div class="sub-h"><span class="snum">৫</span> আবেদনকারী ও কাগজপত্র</div>' +
     '<p class="hint">আবেদনকারী কে তা বেছে নিন। তারপর ধরন ৪০ ও ৪১-এর আলাদা বাটনে কাগজের ছবি দিন — বড় ছবি নিজে থেকেই ছোট হবে, PDF চলবে না।</p></div>' +
@@ -6484,7 +6610,7 @@ function personAuto(p, lbl, o) {
   return '<div class="addrwrap"><div class="ah"><span class="t">' + esc(lbl) + 'র তথ্য</span>' +
     (brnExempt ? '<span class="vbadge warn">২০১৩-পূর্ব — BRN ছাড়াও হবে</span>' : '') + '</div><div class="row2">' +
     fldI(p + '_brn', 'জন্ম নিবন্ধন নম্বর (BRN)', o.brn, '১৭ ডিজিটের নম্বর', !brnExempt) +
-    dobFieldHtml(p + '_dob', 'জন্ম তারিখ (খ্রিঃ)', o.dob, !brnExempt) +
+    dobFieldHtml(p + '_dob', 'জন্ম তারিখ (খ্রিঃ)', o.dob || o.dobRaw, !brnExempt) +
     fldI(p + '_bn', 'নাম (বাংলায়)', o.nameBn, '', true) +
     fldI(p + '_en', 'নাম (English)', o.nameEn, '', true) +
     '<div class="fld"><label for="' + p + '_nat">জাতীয়তা</label>' + autoSel(p + '_nat', FB.nationality, o.nationality || 'বাংলাদেশী') + '</div>' +
@@ -6493,7 +6619,7 @@ function personAuto(p, lbl, o) {
 function readPersonAuto(p) {
   return {
     brn: normalizeBrnField($(p + '_brn').value || ''),
-    dob: readDobIso(p + '_dob'),
+    ...dobCollect(p + '_dob'),
     nameBn: ($(p + '_bn').value || '').trim(),
     nameEn: ($(p + '_en').value || '').trim(),
     nationality: $(p + '_nat').value || 'বাংলাদেশী'
@@ -6507,7 +6633,7 @@ function collectAuto() {
   S.d.s1 = {
     firstNameBn: ($('a_f_bn').value || '').trim(), lastNameBn: ($('a_l_bn').value || '').trim(),
     firstNameEn: ($('a_f_en').value || '').trim(), lastNameEn: ($('a_l_en').value || '').trim(),
-    dob: readDobIso('a_dob'), thChild: $('a_child').value || '', gender: $('a_gender').value || '',
+    ...dobCollect('a_dob'), thChild: $('a_child').value || '', gender: $('a_gender').value || '',
     country: _aCountry,
     division: _aForeign ? '' : ($('geo_division').value || '').trim(), district: _aForeign ? '' : ($('geo_district').value || '').trim(),
     cityCorpUpazila: _aForeign ? '' : ($('geo_cityCorpUpazila').value || '').trim(), paurasavaUnion: _aForeign ? '' : ($('geo_paurasavaUnion').value || '').trim(),
@@ -6528,11 +6654,15 @@ function collectAuto() {
   const spElA = $('sp_same'), rpElA = $('rp_same');
   const permCopyA = spElA ? spElA.checked : !!prevB.permCopy;
   const presCopyA = rpElA ? rpElA.checked : !!prevB.presCopy;
+  const permTypedA = spElA ? readAddrFields('sp', prevB.perm || prevB.permSeparate || {}) : (prevB.perm || prevB.permSeparate || {});
+  const presTypedA = rpElA ? readAddrFields('rp', prevB.pres || prevB.presSeparate || {}) : (prevB.pres || prevB.presSeparate || {});
   S.d.s2b = {
     permCopy: permCopyA,
     presCopy: presCopyA,
-    perm: permCopyA ? null : (spElA ? readAddrFields('sp') : (prevB.perm || {})),
-    pres: presCopyA ? null : (rpElA ? readAddrFields('rp') : (prevB.pres || {}))
+    perm: permCopyA ? null : permTypedA,
+    pres: presCopyA ? null : presTypedA,
+    permSeparate: permCopyA ? permTypedA : undefined, // #15: untick restores the typed address
+    presSeparate: presCopyA ? presTypedA : undefined
   };
   S.d.phone = normalizePhoneBd($('a_phone').value || '');
   S.d.email = ($('a_email').value || '').trim();
@@ -6553,7 +6683,7 @@ function validateAuto() {
   const s1 = S.d.s1, s2 = S.d.s2, z = S.d.s2b;
   if (!s1.firstNameBn) { bad.push('নামের প্রথম অংশ (বাংলা)'); mark('a_f_bn'); }
   if (!s1.firstNameEn) { bad.push('First Name (English)'); mark('a_f_en'); }
-  if (!s1.dob) { bad.push('জন্ম তারিখ (DD/MM/YYYY)'); mark('a_dob'); }
+  if (!s1.dob) { bad.push(dobErrorBn(s1.dobRaw, 'জন্ম তারিখ')); mark('a_dob'); }
   if (!s1.thChild) { bad.push('পিতা ও মাতার কততম সন্তান বেছে নিন'); mark('a_child'); }
   if (!s1.gender) { bad.push('লিঙ্গ বেছে নিন'); mark('a_gender'); }
   if (isForeignCountryClient(s1.country)) {
@@ -6579,7 +6709,7 @@ function validateAuto() {
     if (!o.nameBn) { bad.push(who + '-এর নাম (বাংলায়)'); mark(p + '_bn'); }
     if (!o.nameEn) { bad.push(who + '-এর নাম (English)'); mark(p + '_en'); }
     if (!brnExempt && !/^\d{17}$/.test(o.brn || '')) { bad.push(who + '-এর ১৭ ডিজিটের BRN'); mark(p + '_brn'); }
-    if (!brnExempt && !o.dob) { bad.push(who + '-এর জন্ম তারিখ (DD/MM/YYYY)'); mark(p + '_dob'); }
+    if ((!brnExempt || o.dobRaw) && !o.dob) { bad.push(dobErrorBn(o.dobRaw, who + '-এর জন্ম তারিখ')); mark(p + '_dob'); }
   });
   const need = (o, who, pf) => ['division', 'district', 'cityCorpUpazila', 'paurasavaUnion', 'ward', 'postBn', 'postEn', 'vilBn', 'vilEn'].forEach(k => {
     if (!o[k]) { bad.push(who + ' — ' + ({ division: 'বিভাগ', district: 'জেলা', cityCorpUpazila: 'উপজেলা', paurasavaUnion: 'ইউনিয়ন', ward: 'ওয়ার্ড', postBn: 'ডাকঘর (বাংলা)', postEn: 'ডাকঘর (English)', vilBn: 'গ্রাম/পাড়া', vilEn: 'গ্রাম (English)' }[k])); mark(pf + '_' + k); }
@@ -6683,7 +6813,7 @@ function payloadFor(op) {
   if (op === 'SUBMIT_S0') return S.d.s0;
   if (op === 'SUBMIT_S1') return Object.assign({ docsAvailable: true }, S.d.s1);
   if (op === 'SUBMIT_S2') return Object.assign({}, S.d.s2, { applicantDob: S.d.s1.dob });
-  if (op === 'SUBMIT_S2B') return Object.assign({}, S.d.s2b);
+  if (op === 'SUBMIT_S2B') return s2bEnginePayload();
   if (op === 'SUBMIT_S3_DOCS') return { relation: S.d.relation || '', other: S.d.other || {}, docs: S.d.docs || [] };
   // S4Prep also carries docs: the engine's S4Prep replay catches up
   // through S3 when the site is behind, and S3 cannot upload without
@@ -6831,7 +6961,7 @@ function otpPrepAck(d) {
   // reason with the login action.
   if (d.error === 'SESSION_EXPIRED' || d.code === 'SESSION_EXPIRED' || d.sessionExpired === true) {
     opAbort(); busy(false);
-    onSessionExpired('সেশন শেষ হয়ে গেছে (SESSION_EXPIRED)');
+    onSessionExpired('সেশন শেষ হয়ে গেছে — আবার লগইন করুন');
     return;
   }
   if (d.resumable) {
@@ -7051,7 +7181,7 @@ function manualStepAck(d) {
   // reason with the login action.
   if (d.error === 'SESSION_EXPIRED' || d.code === 'SESSION_EXPIRED' || d.sessionExpired === true) {
     opAbort(); busy(false);
-    onSessionExpired('সেশন শেষ হয়ে গেছে (SESSION_EXPIRED)');
+    onSessionExpired('সেশন শেষ হয়ে গেছে — আবার লগইন করুন');
     return;
   }
   if (d.resumable) {
