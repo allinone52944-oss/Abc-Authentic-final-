@@ -272,7 +272,7 @@ describe('runner: BRN-free routing marker is information only', () => {
       verifyOtp: async () => { calls.push('verify'); },
       submitApplication: async () => { calls.push('submit'); return { success: true, hasPrintLink: false, json: null }; },
     };
-    const out = await runHttpChain({ data: draftInput('2013-07-11', ''), phase: 'send', client, env: { BDRIS_HTTP_PATH: 'on' } });
+    const out = await runHttpChain({ data: draftInput('2013-07-11', ''), phase: 'send', client, env: { BDRIS_HTTP_PATH: 'enable-broken-direct-path-i-accept-the-risk' } });
     assert.strictEqual(out.ok, true);
     assert.strictEqual(out.sent, true);
     assert.strictEqual(out.brnFree, true);
@@ -285,7 +285,7 @@ describe('runner: BRN-free routing marker is information only', () => {
       bootstrapped: true,
       otpSend: async () => { const e = new Error('OTP send returned status 400: duplicate.'); e.code = 'OTP_SEND_FAILED'; throw e; },
     };
-    const out = await runHttpChain({ data: draftInput('2020-01-15', ''), phase: 'send', client, env: { BDRIS_HTTP_PATH: 'on' } });
+    const out = await runHttpChain({ data: draftInput('2020-01-15', ''), phase: 'send', client, env: { BDRIS_HTTP_PATH: 'enable-broken-direct-path-i-accept-the-risk' } });
     assert.strictEqual(out.ok, false);
     assert.strictEqual(out.brnFree, true);
     assert.strictEqual(out.brnFreeRoute, 'direct');

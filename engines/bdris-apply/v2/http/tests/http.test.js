@@ -735,7 +735,7 @@ describe('HttpPathRunner (HTTP primary, Playwright fallback)', () => {
       data: { ...runnerInput({ _chargeToken: token }), person: { ...runnerInput().person, dob: '2012-12-31' } },
       userId: 'user-1',
       secret: 'test-secret',
-      env: { BDRIS_HTTP_PATH: 'on' },
+      env: { BDRIS_HTTP_PATH: 'enable-broken-direct-path-i-accept-the-risk' },
       client,
       playwrightRunner: async () => { throw new Error('fallback must not run on outcome-unknown'); },
       log: () => {},
@@ -756,10 +756,14 @@ describe('HttpPathRunner (HTTP primary, Playwright fallback)', () => {
       assert.strictEqual(isHttpPathEnabled(), false, 'default behaviour is Playwright (HTTP opt-in only)');
       process.env.BDRIS_HTTP_PATH = '';
       assert.strictEqual(isHttpPathEnabled(), false, 'empty value must disable');
+      // AUDIT GROUP A #19: generic values can no longer enable the
+      // proven-broken direct path; only the exact acknowledgement.
       for (const v of ['on', '1', 'true', 'yes', 'enabled', 'ON', ' True ']) {
         process.env.BDRIS_HTTP_PATH = v;
-        assert.strictEqual(isHttpPathEnabled(), true, `BDRIS_HTTP_PATH=${v} must enable`);
+        assert.strictEqual(isHttpPathEnabled(), false, `BDRIS_HTTP_PATH=${v} must NOT enable the broken direct path`);
       }
+      process.env.BDRIS_HTTP_PATH = 'enable-broken-direct-path-i-accept-the-risk';
+      assert.strictEqual(isHttpPathEnabled(), true, 'only the exact acknowledgement enables');
       for (const v of ['off', '0', 'false', 'no', 'disabled', 'banana']) {
         process.env.BDRIS_HTTP_PATH = v;
         assert.strictEqual(isHttpPathEnabled(), false, `BDRIS_HTTP_PATH=${v} must disable`);

@@ -162,7 +162,7 @@ describe('runner carries the wording to the fallback reason + journal', () => {
     };
     const result = await runSubmitHttpChain({
       data: draft, phase: 'send', client: throwingClient, playwrightRunner: null,
-      env: { BDRIS_HTTP_PATH: 'on' },
+      env: { BDRIS_HTTP_PATH: 'enable-broken-direct-path-i-accept-the-risk' },
       log: (...a) => logs.push(a.join(' ')),
     });
     assert.strictEqual(result.fallback, true);

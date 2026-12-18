@@ -172,7 +172,7 @@ describe('OTP-TRAP C1: cached send replay is marked honestly', () => {
     savedFlag = process.env.BDRIS_HTTP_PATH;
     savedJwt = process.env.JWT_SECRET;
     savedAbcJwt = process.env.ABC_JWT_SECRET;
-    process.env.BDRIS_HTTP_PATH = 'on';
+    process.env.BDRIS_HTTP_PATH = 'enable-broken-direct-path-i-accept-the-risk';
     process.env.JWT_SECRET = TEST_SECRET;
     delete process.env.ABC_JWT_SECRET;
   });

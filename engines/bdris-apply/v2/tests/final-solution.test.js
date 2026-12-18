@@ -253,7 +253,7 @@ describe('final-solution #5: executor in-flight join', () => {
 describe('final-solution #6: chain decision flags', () => {
   it('SESSION_DEAD send failure carries sessionDead + fallback, no bot confusion', async () => {
     const saved = process.env.BDRIS_HTTP_PATH;
-    process.env.BDRIS_HTTP_PATH = 'on';
+    process.env.BDRIS_HTTP_PATH = 'enable-broken-direct-path-i-accept-the-risk';
     try {
       const err = new Error('OTP send got a non-JSON response (status 200) — session refresh needed.');
       err.code = 'SESSION_DEAD';
@@ -278,7 +278,7 @@ describe('final-solution #6: chain decision flags', () => {
 
   it('OTP_SEND_UNEXPIRED send failure carries otpUnexpired', async () => {
     const saved = process.env.BDRIS_HTTP_PATH;
-    process.env.BDRIS_HTTP_PATH = 'on';
+    process.env.BDRIS_HTTP_PATH = 'enable-broken-direct-path-i-accept-the-risk';
     try {
       const err = new Error('OTP send returned status 400: ওটিপি-এর মেয়াদ শেষ হয়নি. Previous code still valid.');
       err.code = 'OTP_SEND_UNEXPIRED';

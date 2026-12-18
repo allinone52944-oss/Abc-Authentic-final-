@@ -420,7 +420,7 @@ describe('HttpPathStatus probe + disabled SUBMIT_HTTP_CHAIN contract', () => {
     assert.strictEqual(a.ready, true, 'ready means only that the engine process answered the probe');
     assert.strictEqual(a.candidate, true);
     assert.strictEqual(a.candidateLabel, HTTP_CANDIDATE_LABEL);
-    const on = getHttpPathStatus({ BDRIS_HTTP_PATH: 'on' });
+    const on = getHttpPathStatus({ BDRIS_HTTP_PATH: 'enable-broken-direct-path-i-accept-the-risk' });
     assert.strictEqual(on.httpPath, 'enabled');
     assert.strictEqual(on.enabled, true);
   });
@@ -453,7 +453,7 @@ describe('HttpPathRunner flag/label', () => {
     try {
       delete process.env.BDRIS_HTTP_PATH;
       assert.strictEqual(isHttpPathEnabled(), false, 'unset must not enable the candidate HTTP path');
-      process.env.BDRIS_HTTP_PATH = 'on';
+      process.env.BDRIS_HTTP_PATH = 'enable-broken-direct-path-i-accept-the-risk';
       assert.strictEqual(isHttpPathEnabled(), true);
       process.env.BDRIS_HTTP_PATH = 'off';
       assert.strictEqual(isHttpPathEnabled(), false);

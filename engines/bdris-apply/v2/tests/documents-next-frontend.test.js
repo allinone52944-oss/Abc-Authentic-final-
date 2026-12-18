@@ -58,7 +58,7 @@ function load() {
      'clearDocsSyncPending', 'docsSyncPendingLine', 'docsSyncPendingHtml', 'paintDocsSyncPending',
      'showDocsBlockedBanner', 's2InFlight', 'docsPartialHash', 'docsMetaSig', 'docsReadyForResend',
      'documentsReturnAction', 'sigOf', 'dropSent', 'takeQueuedPrep', 'takeQueuedOtp', 'opLabel',
-     'otpProofPhone', 'recordOtpProof', 'inFlightPrepPhone', 'phoneTailOf', 'paintContactPhone', 'syncContactFromDom', 'otpSendFailItem', 'otpErrorText', 'unexpiredIsOurProof', 'clearTypedOtp', 'emitStep', 'pumpOpQ', 'opFinish', 'opAbort', 'advanceAndSend', 'payloadFor', 'collectStep6',
+     'otpProofPhone', 'recordOtpProof', 'inFlightPrepPhone', 'phoneTailOf', 'paintContactPhone', 'bnDigits', 'normalizePhoneBd', 'syncContactFromDom', 'otpSendFailItem', 'otpErrorText', 'unexpiredIsOurProof', 'clearTypedOtp', 'emitStep', 'pumpOpQ', 'opFinish', 'opAbort', 'advanceAndSend', 'payloadFor', 'collectStep6',
      'chainAck', 'manualStepAck']
     .map(extractFn).join('\n'), ctx);
   return { ctx, S, calls, elsMap, docs };

@@ -200,9 +200,29 @@ class OriginalFetcher {
   saveRec(appId, rec) {
     try {
       let m = {};
-      try { m = JSON.parse(fs.readFileSync(this.indexFile, 'utf8')); } catch { /* নতুন */ }
+      // AUDIT GROUP A #13: a corrupt index is BACKED UP, never silently
+      // overwritten with a one-record file (the old catch lost every
+      // earlier Form-1 history entry). Missing file is the only fresh
+      // start; the write itself is tmp+rename atomic, so a crash
+      // mid-write can no longer produce the corrupt file in the first
+      // place. A non-object JSON value is corruption too.
+      let raw = null;
+      try { raw = fs.readFileSync(this.indexFile, 'utf8'); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
+      if (raw !== null && raw.trim() !== '') {
+        try {
+          m = JSON.parse(raw);
+          if (!m || typeof m !== 'object' || Array.isArray(m)) throw new Error('index not an object');
+        } catch {
+          const bak = this.indexFile + '.corrupt-' + Date.now();
+          fs.renameSync(this.indexFile, bak);
+          console.log('ORIGINALS-INDEX-CORRUPT: backed up to ' + require('path').basename(bak) + ' — history preserved for manual recovery, new index started');
+          m = {};
+        }
+      }
       m[this.keyOf(appId)] = rec;
-      fs.writeFileSync(this.indexFile, JSON.stringify(m, null, 1));
+      const tmp = this.indexFile + '.tmp-' + process.pid;
+      fs.writeFileSync(tmp, JSON.stringify(m, null, 1));
+      fs.renameSync(tmp, this.indexFile);
       return true;
     } catch { return false; }
   }

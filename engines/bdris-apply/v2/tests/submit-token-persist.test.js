@@ -54,21 +54,21 @@ describe('submit token persistence across restarts (audit #4)', () => {
     assert.strictEqual(isSubmitTokenConsumed(tok), true);
     // The file holds the token with a future expiry.
     const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.ok(stored[tok] > Date.now(), 'file must record the token with a future expiry');
+    assert.ok(Object.values(stored).some((e) => e > Date.now()), 'file must record the payment identity with a future expiry');
     // Simulate an engine restart: memory is gone, file is not.
     _clearConsumedTokensMemory();
     assert.strictEqual(isSubmitTokenConsumed(tok), true, 'restart must not resurrect a consumed token');
     assert.strictEqual(consumeSubmitToken(tok), false, 'a second consume after restart must still fail');
   });
 
-  it('expired tokens prune from the file and stop blocking', () => {
+  it('consumed payment outlives the token window (re-issue guard, group A #7)', () => {
     const file = tmpFile();
     _setConsumedTokensFile(file);
-    const oldTok = mintToken('user-9', 'test-secret', 'ref-old', Date.now() - 31 * 60 * 1000);
+    const oldTok = mintToken('user-9', 'test-secret', 'ref-old-persist', Date.now() - 31 * 60 * 1000);
     assert.strictEqual(consumeSubmitToken(oldTok), true);
-    assert.strictEqual(isSubmitTokenConsumed(oldTok), false, 'expired entry must prune, not block');
+    assert.strictEqual(isSubmitTokenConsumed(oldTok), true, 'a re-issued token for this payment must stay blocked');
     const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.strictEqual(stored[oldTok], undefined, 'expired token must not linger in the file');
+    assert.strictEqual(stored[oldTok], undefined, 'keyed by payment identity, never the token string');
   });
 
   it('a corrupt store file is ignored, not fatal', () => {
@@ -78,7 +78,7 @@ describe('submit token persistence across restarts (audit #4)', () => {
     const tok = mintToken('user-9', 'test-secret', 'ref-corrupt-' + Date.now());
     assert.strictEqual(consumeSubmitToken(tok), true);
     assert.strictEqual(isSubmitTokenConsumed(tok), true);
-    assert.ok(JSON.parse(fs.readFileSync(file, 'utf8'))[tok] > Date.now(), 'corrupt file is replaced by a valid store');
+    assert.ok(Object.values(JSON.parse(fs.readFileSync(file, 'utf8'))).some((e) => e > Date.now()), 'corrupt file is replaced by a valid store');
   });
 
   it('an unwritable store path never blocks a submit', () => {

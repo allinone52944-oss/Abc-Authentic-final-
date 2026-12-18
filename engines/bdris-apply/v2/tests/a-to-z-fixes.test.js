@@ -52,7 +52,9 @@ describe('submit token single-use', () => {
     const oldHead = `v1.user-9.submit.ref-old.${Date.now() - 31 * 60 * 1000}`;
     const oldTok = `${oldHead}.${nodeCrypto.createHmac('sha256', 'test-secret').update(oldHead).digest('hex')}`;
     assert.strictEqual(consumeSubmitToken(oldTok), true);
-    assert.strictEqual(isSubmitTokenConsumed(oldTok), false, 'expired entry must prune, not block');
+    // AUDIT GROUP A #7: the consumed record outlives the token window,
+    // or a re-issued token for the same payment would submit again.
+    assert.strictEqual(isSubmitTokenConsumed(oldTok), true, 'consumed payment stays consumed past the token window');
   });
 });
 
