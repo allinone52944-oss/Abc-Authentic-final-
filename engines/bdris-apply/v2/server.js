@@ -320,6 +320,19 @@ class BdrisEngineV2 {
 
     this.executor = new CommandExecutor({
       defaultTimeoutMs: options.defaultTimeoutMs || 60000,
+      // AUDIT #9: one page lock shared with the socket DOM handlers
+      // and idle expiry; a timed-out page op drops its untrusted
+      // session here (closing the page aborts the zombie work) —
+      // previously only the legacy SUBMIT path dropped it, so a
+      // timed-out geo/probe zombie kept driving a reused page.
+      lock: this.sessionManager.lock,
+      onCommandTimeout: async (cmdName, ctx) => {
+        const sid = ctx && ctx.session && ctx.session.id;
+        if (sid) {
+          await this.sessionManager.destroy(sid).catch(() => {});
+          console.log(`SESSION-DROPPED-TIMEOUT: ${cmdName}`);
+        }
+      },
     });
 
     // ── OriginalFetcher: আসল PDF (কার্যালয়ের কপি) ──
@@ -351,6 +364,44 @@ class BdrisEngineV2 {
   log(...args) {
     const ts = new Date().toISOString().slice(11, 19);
     console.log(`[engine-v2 ${ts}]`, ...args);
+  }
+
+  // AUDIT #9: every session create goes through the capacity queue
+  // with visible Bengali progress — position, never silence. The
+  // frontend QUEUED handler keeps its start watchdog fed by these.
+  _createSessionQueued(userId, socket) {
+    return this.sessionManager.create(userId, { socketId: socket && socket.id }, {
+      onQueue: ({ position, active, max }) => {
+        try {
+          socket.emit('BOT_STATUS', {
+            status: 'QUEUED', queuePosition: position,
+            message: `⏳ এখন ${active}/${max}টি আসনে আবেদন চলছে — সারিতে আপনার অবস্থান ${position}। আসন খালি হলেই সংযোগ হবে, পেজ বন্ধ করবেন না।`,
+          });
+        } catch { /* progress must never break the queue */ }
+      },
+    });
+  }
+
+  // AUDIT #9 (+ speed): load the form once per session, under the
+  // page lock (coalesced same-user creates must not navigate one
+  // page twice in parallel). A warm-pool page was loaded AND
+  // content-verified when pooled, yet every create site used to
+  // gotoForm() again — a full homepage + form navigation that threw
+  // the warm-up away. Re-verify content cheaply; only a page that no
+  // longer holds the form navigates again. Failure still throws, so
+  // every caller's destroy-on-failure trap keeps working unchanged.
+  async _loadSessionForm(sess) {
+    const r = await this.sessionManager.lock.withLock(sess.id, 'LOAD_FORM', async () => {
+      if (sess._formLoaded) return;
+      const nav = new BdrisNavigator(sess.page);
+      if (sess.pagePreloaded && typeof sess.page.evaluate === 'function') {
+        const state = await nav.getPageState().catch(() => null);
+        if (state && state.formContent) { sess._formLoaded = true; return; }
+      }
+      await nav.gotoForm();
+      sess._formLoaded = true;
+    }, { waitMs: 180000 });
+    if (!r.locked) throw new Error('এই আবেদনের আরেকটি কাজ এখনো চলছে — সেটা শেষ হলে আবার চেষ্টা করুন।');
   }
 
   // 2026-10-25 warm-up pool: engine চালু হলেই Chromium + BDRIS ফর্ম
@@ -404,6 +455,9 @@ class BdrisEngineV2 {
   // logged at the existing level, never thrown to session creation.
   async replenishWarmPool() {
     if (this._replenishingWarmPool) return;
+    // #9: at session capacity the RAM belongs to live filings, not
+    // a spare warm page — the next take below capacity refills it.
+    if (this.sessionManager.atCapacity()) return;
     if (this.browserManager.warmPoolSize() >= (this.warmPoolTarget || 3)) return;
     this._replenishingWarmPool = true;
     try {
@@ -863,6 +917,10 @@ class BdrisEngineV2 {
         // "verified" — the old true here reported a stale closure
         // id READY. A closed real page fails evaluate below.
         if (!sess) return false;
+        // #9: page work in flight (another tab's step/code-send) is
+        // proof enough — a mid-navigation read must never destroy a
+        // session under a running op.
+        if (this.sessionManager.lock.isBusy(sid)) return true;
         if (!sess.page) { await this.sessionManager.destroy(sid).catch(() => {}); return false; }
         if (typeof sess.page.evaluate !== 'function') return true;
         try {
@@ -925,9 +983,8 @@ class BdrisEngineV2 {
             }
             if (!sid) {
               fresh = true; // genuinely new page/session — the ONLY fresh
-              const sess = await this.sessionManager.create(userId, { socketId: socket.id });
+              const sess = await this._createSessionQueued(userId, socket);
               sid = sess.id;
-              const nav = new BdrisNavigator(sess.page);
               // Proven trap (live stub page reused forever): a
               // gotoForm failure must NOT leave this session in
               // the map — the next START/INIT would find it via
@@ -936,7 +993,7 @@ class BdrisEngineV2 {
               // the same stub page. Destroy it; the next attempt
               // creates a fresh page instead.
               try {
-                await nav.gotoForm();
+                await this._loadSessionForm(sess);
               } catch (e) {
                 await this.sessionManager.destroy(sid).catch(() => {});
                 throw e;
@@ -947,7 +1004,7 @@ class BdrisEngineV2 {
           socket.emit('BOT_STATUS', { status: 'READY', message: '✅ BDRIS সেশন প্রস্তুত।', fresh, reused: !fresh, sessionId: sid });
           socket.emit('SESSION_READY', { sessionId: sid, fresh, reused: !fresh });
         } catch (e) {
-          socket.emit('BOT_STATUS', { status: 'ERROR', message: '❌ সংযোগ তৈরি হয়নি — আবার চেষ্টা করুন।' });
+          socket.emit('BOT_STATUS', { status: 'ERROR', code: e.code || undefined, message: e.code === 'SESSION_QUEUE_TIMEOUT' ? '⏳ ' + e.message : '❌ সংযোগ তৈরি হয়নি — আবার চেষ্টা করুন।' });
         }
       });
 
@@ -972,13 +1029,9 @@ class BdrisEngineV2 {
           }
 
           // Create new session
-          const session = await this.sessionManager.create(userId, {
-            socketId: socket.id,
-          });
+          const session = await this._createSessionQueued(userId, socket);
           sessionId = session.id;
 
-          // Navigate to BDRIS form
-          const nav = new BdrisNavigator(session.page);
           socket.emit('PROGRESS', '⏳ BDRIS ফর্ম লোড হচ্ছে...');
           // Proven trap (see START_BDRIS_SESSION above): on a
           // gotoForm failure, destroy this session and clear the
@@ -987,7 +1040,7 @@ class BdrisEngineV2 {
           // without re-navigating, and every later geo call
           // inherits the same stub page.
           try {
-            await nav.gotoForm();
+            await this._loadSessionForm(session);
           } catch (e) {
             await this.sessionManager.destroy(sessionId).catch(() => {});
             sessionId = null;
@@ -1045,15 +1098,14 @@ class BdrisEngineV2 {
               if (existing) { sid = existing.id; this.sessionManager.touch(sid); }
             }
             if (!sid) {
-              const sess = await this.sessionManager.create(userId, { socketId: socket.id });
+              const sess = await this._createSessionQueued(userId, socket);
               sid = sess.id;
-              const nav0 = new BdrisNavigator(sess.page);
               // Proven trap (see START_BDRIS_SESSION above):
               // destroy on gotoForm failure so the next call
               // creates a fresh page instead of reusing this stub
               // via findByUser.
               try {
-                await nav0.gotoForm();
+                await this._loadSessionForm(sess);
               } catch (e) {
                 await this.sessionManager.destroy(sid).catch(() => {});
                 throw e;
@@ -1123,14 +1175,13 @@ class BdrisEngineV2 {
               if (existing) { sid = existing.id; this.sessionManager.touch(sid); }
             }
             if (!sid) {
-              const sess = await this.sessionManager.create(userId, { socketId: socket.id });
+              const sess = await this._createSessionQueued(userId, socket);
               sid = sess.id;
-              const nav0 = new BdrisNavigator(sess.page);
               // Same proven trap as GET_ADDRESS_OPTIONS: destroy on
               // gotoForm failure so the next call creates a fresh
               // page instead of reusing a stub via findByUser.
               try {
-                await nav0.gotoForm();
+                await this._loadSessionForm(sess);
               } catch (e) {
                 await this.sessionManager.destroy(sid).catch(() => {});
                 throw e;
@@ -1195,10 +1246,9 @@ class BdrisEngineV2 {
           // Auto-init session if needed
           if (!sessionId) {
             try {
-              const sess = await this.sessionManager.create(userId, { socketId: socket.id });
+              const sess = await this._createSessionQueued(userId, socket);
               sessionId = sess.id;
-              const nav0 = new BdrisNavigator(sess.page);
-              await nav0.gotoForm();
+              await this._loadSessionForm(sess);
             } catch (e) {
               // S4Prep-area fix (2026-10-28, item 6): mirror the
               // destroy-on-failure in INIT/START/GET_ADDRESS/PROBE.
@@ -1384,8 +1434,12 @@ class BdrisEngineV2 {
           if (!session || !session.page) { if (callback) callback([]); return; }
           this.sessionManager.touch(sessionId);
           const page = session.page;
+          // #9: same page lock as the steps. A short wait only — the
+          // frontend geo loop retries reads, so a busy page answers
+          // [] fast instead of piling stale reads behind a step.
+          const locked = await this.sessionManager.lock.withLock(sessionId, 'GET_DOM_OPTIONS', async () => {
           await page.waitForSelector(selector, { state: 'attached', timeout: 3000 }).catch(() => {});
-          const options = await page.evaluate((sel) => {
+          return page.evaluate((sel) => {
             const selectors = sel.includes(',') ? sel.split(',').map(s => s.trim()) : [sel];
             let el = null;
             for (const s of selectors) { el = document.querySelector(s); if (el) break; }
@@ -1394,7 +1448,8 @@ class BdrisEngineV2 {
               .filter(o => o.value && o.value !== '-1' && o.value !== '' && o.text.trim() !== '' && !/নির্বাচন করুন/.test(o.text))
               .map(o => ({ id: o.value, name: o.text.trim() }));
           }, selector).catch(() => []);
-          if (callback) callback(options);
+          }, { waitMs: 5000 });
+          if (callback) callback(locked.locked ? locked.value : []);
         } catch {
           if (callback) callback({ error: 'Failed to read DOM' });
         }
@@ -1413,12 +1468,20 @@ class BdrisEngineV2 {
           this.sessionManager.touch(sessionId);
           const nav = new BdrisNavigator(session.page);
           const { selector, label, childSelector, value } = data || {};
-          let done = false;
-          if (value) done = await nav.selectOption(selector, '', { value });
-          if (!done && label) done = await nav.selectOption(selector, label);
-          if (!done) { if (callback) callback({ error: `Option not found: ${label}` }); return; }
-          if (childSelector) await nav.waitForOptions(childSelector, 10000).catch(() => {});
-          if (callback) callback({ success: true });
+          // #9: the mirror mutates the form, so it takes the same
+          // page lock as the steps (bounded inside the frontend's
+          // 14s mirror window). A refused mirror is safe: the step
+          // fill re-seats every value in lockstep at submit time.
+          const locked = await this.sessionManager.lock.withLock(sessionId, 'SELECT_DOM_OPTION', async () => {
+            let done = false;
+            if (value) done = await nav.selectOption(selector, '', { value });
+            if (!done && label) done = await nav.selectOption(selector, label);
+            if (!done) return { error: `Option not found: ${label}` };
+            if (childSelector) await nav.waitForOptions(childSelector, 10000).catch(() => {});
+            return { success: true };
+          }, { waitMs: 12000 });
+          if (callback) callback(locked.locked ? locked.value
+            : { error: 'এই আবেদনের আরেকটি কাজ চলছে — ধাপ জমার সময় মানটি আবার বসানো হবে' });
         } catch (e) {
           if (callback) callback({ error: 'অপশন বাছা যায়নি — আবার চেষ্টা করুন' });
         }

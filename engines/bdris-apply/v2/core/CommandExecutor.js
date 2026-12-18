@@ -19,6 +19,27 @@
 // fully hashed, and the key itself is never logged (it can carry
 // phone/name material in hashed form only, and even that is
 // never printed).
+const { SessionLock } = require('./sessionLock');
+
+// AUDIT #9 (2026-12-18): commands that drive (or read) the session's
+// ONE bot page. FETCH_ORIGINAL is deliberately absent — it runs in
+// its own isolated context and must never queue behind a form op —
+// and so is HTTP_PATH_STATUS (no page at all). Bounded lock waits:
+// a step waits out a short geo mirror, but a second tab's step is
+// refused honestly instead of interleaving fills on one form or
+// running stale minutes later.
+const PAGE_COMMAND_WAIT_MS = {
+  GET_ADDRESS_OPTIONS: 20000,
+  ENSURE_READY: 20000,
+  HTTP_PROBE_STAGE_A: 20000,
+  SUBMIT_HTTP_CHAIN: 60000,
+};
+function pageCommandWaitMs(name) {
+  if (name.startsWith('SUBMIT_')) return PAGE_COMMAND_WAIT_MS[name] || 60000;
+  return PAGE_COMMAND_WAIT_MS[name] || 0;
+}
+const PAGE_BUSY_BN = 'এই আবেদনের আরেকটি কাজ এখনো চলছে (হতে পারে আরেকটি ট্যাবে) — সেটা শেষ হলে আবার চাপুন। আপনার তথ্য ও খসড়া অক্ষত আছে।';
+
 function stableOpKey(value, depth = 0) {
   if (value === null || value === undefined) return 'null';
   if (typeof value === 'string') {
@@ -39,6 +60,13 @@ class CommandExecutor {
     this.maxCacheSize = 100;
     this.inflightCommands = new Map(); // join key -> promise (for in-flight dedup)
     this.inflightOps = new Map(); // user|op -> join key (code send/submit slot)
+    // #9: the server passes the SessionManager's lock so socket DOM
+    // work, executor ops and idle expiry all see the same page state;
+    // standalone executors (tests) keep their own.
+    this.lock = options.lock || new SessionLock();
+    this.onCommandTimeout = options.onCommandTimeout || null;
+    this.zombieGraceMs = options.zombieGraceMs || 15000;
+    this.lockWaitMs = options.lockWaitMs || null; // test override
   }
 
   register(name, handler, options = {}) {
@@ -116,9 +144,34 @@ class CommandExecutor {
     }
 
     const runPromise = (async () => {
+      // #9 per-session page lock. The executor timeout below starts
+      // only AFTER the page is ours, so queueing behind a short geo
+      // mirror never eats the step's own window.
+      const sessionId = context && context.session && context.session.id;
+      const _pageWait = pageCommandWaitMs(commandName);
+      const waitMs = _pageWait ? (this.lockWaitMs != null ? this.lockWaitMs : _pageWait) : 0;
+      let release = null;
+      let releaseDeferred = false;
+      if (sessionId && waitMs > 0) {
+        release = await this.lock.acquire(sessionId, commandName, {
+          waitMs,
+          onWait: () => {
+            try {
+              emit('BOT_STATUS', { status: 'QUEUED', message: '⏳ এই আবেদনের আগের কাজটি শেষ হওয়ার অপেক্ষায় আছেন — আপনার জায়গা ধরা আছে, পেজ বন্ধ করবেন না।' });
+            } catch { /* progress must never break the op */ }
+          },
+        });
+        if (!release) {
+          console.log(`EXECUTOR-PAGE-BUSY: ${commandName} refused, page held by ${this.lock.holder(sessionId) || 'another op'}`);
+          return { ok: false, code: 'OP_IN_FLIGHT', error: 'OP_IN_FLIGHT', message: PAGE_BUSY_BN, failed: [{ code: 'OP_IN_FLIGHT', reason: PAGE_BUSY_BN }] };
+        }
+      }
+      const abort = new AbortController();
+      let handlerPromise = null;
       try {
+        handlerPromise = (async () => handler.fn(params, { ...context, emit, signal: abort.signal }))();
         const result = await this.withTimeout(
-          handler.fn(params, { ...context, emit }),
+          handlerPromise,
           timeoutMs,
           commandName
         );
@@ -137,6 +190,28 @@ class CommandExecutor {
         return response;
       } catch (e) {
         if (e.code === 'COMMAND_TIMEOUT') {
+          // #9 zombie cleanup: withTimeout only stops WAITING — the
+          // Playwright work kept driving the shared page while the
+          // next op started on it. Now the op is aborted, the server
+          // drops the untrusted session (closing the page is the real
+          // Playwright abort; the ack below stays the honest TIMEOUT
+          // the frontend already handles, submit-unknown included),
+          // and the page lock is held until the zombie actually
+          // settles or a bounded grace runs out — never released into
+          // a parallel fill, never held forever.
+          try { abort.abort(); } catch { /* already settled */ }
+          if (this.onCommandTimeout && sessionId && waitMs > 0) { // page ops only: an isolated PDF job never drops the form session
+            try { await this.onCommandTimeout(commandName, context); } catch { /* cleanup is best-effort */ }
+          }
+          if (release && handlerPromise) {
+            releaseDeferred = true;
+            const grace = setTimeout(() => release(), this.zombieGraceMs);
+            if (grace.unref) grace.unref();
+            handlerPromise.then(
+              () => { clearTimeout(grace); release(); },
+              () => { clearTimeout(grace); release(); },
+            );
+          }
           // S4PREP silent-timeout fix (2026-10-28): a timeout used to
           // leave zero journal trace — the op died silently while the
           // frontend showed 'sending' forever. Log every timeout
@@ -156,6 +231,8 @@ class CommandExecutor {
           error: 'EXECUTION_FAILED',
           message: e.message || 'Command execution failed',
         };
+      } finally {
+        if (release && !releaseDeferred) release();
       }
     })();
     if (opSlot) this.inflightOps.set(opSlot, joinKey);
@@ -193,4 +270,4 @@ class CommandExecutor {
   }
 }
 
-module.exports = { CommandExecutor };
+module.exports = { CommandExecutor, pageCommandWaitMs, PAGE_BUSY_BN };
