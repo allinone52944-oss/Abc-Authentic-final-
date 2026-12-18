@@ -47,7 +47,11 @@ it('requires an explicit type for each attached document before resending', () =
   docs.push({ docType: '', base64: 'sample' });
   assert.equal(ctx.docsReadyForResend(), false);
   assert.match(extractFn('renderDocRows'), /<option value="">/);
-  assert.doesNotMatch(extractFn('bindDocumentPicker'), /doc\.docType\s*=/);
+  // Audit item 10: the type comes from the labelled slot the user
+  // clicked (data-doc-slot), never from upload order or a default.
+  assert.match(extractFn('bindDocumentPicker'), /data-doc-slot/);
+  assert.match(extractFn('bindDocumentPicker'), /prepareDocFile\(file, slotType\)/);
+  assert.doesNotMatch(extractFn('bindDocumentPicker'), /has40|has41/);
 });
 
 describe('frontend S4Prep: code-sent only after otpSent:true ack', () => {

@@ -67,7 +67,7 @@ function makeHandler(state) {
 }
 
 function docs() {
-  const b64 = Buffer.from('fixture-image').toString('base64');
+  const b64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('fixture-image')]).toString('base64');
   return [
     { name: 'mother.jpg', mimeType: 'image/jpeg', base64: b64, docType: '40' },
     { name: 'father.jpg', mimeType: 'image/jpeg', base64: b64, docType: '41' },
@@ -132,7 +132,7 @@ describe('submitS3 anchor recovery: site behind at address step', () => {
     const state = { uploads: 0, docsAnchorCalls: 1 };
     const handler = makeHandler(state);
     installWait(handler, state);
-    const base64 = Buffer.alloc(2 * 1024 * 1024).toString('base64');
+    const _buf = Buffer.alloc(2 * 1024 * 1024); _buf.set([0xff, 0xd8, 0xff, 0xe0]); const base64 = _buf.toString('base64'); // real JPEG signature (audit item 10)
     const out = await handler.submitS3({ docs: docs().map(doc => ({ ...doc, base64 })) });
     assert.strictEqual(out.ok, true, JSON.stringify(out.failed));
     assert.strictEqual(state.uploads, 2);
