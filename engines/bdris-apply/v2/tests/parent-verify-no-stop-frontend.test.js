@@ -148,6 +148,8 @@ describe('honest badges — ✔ only when truly verified', () => {
     ctx.applyVerifyMeta({ parent: 'mother', verifyState: null, reason: 'সাড়া নেই' });
     assert.equal(S.verify.mother, 'inconclusive');
     assert.equal(S.verifyReason.mother, 'সাড়া নেই');
+    ctx.applyVerifyMeta({ verifyState: { mother: 'duplicate' }, verifyReason: { mother: 'একাধিক জন্মের রেকর্ড পাওয়া গেছে' } });
+    assert.equal(S.verify.mother, 'inconclusive', 'duplicate badge honest, never verified');
     ctx.applyVerifyMeta({ verifyState: { father: 'some-future-value' } });
     assert.equal(S.verify.father, false, 'unknown value never guesses a badge');
     ctx.applyVerifyMeta({ verifyState: { father: { status: 'verified', reason: 'পুরনো' } } });

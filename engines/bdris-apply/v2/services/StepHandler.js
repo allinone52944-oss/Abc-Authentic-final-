@@ -249,6 +249,19 @@ const SUBMIT_CONFIRM_CORE = 'আবেদনপত্রটি সাবমি�
 function isSubmitConfirmWarning(t) {
   return String(t || '').replace(/\s+/g, ' ').includes(SUBMIT_CONFIRM_CORE);
 }
+// isDuplicateRecordText (2026-12-18) — BDRIS parent-verify wording
+// "এই জন্ম নিবন্ধন নম্বর দ্বারা একাধিক জন্মের রেকর্ড পাওয়া গেছে":
+// the real BRN exists but the registry holds multiple records for
+// it. Known NON-GATING verify state: we never pick/guess a record,
+// never fake verified, and never press Verify again; exact data
+// stays and the legitimate Next decides. Narrow: needs both
+// একাধিক/multiple AND রেকর্ড/record, so ordinary mismatch or
+// success text can never match.
+function isDuplicateRecordText(t) {
+  const x = String(t || '').replace(/\s+/g, ' ');
+  return (/একাধিক/.test(x) && /রেকর্ড/.test(x))
+    || /multiple[^.]*\brecords?\b/i.test(x);
+}
 // locateOthersFields — prefer the site's visible applicant inputs,
 // with label/section matching for older layouts (live 2026-11-01:
 // relation Others/Guardian was a dead end because the bot clicked
@@ -1218,7 +1231,7 @@ class StepHandler {
           const landed = await this._readParentLanded(p).catch(() => ({ brn: null, dob: null }));
           const needRefill = landed.brn === '' || (landed.dob === '' && data[p] && data[p].dob);
           const kind = v.kind || (v.missing ? 'missing' : null);
-          if (needRefill || (v.verified === null && kind !== 'timeout')) {
+          if (kind !== 'duplicate' && (needRefill || (v.verified === null && kind !== 'timeout'))) {
             if (landed.brn === '') keep(await this._typeInto(brnSel, brn, `${who}-এর BRN`, { required: true }));
             if (landed.dob === '' && data[p] && data[p].dob) keep(await this._typeMaskedDate(dobSel, isoToBdFormat(data[p].dob), `${who}-এর জন্ম তারিখ`));
             const v2 = await attempt();
@@ -1239,9 +1252,15 @@ class StepHandler {
           this.progress(`⚠ ${who}-এর BRN যাচাই হয়নি — ${verifyReason[p]}`, { parent: p, verifyState: 'mismatch', reason: verifyReason[p] });
         } else {
           verifyStatus[p] = null; // inconclusive is NOT false
-          verifyState[p] = (v.kind === 'unreachable' || v.kind === 'click-failed') ? 'unreachable' : 'inconclusive';
+          verifyState[p] = v.kind === 'duplicate' ? 'duplicate'
+            : (v.kind === 'unreachable' || v.kind === 'click-failed') ? 'unreachable' : 'inconclusive';
           verifyReason[p] = scrub(v.reason) || 'যাচাই করা যায়নি (কারণ পাওয়া যায়নি)';
-          this.progress(`⚠ ${who}-এর BRN যাচাই নিশ্চিত হয়নি — ${verifyReason[p]}`, { parent: p, verifyState: verifyState[p], reason: verifyReason[p] });
+          // Duplicate is quiet, not a dead-end banner: no record is
+          // chosen, exact data stays, Next is attempted right after.
+          this.progress(v.kind === 'duplicate'
+            ? `ℹ️ ${who}-এর নম্বরে একাধিক রেকর্ড দেখাচ্ছে — তথ্য অপরিবর্তিত রেখে পরবর্তী চেষ্টা করা হচ্ছে…`
+            : `⚠ ${who}-এর BRN যাচাই নিশ্চিত হয়নি — ${verifyReason[p]}`,
+          { parent: p, verifyState: verifyState[p], reason: verifyReason[p] });
         }
       }
       keep(await this._selectFirstMatch([`#${p}Nationality`, `select[name="${base}personNationality"]`],
@@ -1376,7 +1395,9 @@ class StepHandler {
       this.progress(msg);
       return {
         ok: false, step: 3, blocked: true, reason: siteError,
-        message: firstChildExists ? msg : msg + ' — ঘরটি পূরণ করে আবার চেষ্টা করুন।',
+        message: firstChildExists ? msg
+          : isDuplicateRecordText(siteError) ? msg + ' — আপনার দেওয়া তথ্য অপরিবর্তিত আছে, আবার চেষ্টা করুন।'
+          : msg + ' — ঘরটি পূরণ করে আবার চেষ্টা করুন।',
         code: firstChildExists ? 'BDRIS_FIRST_CHILD_EXISTS' : undefined,
         failed: [...failed, { field: 'পরবর্তী (ধাপ ৩)', reason: siteError }], verifyStatus, verifyState, verifyReason, brnNote,
         // Genuine BDRIS block, real reason above — never fake success.
@@ -1454,7 +1475,11 @@ class StepHandler {
       // বার্তা আসেনি — সত্যিটাই বলি।
       // verifyUncertain শুধু রিপ্লে-র জন্য চিহ্ন (point 7)।
       const verifyUncertain = Object.values(verifyStatus).some((v) => v === false || v === null);
-      const reason = 'BDRIS এগোতে দিচ্ছে না — সাইটের নতুন কোনো ভুল-বার্তা পাওয়া যায়নি। পিতামাতার তথ্য (BRN, জন্ম তারিখ, নাম) মিলিয়ে আবার চেষ্টা করুন।';
+      const dup = ['father', 'mother'].filter((p) => verifyState[p] === 'duplicate');
+      const reason = dup.length
+        ? 'BDRIS এগোতে দিচ্ছে না — ' + dup.map((p) => verifyReason[p]).filter(Boolean).join(' | ')
+          + ' আপনার দেওয়া তথ্য অপরিবর্তিত আছে, আবার চেষ্টা করুন।'
+        : 'BDRIS এগোতে দিচ্ছে না — সাইটের নতুন কোনো ভুল-বার্তা পাওয়া যায়নি। পিতামাতার তথ্য (BRN, জন্ম তারিখ, নাম) মিলিয়ে আবার চেষ্টা করুন।';
       this.progress('❌ ' + reason);
       return { ok: false, step: 3, blocked: true, reason, message: '❌ ' + reason, failed: [...failed, { field: 'পরবর্তী (ধাপ ৩)', reason }], verifyStatus, verifyState, verifyReason, verifyUncertain, brnNote };
     }
@@ -3566,7 +3591,7 @@ class StepHandler {
     // The failing line, verbatim from the site's own text (capped).
     const extractReason = (raw, fallback) => {
       const lines = String(raw || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
-      const hit = lines.find(l => /no birth record|not found|not verified|verification failed|পাওয়া যায়নি|যাচাই হয়নি/i.test(l));
+      const hit = lines.find(l => isDuplicateRecordText(l) || /no birth record|not found|not verified|verification failed|পাওয়া যায়নি|যাচাই হয়নি/i.test(l));
       const txt = (hit || lines.join(' ') || fallback || '').replace(/\s+/g, ' ').trim();
       return txt ? txt.slice(0, 240) : fallback;
     };
@@ -3649,6 +3674,13 @@ class StepHandler {
         sawProgress = true;
         await this.page.waitForTimeout(250);
         continue;
+      }
+      if (isDuplicateRecordText(t) && (sawProgress || t !== before.text)) {
+        // Fresh multiple-records answer: definitive non-gating
+        // state, no 15s timeout wait, no record chosen, caller
+        // does not press Verify again and attempts Next.
+        const reason = extractReason(cur.raw, `${who}-এর জন্ম নিবন্ধন নম্বর দ্বারা একাধিক জন্মের রেকর্ড পাওয়া গেছে`);
+        return { verified: null, reason, missing: false, kind: 'duplicate' };
       }
       const failedTxt = /no birth record|not found|not verified|verification failed|পাওয়া যায়নি|যাচাই হয়নি/i.test(t);
       const okTxt = !failedTxt && !/নয়নি/.test(t)
@@ -4144,4 +4176,4 @@ class StepHandler {
   }
 }
 
-module.exports = { StepHandler, verifyChargeToken, bnToArab, thChildSite, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, normalizeBrn, brnWarning, isFamilyErrorText, isSubmitConfirmWarning, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };
+module.exports = { StepHandler, verifyChargeToken, bnToArab, thChildSite, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, normalizeBrn, brnWarning, isFamilyErrorText, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };

@@ -955,7 +955,7 @@ function normVerifyState(v) {
   }
   if (v === true || v === 'verified' || v === 'ok' || v === 'success') return true;
   if (v === false || ['mismatch', 'missing', 'failed', 'unverified', 'not-verified'].includes(v)) return false;
-  if (v === null || ['inconclusive', 'unreachable', 'unknown', 'error', 'timeout'].includes(v)) return 'inconclusive';
+  if (v === null || ['inconclusive', 'unreachable', 'unknown', 'error', 'timeout', 'duplicate'].includes(v)) return 'inconclusive';
   if (['pending', 'running', 'checking', 'in-progress'].includes(v)) return 'pending';
   if (v === 'skipped-pre2013' || v === 'skipped-family') return v;
   return undefined;

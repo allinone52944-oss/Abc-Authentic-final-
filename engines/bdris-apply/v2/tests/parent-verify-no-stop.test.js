@@ -7,7 +7,7 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
-const { StepHandler } = require('../services/StepHandler');
+const { StepHandler, isDuplicateRecordText } = require('../services/StepHandler');
 const { toStepAck, translateProgressEmit } = require('../core/stepAck');
 
 const FBRN = '12345678901234567';
@@ -244,5 +244,55 @@ describe('replay uncertainty', () => {
     h.submitS3 = async () => ({ ok: true });
     const out = await h._replayToContact(3, { s2: {}, s1: { dob: '2020-01-01' } });
     assert.strictEqual(out.ok, true);
+  });
+});
+
+describe('duplicate / multiple-records verify error (2026-12-18)', () => {
+  const DUP = 'Error! এই জন্ম নিবন্ধন নম্বর দ্বারা একাধিক জন্মের রেকর্ড পাওয়া গেছে';
+  it('exact wording recognised narrowly; mismatch/success never match', () => {
+    assert.strictEqual(isDuplicateRecordText(DUP), true);
+    assert.strictEqual(isDuplicateRecordText(DUP + ' ' + FBRN), true);
+    assert.strictEqual(isDuplicateRecordText('রেকর্ড পাওয়া যায়নি'), false);
+    assert.strictEqual(isDuplicateRecordText('যাচাই সফল'), false);
+    assert.strictEqual(isDuplicateRecordText(''), false);
+  });
+  for (const [who, seq, key] of [
+    ['father', { 0: [{ verified: null, kind: 'duplicate', reason: DUP + ' ' + FBRN }], 1: [{ verified: true }] }, 'father'],
+    ['mother', { 0: [{ verified: true }], 1: [{ verified: null, kind: 'duplicate', reason: DUP }] }, 'mother'],
+    ['both', { 0: [{ verified: null, kind: 'duplicate', reason: DUP }], 1: [{ verified: null, kind: 'duplicate', reason: DUP }] }, null],
+  ]) {
+    it(who + ': quiet non-gating, one verify press, Next attempted, no false verified', async () => {
+      const { h, calls, events } = harness({ verify: seq });
+      const out = await h.submitS2(args());
+      assert.strictEqual(out.ok, true, 'site advance wins');
+      assert.strictEqual(calls.next, 1);
+      assert.strictEqual(calls.verify[0], 1, 'no repeat verify loop');
+      assert.strictEqual(calls.verify[1], 1, 'no repeat verify loop');
+      for (const k of key ? [key] : ['father', 'mother']) {
+        assert.strictEqual(out.verifyState[k], 'duplicate');
+        assert.strictEqual(out.verifyStatus[k], null, 'never true, never mismatch-false');
+        assert.match(out.verifyReason[k], /একাধিক জন্মের রেকর্ড/);
+      }
+      assert.ok(!JSON.stringify(events).includes(FBRN), 'identifier scrubbed from wire');
+      assert.ok(events.some(([, x]) => x && /তথ্য অপরিবর্তিত রেখে পরবর্তী/.test(x.message || '')), 'quiet progress, no dead-end banner');
+    });
+  }
+  it('genuine Next block: duplicate real reason returned, no fake success', async () => {
+    const { h, calls } = harness({ advanced: false, verify: {
+      0: [{ verified: null, kind: 'duplicate', reason: DUP }], 1: [{ verified: true }] } });
+    const out = await h.submitS2(args());
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.blocked, true);
+    assert.strictEqual(calls.next, 1, 'Next was attempted');
+    assert.match(out.reason, /একাধিক জন্মের রেকর্ড/);
+    assert.match(out.reason, /তথ্য অপরিবর্তিত আছে/);
+  });
+  it('validation block carrying duplicate text: real reason, not fill-the-field copy', async () => {
+    const { h } = harness({ detect: async () => ({ blocked: true, reason: 'সাইট এগোতে দিচ্ছে না — ' + DUP }),
+      verify: { 0: [{ verified: null, kind: 'duplicate', reason: DUP }], 1: [{ verified: true }] } });
+    const out = await h.submitS2(args());
+    assert.strictEqual(out.ok, false);
+    assert.match(out.message, /একাধিক জন্মের রেকর্ড/);
+    assert.ok(!/ঘরটি পূরণ করে/.test(out.message));
   });
 });
