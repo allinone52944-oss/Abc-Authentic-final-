@@ -139,14 +139,78 @@ function consumeSubmitToken(tok) {
   return true;
 }
 
-// কততম সন্তান — v1 thChildSite (live-verified): frontend "৩য়" → সাইট
-// অপশন "৩" (বাংলা সংখ্যা, 1–11)। v2 এতদিন thChild আদৌ বসাত না।
-function thChildSite(v) {
-  const m = bnToArab(bnNorm(v)).match(/(\d{1,2})/);
-  if (m) {
-    const n = parseInt(m[1], 10);
-    if (n >= 1 && n <= 11) return String(n).replace(/[0-9]/g, d => '০১২৩৪৫৬৭৮৯'[+d]);
+// ── RELATION/GENDER/ORDER EXACT (audit items 3+4, 2026-12-18) ──
+// A chosen relation is a declaration about a real person: the bot
+// seats EXACTLY that radio (OTHER/OTHERS are the same site enum
+// spelled two ways) or stops honestly naming the site's real list.
+// The old SELF -> FATHER -> vis[0] chain declared the father when
+// the mother/grandfather was chosen for a pre-2013 minor (SELF was
+// forced, was not visible, and FATHER was seated instead), and any
+// unseen relation became whatever radio came first. Pre-2013 adults
+// are unchanged in outcome: the own UI already offers them only
+// নিজ/অন্যান্য, so নিজ is now seated because it was CHOSEN, never
+// substituted. Gender/child order likewise: no invented male/1st,
+// exact digit groups (১১ম is 11, never ১ম), paste spellings mapped.
+const RELATION_VALUE = { 'পিতা': 'FATHER', 'মাতা': 'MOTHER', 'নিজ': 'SELF', 'পিতামহ': 'GRANDFATHER', 'পিতামহী': 'GRANDMOTHER', 'মাতামহ': 'MATERNALGRANDFATHER', 'মাতামহী': 'MATERNALGRANDMOTHER', 'অভিভাবক': 'GUARDIAN', 'অন্যান্য': 'OTHERS' };
+const RELATION_BN = { OTHER: 'অন্যান্য', OTHERS: 'অন্যান্য', FATHER: 'পিতা', MOTHER: 'মাতা', SELF: 'নিজ', GRANDFATHER: 'পিতামহ', GRANDMOTHER: 'পিতামহী', MATERNALGRANDFATHER: 'মাতামহ', MATERNALGRANDMOTHER: 'মাতামহী', GUARDIAN: 'অভিভাবক' };
+function relationSiteValue(v) {
+  const t = String(v == null ? '' : v).trim();
+  if (!t) return '';
+  return RELATION_VALUE[t] || t.toUpperCase().replace(/[\s_-]+/g, '');
+}
+function relationMatches(value, want) {
+  return !!want && (value === want
+    || (['OTHER', 'OTHERS'].includes(want) && ['OTHER', 'OTHERS'].includes(value)));
+}
+// Honest stop text: chosen relation, the site's REAL visible list
+// (Bengali name where known, else the site's own label/value), and
+// the correction path. Draft intact is a fact here — nothing was
+// seated, uploaded or submitted on this path.
+function relationStopReason(chosen, options) {
+  const list = [...new Set((options || []).map((o) => {
+    const v = String((o && o.value) || '').trim();
+    return RELATION_BN[v] || String((o && o.label) || '').trim() || v;
+  }).filter(Boolean))];
+  const chosenBn = RELATION_BN[relationSiteValue(chosen)] || String(chosen || '').trim();
+  if (!list.length) {
+    return `BDRIS-এ নির্বাচিত আবেদনকারীর সম্পর্কটি (${chosenBn}) পাওয়া যায়নি — সাইটে সম্পর্কের তালিকাই দেখা যাচ্ছে না। অন্য কোনো সম্পর্ক বসানো হয়নি, খসড়া অক্ষত আছে। একটু পরে আবার চেষ্টা করুন; তালিকা এলে ডকুমেন্ট ধাপে সম্পর্ক মিলিয়ে নিন।`;
   }
+  return `BDRIS-এ নির্বাচিত আবেদনকারীর সম্পর্কটি (${chosenBn}) পাওয়া যায়নি — সাইটে এখন আছে: ${list.join(', ')}। অন্য কোনো সম্পর্ক বসানো হয়নি, খসড়া অক্ষত আছে। ডকুমেন্ট ধাপে ফিরে এই তালিকার সঠিক সম্পর্কটি বেছে আবার চেষ্টা করুন।`;
+}
+// Canonical own-UI gender label, or '' when unrecognised (never a
+// guess). Female is tested before male — "Female" contains "male".
+function normalizeGender(v) {
+  const t = String(v == null ? '' : v).trim();
+  if (!t) return '';
+  if (/তৃতীয়|তৃতিয়|হিজড়া|হিজরা|third|transgender/i.test(t)) return 'তৃতীয় লিঙ্গ';
+  if (/মহিলা|নারী|মেয়ে|কন্যা|female|woman|girl/i.test(t) || /^f$/i.test(t)) return 'মহিলা';
+  if (/পুরুষ|ছেলে|পুত্র|male|\bman\b|boy/i.test(t) || /^m$/i.test(t)) return 'পুরুষ';
+  return '';
+}
+// Child order as an exact number 1-11, or null. Digits decide when
+// present, as ONE group (১১ম/11th = 11; the old substring find saw
+// ১ম inside ১১ম, and \d{1,2} would read 111 as 11). Out-of-range
+// digits are null, never clamped. Words only when no digits at all.
+function thChildNumber(v) {
+  const t = String(v == null ? '' : v).trim();
+  if (!t) return null;
+  const m = bnToArab(t).match(/\d+/);
+  if (m) { const n = parseInt(m[0], 10); return n >= 1 && n <= 11 ? n : null; }
+  const WORDS = [['একাদশ', 11], ['দশম', 10], ['নবম', 9], ['অষ্টম', 8], ['সপ্তম', 7], ['ষষ্ঠ', 6], ['পঞ্চম', 5], ['চতুর্থ', 4], ['তৃতীয়', 3], ['তৃতিয়', 3], ['দ্বিতীয়', 2], ['দ্বিতিয়', 2], ['দিতীয়', 2], ['দিতিয়', 2], ['প্রথম', 1]];
+  for (const [w, n] of WORDS) if (t.includes(w)) return n;
+  const EN = ['eleventh', 'tenth', 'ninth', 'eighth', 'seventh', 'sixth', 'fifth', 'fourth', 'third', 'second', 'first'];
+  const low = t.toLowerCase();
+  for (let i = 0; i < EN.length; i++) if (new RegExp('\\b' + EN[i] + '\\b').test(low)) return 11 - i;
+  return null;
+}
+
+// কততম সন্তান — v1 thChildSite (live-verified): frontend "৩য়" → সাইট
+// অপশন "৩" (বাংলা সংখ্যা, 1–11)। Exact number only (above); an
+// unrecognised value passes through untouched for old callers, but
+// submitS1 gates on thChildNumber before anything is seated.
+function thChildSite(v) {
+  const n = thChildNumber(bnNorm(v));
+  if (n) return String(n).replace(/[0-9]/g, d => '০১২৩৪৫৬৭৮৯'[+d]);
   return v;
 }
 
@@ -991,15 +1055,26 @@ class StepHandler {
     // the repo; the site field is #gender / personInfoForBirth.gender.
     // thChild was a required frontend field ('*' — ১ম..১১তম) that v2
     // S1 dropped entirely despite its own "child number" comment.
-    if (data.thChild) {
-      keep(await this.selectDropdown(
-        ['#thChild', 'select[name="personInfoForBirth.thChild"]'].join(', '),
-        'কততম সন্তান', thChildSite(data.thChild)));
+    // GENDER/ORDER-EXACT (audit item 4): unchosen is asked, never
+    // defaulted. The old `if (data.x)` skips let the site's own
+    // first option (male / 1st) ride silently; the own UI now asks
+    // at the field, and this is the bot-side proof for old drafts /
+    // replays. Stop BEFORE the address + Next: a Next with the
+    // site default seated would carry an invented declaration.
+    // Paste spellings (Female, নারী, ১১ম, 11th) canonicalise here
+    // too, so a draft saved before the UI fix still seats exactly.
+    const childN = thChildNumber(data.thChild);
+    const genderBn = normalizeGender(data.gender);
+    if (!childN || !genderBn) {
+      if (!genderBn) failed.push({ field: 'লিঙ্গ', reason: 'লিঙ্গ বেছে নিন — পুরুষ, মহিলা না তৃতীয় লিঙ্গ, তা ছাড়া আবেদন এগোবে না (নিজে থেকে কিছু বসানো হয়নি)। খসড়া অক্ষত আছে।', code: 'GENDER_UNCHOSEN' });
+      if (!childN) failed.push({ field: 'কততম সন্তান', reason: 'পিতা ও মাতার কততম সন্তান তা বেছে নিন (১ম থেকে ১১তম) — নিজে থেকে ১ম বসানো হয়নি। খসড়া অক্ষত আছে।', code: 'CHILD_ORDER_UNCHOSEN' });
+      return { ok: false, failed, message: '❌ ' + failed[failed.length - 1].reason, nameCheck };
     }
-    if (data.gender) {
-      keep(await this.selectDropdown('#gender, select[name="personInfoForBirth.gender"]',
-        'লিঙ্গ', data.gender));
-    }
+    keep(await this.selectDropdown(
+      ['#thChild', 'select[name="personInfoForBirth.thChild"]'].join(', '),
+      'কততম সন্তান', thChildSite(childN)));
+    keep(await this.selectDropdown('#gender, select[name="personInfoForBirth.gender"]',
+      'লিঙ্গ', genderBn));
 
     this.progress('🔄 ধাপ ২: জন্মস্থানের ঠিকানা...');
     // Submit-debug (2026-10-26): the old code skipped the whole
@@ -2041,14 +2116,58 @@ class StepHandler {
     }).catch(() => ({ valid: null, errs: [], fieldErrs: [], phoneDigits: 0, emailPresent: false }));
   }
 
+  // Seat EXACTLY the chosen relation radio and read it back
+  // (audit item 3). Visible radios only — a hidden checked radio
+  // breaks the site's jQuery-validate (live bug 2026-10-11). No
+  // SELF/FATHER/vis[0] fallback ever: when the chosen value is not
+  // in the site's visible list nothing is clicked, and the real
+  // list comes back for the honest stop. OTHER/OTHERS are the same
+  // enum. A wrong visible check is corrected only to the exact
+  // chosen radio. Returns { exact, value, visible, options }.
+  async _pickExactRelation(want) {
+    return this.page.evaluate((wantVal) => {
+      const isVis = (e) => !!(e && e.offsetParent !== null && e.getClientRects && e.getClientRects().length);
+      const same = (v) => v === wantVal
+        || (['OTHER', 'OTHERS'].includes(wantVal) && ['OTHER', 'OTHERS'].includes(v));
+      let radios = [];
+      try { radios = Array.from(document.querySelectorAll('input[name="relationWithApplicant"]') || []); } catch { radios = []; }
+      const vis = radios.filter(isVis);
+      const labelOf = (r) => {
+        try {
+          const byFor = r.id ? document.querySelector('label[for="' + r.id + '"]') : null;
+          const wrap = byFor || (r.closest ? r.closest('label') : null);
+          return String((wrap && (wrap.innerText || wrap.textContent)) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        } catch { return ''; }
+      };
+      const options = vis.map((r) => ({ value: String(r.value || ''), label: labelOf(r) }));
+      if (wantVal) {
+        const t = vis.find((r) => same(String(r.value || '')));
+        if (t && !t.checked) { try { t.click(); } catch { /* read-back decides */ } }
+      }
+      let checked = radios.find((r) => r.checked && isVis(r)) || null;
+      if (!checked) {
+        try {
+          const c = document.querySelector('input[name="relationWithApplicant"]:checked');
+          if (c && isVis(c)) checked = c;
+        } catch { /* no checked radio */ }
+      }
+      return {
+        exact: !!(checked && wantVal && same(String(checked.value || ''))),
+        value: checked ? String(checked.value || '') : null,
+        visible: !!checked,
+        options,
+      };
+    }, want || '').catch(() => ({ exact: false, value: null, visible: false, options: [] }));
+  }
+
   // Declaration + relation + applicantName: tick/refill exactly
   // what is missing, then READ BACK. Both declaration selectors
   // (input[name="declaration"] here, #declaration in S4's autofix)
-  // are honoured. A visible checked relation is never overridden;
-  // a missing one is re-picked exactly as submitS3 picked it (the
-  // wanted value, OTHER/OTHERS interchangeable, and — only for a
-  // non-other relation — the same SELF/FATHER fallback). With no
-  // wanted relation known, none is invented. Returns proof state,
+  // are honoured. The relation is re-proven EXACTLY as chosen
+  // (audit item 3): a missing or wrong visible check is corrected
+  // only to the chosen radio (OTHER/OTHERS interchangeable), never
+  // to SELF/FATHER/first-visible. With no wanted relation known,
+  // none is invented. Returns proof state,
   // never a claim: declaration null = no checkbox on the page.
   async _ensureDocsAttestation({ wantRelation = null, otherRelation = false, applicantNameFallback = '' } = {}) {
     return this.page.evaluate(({ want, other, nmFb }) => {
@@ -2058,18 +2177,19 @@ class StepHandler {
       let radios = [];
       try { radios = Array.from(document.querySelectorAll('input[name="relationWithApplicant"]') || []); } catch { radios = []; }
       if (radios.length) {
+        const same = (v) => v === want
+          || (['OTHER', 'OTHERS'].includes(want) && ['OTHER', 'OTHERS'].includes(v));
         let checked = radios.find((r) => r.checked && isVis(r));
-        if (!checked && want) {
-          const vis = radios.filter(isVis);
-          let t = vis.find((r) => r.value === want);
-          if (!t && ['OTHER', 'OTHERS'].includes(want)) t = vis.find((r) => ['OTHER', 'OTHERS'].includes(r.value));
-          if (!t && !other) t = vis.find((r) => r.value === 'SELF') || vis.find((r) => r.value === 'FATHER') || vis[0];
+        if (want && !(checked && same(String(checked.value || '')))) {
+          // Exact chosen radio only — absent means click nothing.
+          const t = radios.filter(isVis).find((r) => same(String(r.value || '')));
           if (t) { try { t.click(); } catch { /* read-back decides */ } }
           checked = radios.find((r) => r.checked && isVis(r));
         }
         const any = checked || radios.find((r) => r.checked);
         out.relation = any ? String(any.value || '') : null;
         out.relationVisible = !!checked;
+        out.relationExact = want ? !!(checked && same(String(checked.value || ''))) : null;
       }
       const boxes = [];
       for (const sel of ['input[name="declaration"]', '#declaration']) {
@@ -2419,82 +2539,62 @@ class StepHandler {
     // আবেদনকারী কে (relation radio) — ১৮+ বয়সী ব্যক্তির জন্য সাইট পিতা/মাতা-রেডিও
     // লুকিয়ে রাখে; লুকানো রেডিও চেক থাকলে jQuery-validate (ignore :hidden) ব্যর্থ
     // হয়ে OTP চুপচাপ আটকে যায় (live bug 2026-10-11 — user-reported)। তাই দৃশ্যমান
-    // রেডিওর মধ্যেই বাছাই; UI-এর পছন্দ না মিললে নিজ(SELF) → পিতা(FATHER) fallback।
+    // রেডিওর মধ্যেই বাছাই। RELATION-EXACT (audit item 3): শুধু বাছা সম্পর্কটাই —
+    // পুরোনো SELF → FATHER → vis[0] fallback ২০১৩-পূর্ব অপ্রাপ্তবয়স্কের ক্ষেত্রে
+    // মাতা/পিতামহ বাছলেও পিতা ঘোষণা করত (SELF বাধ্য, দৃশ্যমান নয়, তাই FATHER)।
+    // ২০১৩-পূর্ব প্রাপ্তবয়স্ক অপরিবর্তিত: নিজের UI-তেই তাঁর তালিকা নিজ/অন্যান্য,
+    // তাই নিজ বসে বাছা বলেই, বদলি হিসেবে নয়। সাইটের তালিকায় বাছা সম্পর্ক না
+    // থাকলে সৎ থামা — আসল তালিকা + ঠিক করার পথ, খসড়া অক্ষত, আপলোড/জমা নয়।
     let relBn = '';
-    const REL_BN = { OTHER: 'অন্যান্য', FATHER: 'পিতা', MOTHER: 'মাতা', SELF: 'নিজ', GRANDFATHER: 'পিতামহ', GRANDMOTHER: 'পিতামহী', MATERNALGRANDFATHER: 'মাতামহ', MATERNALGRANDMOTHER: 'মাতামহী', GUARDIAN: 'অভিভাবক', OTHERS: 'অন্যান্য' };
     let docsWantRelation = null;
     let docsOtherRelation = false;
     if (data.relation) {
-      const REL_VALUE = { 'পিতা': 'FATHER', 'মাতা': 'MOTHER', 'নিজ': 'SELF', 'পিতামহ': 'GRANDFATHER', 'পিতামহী': 'GRANDMOTHER', 'মাতামহ': 'MATERNALGRANDFATHER', 'মাতামহী': 'MATERNALGRANDMOTHER', 'অভিভাবক': 'GUARDIAN', 'অন্যান্য': 'OTHERS' };
-      const requested = REL_VALUE[data.relation] || String(data.relation).toUpperCase();
+      const requested = relationSiteValue(data.relation);
       const otherRelation = ['OTHER', 'OTHERS', 'GUARDIAN'].includes(requested);
-      const matchesRelation = (value, wanted) => value === wanted
-        || (['OTHER', 'OTHERS'].includes(wanted) && ['OTHER', 'OTHERS'].includes(value));
-      const pickRel = (want) => this.page.evaluate(({ want, otherRelation }) => {
-        const radios = Array.from(document.querySelectorAll('input[name="relationWithApplicant"]'));
-        const vis = radios.filter((r) => r.offsetParent !== null && r.getClientRects().length);
-        let t = vis.find(r => r.value === want);
-        if (!t && ['OTHER', 'OTHERS'].includes(want)) t = vis.find(r => ['OTHER', 'OTHERS'].includes(r.value));
-        if (!t && !otherRelation) t = vis.find(r => r.value === 'SELF') || vis.find(r => r.value === 'FATHER') || vis[0];
-        if (!t) return { ok: false };
-        t.click();
-        return { ok: true, value: t.value };
-      }, { want, otherRelation }).catch(() => ({ ok: false }));
-      const readRelState = () => this.page.evaluate(() => {
-        const c = document.querySelector('input[name="relationWithApplicant"]:checked');
-        return { value: c ? c.value : null, visible: !!(c && c.offsetParent !== null) };
-      }).catch(() => ({ value: null, visible: false }));
-      // ২০১৩-পূর্ব জন্ম → সাইট-বিধি: নিজ(SELF) দিয়েই OTP পাঠাতে হয় (user-confirmed
-      // 2026-10-11); দৃশ্যমান না হলে (বয়স ১৮-র নিচে) তবে UI-এর পছন্দ।
-      const dobIso = data.applicantDob || this.applicantDob;
-      const dobYear = parseInt(String(dobIso || '').slice(0, 4), 10);
-      const pre2013 = isFinite(dobYear) && dobYear > 1900 && dobYear < 2013;
-      const wantVal = pre2013 && !otherRelation ? 'SELF' : requested;
-      docsWantRelation = wantVal;
+      docsWantRelation = requested;
       docsOtherRelation = otherRelation;
-      let pick = await pickRel(wantVal);
+      let state = await this._pickExactRelation(requested);
       await this.page.waitForTimeout(700);
-      let state = await readRelState();
-      if (!pick.ok || !state.visible || (otherRelation && !matchesRelation(state.value, wantVal))) {
-        pick = await pickRel(wantVal);
+      // One bounded re-check: the radio list can populate late, and
+      // a site handler can re-render it after the click. The second
+      // read is the proof either way — exact, or the honest stop.
+      state = await this._pickExactRelation(requested);
+      if (!state.exact) {
         await this.page.waitForTimeout(600);
-        state = await readRelState();
+        state = await this._pickExactRelation(requested);
       }
-      if (otherRelation && (!pick.ok || !state.visible || !matchesRelation(state.value, wantVal))) {
-        const reason = 'BDRIS-এ নির্বাচিত আবেদনকারীর সম্পর্কটি পাওয়া যায়নি। সম্পর্কটি মিলিয়ে আবার চেষ্টা করুন।';
-        return { ok: false, step: 4, blocked: true, message: reason, failed: [{ field: 'আবেদনকারী', reason }] };
+      if (!state.exact) {
+        const reason = relationStopReason(data.relation, state.options);
+        console.log('S3-RELATION:', JSON.stringify({ want: requested, site: (state.options || []).map((o) => o.value) }));
+        this.progress('❌ ' + reason);
+        return { ok: false, step: 4, blocked: true, code: 'RELATION_NOT_ON_SITE', message: reason, failed: [{ field: 'আবেদনকারী', reason, code: 'RELATION_NOT_ON_SITE' }] };
       }
-      if (state.value && state.visible) {
-        relBn = REL_BN[state.value] || data.relation;
-        const ruleNote = state.value === 'SELF' ? (pre2013 ? ' (২০১৩-পূর্ব বিধি)' : ' (১৮+ বয়সী বিধি)') : '';
-        this.progress(`✔ আবেদনকারী: ${relBn}${ruleNote}`);
-        // applicantName (required, min ২ অক্ষর) — auto-fill খালি থাকলে নিজের নাম বসাই
-        const nmNow = await this.page.evaluate(() => {
+      relBn = RELATION_BN[state.value] || data.relation;
+      this.progress(`✔ আবেদনকারী: ${relBn}`);
+      // applicantName (required, min ২ অক্ষর) — auto-fill খালি থাকলে নিজের নাম বসাই
+      const nmNow = await this.page.evaluate(() => {
+        const nm = document.querySelector('#applicantName');
+        return nm ? String(nm.value || '').trim() : '';
+      }).catch(() => '');
+      if (nmNow.length < 2) {
+        const s1 = data.s1 || {};
+        const fullEn = [s1.firstNameEn, s1.lastNameEn].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
+        const fallback = otherRelation ? transitName(data.other?.en) : (fullEn.length >= 2 ? fullEn : 'Applicant');
+        const okFill = await this.page.evaluate((v) => {
           const nm = document.querySelector('#applicantName');
-          return nm ? String(nm.value || '').trim() : '';
-        }).catch(() => '');
-        if (nmNow.length < 2) {
-          const s1 = data.s1 || {};
-          const fullEn = [s1.firstNameEn, s1.lastNameEn].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
-          const fallback = otherRelation ? transitName(data.other?.en) : (fullEn.length >= 2 ? fullEn : 'Applicant');
-          const okFill = await this.page.evaluate((v) => {
-            const nm = document.querySelector('#applicantName');
-            if (!nm) return false;
-            nm.removeAttribute('readonly');
-            nm.value = v;
-            nm.dispatchEvent(new Event('input', { bubbles: true }));
-            nm.dispatchEvent(new Event('change', { bubbles: true }));
-            return true;
-          }, fallback).catch(() => false);
-          if (okFill) this.progress('✔ আবেদনকারীর নাম পূরণ হয়েছে');
-        }
-      } else {
-        failed.push({ field: 'আবেদনকারী', reason: 'সম্পর্কের রেডিও নির্বাচন হয়নি — সাইট OTP আটকে দেবে' });
+          if (!nm) return false;
+          nm.removeAttribute('readonly');
+          nm.value = v;
+          nm.dispatchEvent(new Event('input', { bubbles: true }));
+          nm.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        }, fallback).catch(() => false);
+        if (okFill) this.progress('✔ আবেদনকারীর নাম পূরণ হয়েছে');
       }
       await this.page.waitForTimeout(300);
-      // OTHERS-FILL (2026-11-01): সাইট যা বেছেছে (state.value) তাই
-      // শেষ কথা — UI-চাওয়া Others হলেও সাইট SELF বাছলে ব্লক
-      // আসে না, তখন ভরার কিছু নেই। GUARDIAN/OTHERS বাছলে ব্লক
+      // OTHERS-FILL (2026-11-01): সাইটে বসা মানটাই (state.value) শেষ
+      // কথা — RELATION-EXACT-এর পর সেটা বাছা সম্পর্কটাই, কখনো বদলি
+      // নয়। GUARDIAN/OTHERS বাছলে ব্লক
       // আসবেই, আর তার ঘর খালি থাকলে সাইট এগোতে দেবে না — তাই
       // এখানেই সৎভাবে থামা (ডকুমেন্টে এগিয়ে গিয়ে সাইটের gate-এ
       // অস্পষ্টভাবে আটকানোর চেয়ে)।
@@ -2524,8 +2624,8 @@ class StepHandler {
         otherRelation: docsOtherRelation,
         applicantNameFallback: docsNameFallback(),
       });
-      if (state.relationVisible) {
-        // Proven now: an earlier transient relation miss is stale.
+      if (state.relationExact) {
+        // Proven exact now: an earlier transient relation miss is stale.
         const i = failed.findIndex((f) => f.field === 'আবেদনকারী' && /রেডিও নির্বাচন হয়নি/.test(f.reason || ''));
         if (i >= 0) failed.splice(i, 1);
       }
@@ -3165,17 +3265,14 @@ class StepHandler {
         console.log('S4-PROBE-BLOCKED:', this._scrubSiteReason(JSON.stringify(p)));
         const s1 = fd.s1 || {};
         const nmFallback = [s1.firstNameEn, s1.lastNameEn].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
+        // RELATION-EXACT (audit item 3): the probe autofix re-seats
+        // ONLY the chosen relation (it travels with S4Prep); the old
+        // SELF/FATHER/vis[0] pick here could re-declare the father
+        // at OTP time. No chosen relation in hand = click nothing;
+        // the site's own validation reason then shows honestly.
+        const relFix = data.relation ? await this._pickExactRelation(relationSiteValue(data.relation)) : null;
         const fix = await this.page.evaluate((nmFb) => {
           const out = {};
-          const radios = Array.from(document.querySelectorAll('input[name="relationWithApplicant"]'));
-          if (radios.length) {
-            const c = radios.find((r) => r.checked);
-            if (!c || c.offsetParent === null) {
-              const vis = radios.filter((r) => r.offsetParent !== null && r.getClientRects().length);
-              const t = vis.find((r) => r.value === 'SELF') || vis.find((r) => r.value === 'FATHER') || vis[0];
-              if (t) { t.click(); out.relation = t.value; }
-            }
-          }
           const d = document.querySelector('#declaration');
           if (d && !d.checked) { d.click(); out.decl = true; }
           const nm = document.querySelector('#applicantName');
@@ -3188,7 +3285,7 @@ class StepHandler {
           }
           return out;
         }, nmFallback).catch(() => ({}));
-        console.log('S4-AUTOFIX:', JSON.stringify(fix));
+        console.log('S4-AUTOFIX:', JSON.stringify({ ...fix, relation: relFix ? relFix.value : undefined, relationExact: relFix ? relFix.exact : undefined }));
         await this.page.waitForTimeout(800);
         p = await probe();
       }
@@ -5427,4 +5524,4 @@ class StepHandler {
   }
 }
 
-module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };
+module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };

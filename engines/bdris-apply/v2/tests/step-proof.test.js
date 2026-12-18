@@ -448,7 +448,7 @@ describe('S3 applicant relation', () => {
     const h = makeHandler(page, { applicantDob: '1980-01-01' });
     const out = await h.submitS3({ relation: 'অন্যান্য' });
     assert.strictEqual(out.blocked, true);
-    assert.match(out.failed[0].reason, /সম্পর্কটি পাওয়া যায়নি/);
+    assert.match(out.failed[0].reason, /সম্পর্কটি \(অন্যান্য\) পাওয়া যায়নি — সাইটে এখন আছে: নিজ/); // exact-or-honest (audit item 3)
     assert.strictEqual(page.state.checkedRel, null);
     assert.strictEqual(page.state.startClicks, 0);
   });

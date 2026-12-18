@@ -73,6 +73,7 @@ const baseData = {
   firstNameBn: 'রহিম', lastNameBn: 'উদ্দিন',
   firstNameEn: 'Rahim', lastNameEn: 'Uddin',
   division: 'ঢাকা', district: 'ঢাকা', vilBn: 'x',
+  gender: 'পুরুষ', thChild: '১ম', // required choices (audit item 4)
   docsAvailable: true,
 };
 
