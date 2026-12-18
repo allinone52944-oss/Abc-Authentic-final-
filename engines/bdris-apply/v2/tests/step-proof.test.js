@@ -196,7 +196,12 @@ function makeStepPage(opts = {}) {
     },
     waitForSelector: (sel) => {
       if (String(sel).includes('attchment') && state.rowVisible) {
-        return Promise.resolve({ selectOption: async (v) => { state.selectedType = v; } });
+        // Real handles carry evaluate (type read-back).
+        const e = { value: '', options: [{ value: '40' }, { value: '41' }], dispatchEvent: () => {} };
+        return Promise.resolve({
+          selectOption: async (v) => { state.selectedType = v; e.value = v; },
+          evaluate: async (fn, arg) => fn(e, arg),
+        });
       }
       return Promise.resolve(null);
     },

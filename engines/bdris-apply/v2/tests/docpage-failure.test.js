@@ -48,7 +48,12 @@ function fakePage(state) {
     },
     waitForTimeout: async () => {},
     $: async (sel) => (String(sel).includes('input[type="file"]') ? fileHandle : null),
-    waitForSelector: async () => ({ selectOption: async () => {} }),
+    // Real Playwright handles always carry evaluate; the type
+    // read-back (DOCS-NEXT-REAL-REASON) needs the selected value.
+    waitForSelector: async () => {
+      const e = { value: '', options: [{ value: '40' }, { value: '41' }], dispatchEvent: () => {} };
+      return { selectOption: async (v) => { e.value = v; }, evaluate: async (fn, arg) => fn(e, arg) };
+    },
     locator: () => ({ first: () => ({ elementHandle: async () => ({ click: async () => {} }) }) }),
     waitForFunction: async () => true,
   };
