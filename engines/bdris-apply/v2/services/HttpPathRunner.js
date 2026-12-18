@@ -63,7 +63,7 @@
 'use strict';
 
 const { BdrisHttpClient, parentBrnDirectDecision, submitSummaryText, submitErrorWording, submitResponseFingerprint } = require('../http/client');
-const { verifyChargeToken, bnToArab, consumeSubmitToken, isSubmitTokenConsumed } = require('./StepHandler');
+const { verifyChargeToken, bnToArab, consumeSubmitToken, isSubmitTokenConsumed, definitiveSubmitFailure } = require('./StepHandler');
 const { scrubLogText } = require('../core/logScrub');
 
 const HTTP_CANDIDATE_LABEL = 'CANDIDATE (submit/verify shapes from the pasted form source, NOT live-verified)';
@@ -533,6 +533,21 @@ async function runHttpChain(opts = {}) {
       candidateLog(log, 'submit', `SUBMIT-RESPONSE ${submitSummaryText(err.responseSummary)}${wording ? ` errorWording=${wording}` : ''}${fp ? ` fingerprint=${fp}` : ''} — filed-vs-not must be read from this shape, not from the [field: …] heuristic`);
     }
     candidateLog(log, 'decision', `DIRECT-DECISION step=${step} outcome=fallback sessionDead=${decisionFlags.sessionDead} otpUnexpired=${decisionFlags.otpUnexpired} otpCapped=${decisionFlags.otpCapped} otpVerifyFailed=${decisionFlags.otpVerifyFailed}`);
+    // FAILED-FILING REFUND: only TERMINAL definitive direct exits are
+    // signed. A failure that falls back to the bot is not final — the
+    // bot decides on the same payment. Wrong/expired code at verify
+    // (the page never falls back from it; nothing was submitted) and a
+    // definitive BRN-free submit rejection (fallback skipped) are
+    // final. Unknown submit outcome below is never signed.
+    const terminal = (result) => (phase === 'send' ? result
+      : definitiveSubmitFailure(data._chargeToken, userId, result));
+    if (decisionFlags.otpVerifyFailed && step !== 'submit'
+        && !(typeof opts.playwrightRunner === 'function' && !data.uiDirect)) { // inline bot fallback still decides
+      return terminal({
+        ...baseResult, ...routeInfo, ok: false, fallback: true, httpStep: step, httpReason: reason, ...decisionFlags,
+        message: `HTTP ${step} failed (${reason}); the code itself was refused.`,
+      });
+    }
     if (step === 'submit' && !isFallbackSafe(step, err)) {
       candidateLog(log, 'submit', 'SUBMIT_OUTCOME_UNKNOWN — no server response, automatic Playwright fallback SUPPRESSED to avoid a duplicate submission');
       return {
@@ -546,11 +561,11 @@ async function runHttpChain(opts = {}) {
     // BRN-free filing cannot pass the bot page's verified gate, so
     // a bot replay is futile. Surface the direct reason instead.
     if (step === 'submit' && routeInfo.brnFree) {
-      return {
+      return terminal({
         ...baseResult, ...routeInfo, ok: false, fallback: false, httpStep: step, httpReason: reason, ...decisionFlags,
         message: `HTTP submit failed (${reason}); bot fallback skipped — a BRN-free filing cannot pass the bot page's verified gate.`,
         brnFreeNote: 'BRN-free filing: bot fallback cannot pass BRN-free (bot page requires verified parent BRN).',
-      };
+      });
     }
     // SUBMIT-SAFETY (2026-10-30, timeout architecture): on the
     // direct HTTP path the direct result returns BEFORE any bot

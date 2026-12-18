@@ -27,7 +27,8 @@ const { isOriginalPending } = require('../../shared/originalsDir');
 // A receipt permits the first download from an owned submission.
 const { verifyPdfChargeToken } = require('../middleware/originalPdfGate');
 const { mintOriginalLink } = require('../lib/originalLink');
-const { verifyApplication } = require('../../shared/bdrisApplicationProof');
+const { verifyApplication, verifyFilingFailure, validSubmitRef } = require('../../shared/bdrisApplicationProof');
+const { resolveSubmitRef, refundFailedFilingOrder } = require('../lib/bdrisFilingRefund');
 const { loadAddresses } = require('../../shared/bdrisAddressBook');
 
 const router = express.Router();
@@ -119,6 +120,7 @@ async function chargeWallet(userId, amount, ref) {
 // POST /api/bdris-apply/charge/submit
 // Deduct service price before the final OTP submit.
 router.post('/charge/submit', requireAuth, async (req, res) => {
+  let ref = null;
   try {
     const price = await getSubmitPrice();
     if (price === null) {
@@ -128,11 +130,16 @@ router.post('/charge/submit', requireAuth, async (req, res) => {
     // consumes, so free service must not share one 'free' ref for
     // every filing (one success would block the next), and a dot in a
     // client key must not break the 6-part token.
-    const clientKey = ((req.body && req.body.idempotency_key) ? String(req.body.idempotency_key).slice(0, 64) : String(Date.now())).replace(/\./g, '-');
+    const clientKey = ((req.body && req.body.idempotency_key) ? String(req.body.idempotency_key).slice(0, 64) : String(Date.now())).replace(/[^A-Za-z0-9_-]/g, '-');
+    // FAILED-FILING REFUND: a refunded payment is spent — the retry
+    // moves to the next generation ref and charges fresh, instead of
+    // reading the returned debit as DUPLICATE and submitting free.
+    // An unrefunded (e.g. unknown-outcome) payment keeps its ref.
     if (price <= 0) {
-      return res.json({ ok: true, charged: 0, message: 'ফ্রি সেবা', chargeToken: mintChargeToken(req.user.id, 'submit', 'free-' + clientKey) });
+      ref = await resolveSubmitRef(db.query, req.user.id, 'free-' + clientKey);
+      return res.json({ ok: true, charged: 0, message: 'ফ্রি সেবা', chargeToken: mintChargeToken(req.user.id, 'submit', ref) });
     }
-    const ref = 'bdris-apply-submit-' + clientKey + '-' + req.user.id;
+    ref = await resolveSubmitRef(db.query, req.user.id, 'bdris-apply-submit-' + clientKey + '-' + req.user.id);
     const r = await chargeWallet(req.user.id, price, ref);
     safeLog('[bdris-apply] submit charged', price, 'for user', req.user.id);
     res.json({ ok: true, charged: r.charged, newBalance: r.newBalance, chargeToken: mintChargeToken(req.user.id, 'submit', ref) });
@@ -155,8 +162,7 @@ router.post('/charge/submit', requireAuth, async (req, res) => {
     // deduction, so returning the token for the same ref is safe
     // and lets the OTP submit proceed instead of blocking it.
     if (isAlreadyChargedError(e)) {
-      const clientKey = ((req.body && req.body.idempotency_key) ? String(req.body.idempotency_key).slice(0, 64) : String(Date.now())).replace(/\./g, '-');
-      const ref = 'bdris-apply-submit-' + clientKey + '-' + req.user.id;
+      if (!ref) return res.status(500).json({ error: 'CHARGE_FAILED' });
       return res.json({ ok: true, charged: 0, alreadyCharged: true, message: 'আগে চার্জ হয়ে গেছে — আবার কাটা হয়নি', chargeToken: mintChargeToken(req.user.id, 'submit', ref) });
     }
     if (/INSUFFICIENT_BALANCE/.test(e.message)) {
@@ -259,10 +265,15 @@ async function telegramBdrisNotify(userId, orderId) {
   } catch (_) { /* Telegram never fails a record */ }
 }
 
-async function recordBdrisOrder(userId, { ackNo, name, status, price, originalPdfAvailable, reason, chargeKey }) {
+async function recordBdrisOrder(userId, { ackNo, name, status, price, originalPdfAvailable, reason, chargeKey, chargeRef }) {
   try {
+    // A proven charge ref must land its order even if the service was
+    // switched off after the charge — otherwise the refund has no row.
     const svc = await db.query(
-      `SELECT id, price FROM services WHERE engine_id = 'bdris-apply' AND status = 'active' LIMIT 1`);
+      chargeRef
+        ? `SELECT id, price FROM services WHERE engine_id = 'bdris-apply'
+           ORDER BY (status = 'active') DESC LIMIT 1`
+        : `SELECT id, price FROM services WHERE engine_id = 'bdris-apply' AND status = 'active' LIMIT 1`);
     if (!svc.rows.length) {
       safeLog('[bdris-apply] order skipped: no active bdris-apply service row');
       return null;
@@ -283,14 +294,24 @@ async function recordBdrisOrder(userId, { ackNo, name, status, price, originalPd
     // real split at refund time. Without a key (old client, lost
     // session) the old services-price fallback stands; a failed
     // order with no ledger hit keeps price 0.
-    if (chargeKey) {
-      const ref = 'bdris-apply-submit-' + String(chargeKey).slice(0, 64) + '-' + userId;
+    if (chargeRef || chargeKey) {
+      // Explicit ref = the exact payment generation (a retry after a
+      // refund is -r2, never the returned first debit).
+      const ref = chargeRef || 'bdris-apply-submit-' + String(chargeKey).slice(0, 64) + '-' + userId;
       const led = await db.query(
         `SELECT trxid, amount FROM transactions
           WHERE user_id = $1 AND trxid IN ($2, $3) AND status = 'approved'`,
         [userId, ref, ref + ':svc']
       ).catch(() => null);
-      if (led && led.rows.length) {
+      if (chargeRef) {
+        // Exact payment: price is its ledger total (0 for a free
+        // filing), and the ref is stored even at 0 so the spent
+        // payment can never be re-issued.
+        data.charge_ref = ref;
+        effPrice = led && led.rows.length
+          ? Math.round(led.rows.reduce((s, x) => s + Math.abs(Number(x.amount) || 0), 0) * 100) / 100
+          : 0;
+      } else if (led && led.rows.length) {
         const total = led.rows.reduce((s, x) => s + Math.abs(Number(x.amount) || 0), 0);
         if (total > 0) {
           effPrice = Math.round(total * 100) / 100;
@@ -345,9 +366,12 @@ router.post('/applications', requireAuth, async (req, res) => {
     // Bug-hunt F3 — carry the submit-charge key so the order is
     // priced from the ledger amount actually charged.
     const _ck = (req.body && req.body.charge_key) ? String(req.body.charge_key).slice(0, 80) : null;
+    const _cr = validSubmitRef(req.body && req.body.charge_ref)
+      && (String(req.body.charge_ref).includes(String(req.user.id)) || String(req.body.charge_ref).startsWith('free-'))
+      ? String(req.body.charge_ref) : null;
     const bdrisOrderId = await recordBdrisOrder(req.user.id, {
       ackNo, name, status: 'completed', originalPdfAvailable: origFlag,
-      chargeKey: _ck,
+      chargeKey: _ck, chargeRef: _cr,
     });
     // AUDIT GROUP A #7: this payment later succeeded — its failure
     // record is superseded, never left beside the success as a false
@@ -397,8 +421,15 @@ router.post('/applications', requireAuth, async (req, res) => {
 // filing update the same row (latest real reason) instead of piling
 // up failed orders and pushes; a later success on the same key
 // supersedes it (see POST /applications). Without a key the old
-// random marker stands. RECORD ONLY — refund / carry-forward is the
-// owner's pending decision, nothing here moves money.
+// random marker stands.
+// FAILED-FILING REFUND (owner decision, 2026-12-18): with the
+// ENGINE-SIGNED failure proof for the exact payment ref, the charged
+// amount returns automatically, once (lib/bdrisFilingRefund — locked
+// credit to credit, rest to wallet, 'refund-<orderId>' ledger row the
+// customer and admin both see, order 'refunded'). Without a proof —
+// silence, timeout, exception, a bare client claim — NOTHING is
+// refunded: the outcome is unknown, the money stays held, and a later
+// proven failure on the same payment refunds it then.
 function failureMarker(userId, chargeKey) {
   if (!chargeKey) return 'FAIL-' + crypto.randomBytes(4).toString('hex').toUpperCase();
   return 'FAIL-' + crypto.createHash('sha256').update(String(userId) + '|' + String(chargeKey)).digest('hex').slice(0, 8).toUpperCase();
@@ -408,7 +439,12 @@ router.post('/applications/failure', requireAuth, async (req, res) => {
     const name = String((req.body && req.body.name) || '').trim().slice(0, 160);
     const reason = String((req.body && req.body.reason) || '').trim().slice(0, 240) || 'জমা ব্যর্থ';
     const chargeKey = (req.body && req.body.charge_key) ? String(req.body.charge_key).slice(0, 80) : null;
-    const marker = failureMarker(req.user.id, chargeKey);
+    const chargeRef = validSubmitRef(req.body && req.body.charge_ref) ? String(req.body.charge_ref) : null;
+    const proven = !!(chargeRef && verifyFilingFailure(req.body && req.body.failure_proof, req.user.id, chargeRef));
+    // One PAYMENT = one failure record: a proven failure keys on its
+    // exact ref (a refunded -r2 retry that fails again is its own
+    // payment and its own refund), an unproven report on the key.
+    const marker = failureMarker(req.user.id, proven ? chargeRef : chargeKey);
     const r = await db.query(
       `INSERT INTO bdris_applications (user_id, ack_no, applicant_name, status, failure_reason)
        VALUES ($1, $2, $3, 'failed', $4)
@@ -417,16 +453,34 @@ router.post('/applications/failure', requireAuth, async (req, res) => {
       [req.user.id, marker, name, reason]
     );
     const firstFailure = !r.rows.length || r.rows[0].inserted !== false;
-    await recordBdrisOrder(req.user.id, {
+    const orderId = await recordBdrisOrder(req.user.id, {
       ackNo: marker, name, status: 'failed', price: 0, reason,
-      chargeKey,
+      chargeKey, chargeRef: proven ? chargeRef : null,
     });
+    let refund = null;
+    if (proven) {
+      if (!orderId) return res.status(503).json({ error: 'REFUND_PENDING', message: 'ফেরত এখনো সম্পন্ন হয়নি — আবার চেষ্টা হবে।' });
+      refund = await db.withTransaction((client) =>
+        refundFailedFilingOrder(client, { orderId, userId: req.user.id, ref: chargeRef }));
+      safeLog('[bdris-apply] failed filing refund', refund.amount, 'user', req.user.id, refund.alreadyRefunded ? '(already)' : '');
+    }
     if (firstFailure) push.notifyAdmins(db, '❌ জন্ম নিবন্ধন আবেদন ব্যর্থ',
       'চূড়ান্ত জমার সময় একটি আবেদন ব্যর্থ হয়েছে' + (name ? ' (' + name + ')' : '') + ': ' + reason,
       '/admin.html').catch(() => {});
     if (firstFailure) push.notifyUser(db, req.user.id, '❌ আবেদন জমা ব্যর্থ',
-      'দুঃখিত — আপনার জন্ম নিবন্ধন আবেদনটি চূড়ান্ত জমার সময় ব্যর্থ হয়েছে। খসড়া থেকে আবার চেষ্টা করুন; সহায়তা লাগলে সাপোর্টে যোগাযোগ করুন।', '/bdris-apply.html').catch(() => {});
-    return res.status(201).json({ ok: true, id: r.rows[0] && r.rows[0].id });
+      'দুঃখিত — আপনার জন্ম নিবন্ধন আবেদনটি চূড়ান্ত জমার সময় ব্যর্থ হয়েছে।'
+      + (refund && refund.amount > 0 ? ' কাটা ৳' + refund.amount + ' আপনার ওয়ালেটে ফেরত দেওয়া হয়েছে।' : '')
+      + ' খসড়া থেকে আবার চেষ্টা করুন; সহায়তা লাগলে সাপোর্টে যোগাযোগ করুন।', '/bdris-apply.html').catch(() => {});
+    return res.status(201).json({
+      ok: true, id: r.rows[0] && r.rows[0].id, proven,
+      refunded: !!(refund && refund.refunded),
+      alreadyRefunded: !!(refund && refund.alreadyRefunded),
+      refundAmount: refund ? refund.amount : 0,
+      message: refund && refund.amount > 0
+        ? 'আবেদন জমা হয়নি বলে কাটা ৳' + refund.amount + ' আপনার ওয়ালেটে ফেরত দেওয়া হয়েছে।'
+        : proven ? 'আবেদন জমা হয়নি — এই জমায় কোনো টাকা কাটা ছিল না।'
+        : 'জমার ফল এখনো নিশ্চিত নয়, তাই টাকা এখনই ফেরত দেওয়া হয়নি — আবেদন হয়েছে কিনা যাচাই করুন; জমা না হয়ে থাকলে পরের নিশ্চিত ফলে টাকা ফেরত যাবে।',
+    });
   } catch (e) {
     safeLog('[bdris-apply] application failure record error:', e.message);
     return res.status(500).json({ error: 'FAILED' });

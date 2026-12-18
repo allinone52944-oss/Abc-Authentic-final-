@@ -16,7 +16,7 @@
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
-const { signApplication } = require('../../../../shared/bdrisApplicationProof');
+const { signApplication, signFilingFailure } = require('../../../../shared/bdrisApplicationProof');
 const { scrubLogText } = require('../core/logScrub');
 
 // ═══════════════════════════════════════════════════════════════
@@ -155,6 +155,30 @@ function consumeSubmitToken(tok) {
   _consumedSubmitTokens.set(k, now + _CONSUMED_TTL_MS);
   _persistConsumedTokens();
   return true;
+}
+
+// FAILED-FILING REFUND (2026-12-18): mark a PROVEN-definitive failure.
+// Callers invoke this ONLY where the filing certainly did not land:
+// every pre-click exit (nothing was ever sent to BDRIS), an explicit
+// FRESH BDRIS rejection after the click, or a confirmation warning
+// that was never confirmed. Silence, a stale pre-click error, a
+// timeout, an exception, OP_IN_FLIGHT and the payment gate itself
+// never pass through here — their outcome is unknown or uncharged,
+// so no proof exists and the backend cannot refund them. The payment
+// is consumed with the proof: a refunded payment must never submit
+// again, and the retry charges fresh under the next generation ref.
+// The token must already have verified (the ref is read from it).
+function chargeTokenRef(tok) {
+  const q = String(tok || '').split('.');
+  return (q.length === 6 && q[0] === 'v1' && q[2] === 'submit' && q[3]) ? q[3] : null;
+}
+function definitiveSubmitFailure(tok, userId, result) {
+  const ref = chargeTokenRef(tok);
+  if (!ref || isSubmitTokenConsumed(tok)) return result;
+  const failureProof = signFilingFailure(userId, ref);
+  if (!failureProof) return result; // no secret: never consume unrefundably
+  consumeSubmitToken(tok);
+  return { ...result, filingFailed: true, chargeRef: ref, failureProof };
 }
 
 // ── RELATION/GENDER/ORDER EXACT (audit items 3+4, 2026-12-18) ──
@@ -4114,7 +4138,11 @@ class StepHandler {
   async submitS4(data = {}) {
     if (!this.page) {
       this.progress('❌ সংযোগ নেই — আবার চেষ্টা করুন।');
-      return { ok: false, message: '❌ সংযোগ নেই — আবার চেষ্টা করুন।' };
+      // Proven pre-click: no page, nothing sent. Refundable only when
+      // the charge token itself verifies (the gate below never ran).
+      const noPage = { ok: false, message: '❌ সংযোগ নেই — আবার চেষ্টা করুন।' };
+      return verifyChargeToken(data._chargeToken, this.userId, 'submit', getJwtSecret())
+        ? definitiveSubmitFailure(data._chargeToken, this.userId, noPage) : noPage;
     }
     // C-1 fix (2026-10-15): server-side charge enforcement — frontend-এর charge
     // ছাড়া সরাসরি emit করলেও টাকা না কেটে সাবমিট হবে না।
@@ -4137,10 +4165,10 @@ class StepHandler {
       };
     }
     if (isSubmitTokenConsumed(data._chargeToken)) {
-      this.progress('❌ এই পেমেন্টে ইতিমধ্যে একটি আবেদন জমা হয়েছে — নতুন করে চার্জ করে আবার চেষ্টা করুন।');
+      this.progress('❌ এই পেমেন্টটি আর ব্যবহার করা যাবে না (জমা হয়েছে, অথবা ব্যর্থ হয়ে টাকা ফেরত গেছে) — নতুন করে চার্জ করে আবার চেষ্টা করুন।');
       return {
         ok: false, blocked: true,
-        message: '❌ এই পেমেন্টে ইতিমধ্যে একটি আবেদন জমা হয়েছে — নতুন করে চার্জ করে আবার চেষ্টা করুন।',
+        message: '❌ এই পেমেন্টটি আর ব্যবহার করা যাবে না (জমা হয়েছে, অথবা ব্যর্থ হয়ে টাকা ফেরত গেছে) — নতুন করে চার্জ করে আবার চেষ্টা করুন।',
         failed: [{ field: 'পেমেন্ট', reason: 'চার্জ টোকেন ইতিমধ্যে ব্যবহৃত' }],
       };
     }
@@ -4160,7 +4188,7 @@ class StepHandler {
     // wrong user input and fails here, clearly, before any submit.
     if (otp.length !== 6) {
       this.progress('❌ কোডটি ৬ ডিজিটের — মোবাইলে আসা পুরো কোডটি লিখুন।');
-      return { ok: false, message: '❌ কোডটি ৬ ডিজিটের — মোবাইলে আসা পুরো কোডটি লিখুন।' };
+      return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, message: '❌ কোডটি ৬ ডিজিটের — মোবাইলে আসা পুরো কোডটি লিখুন।' });
     }
     const otpSels = ['#otp', 'input[name="otp"]', 'input[placeholder="OTP"]'];
     // SUBMIT-FINAL (2026-10-30): OTP-STEP GATE — the direct
@@ -4180,12 +4208,12 @@ class StepHandler {
     const otpStep = await this._ensureOtpStep(otpSels);
     if (!otpStep.ok) {
       this.progress(otpStep.message);
-      return { ok: false, code: 'BOT_PAGE_NOT_ON_OTP_STEP', message: otpStep.message, pageState: otpStep.pageState };
+      return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, code: 'BOT_PAGE_NOT_ON_OTP_STEP', message: otpStep.message, pageState: otpStep.pageState });
     }
     const r = await this._typeInto(otpSels, otp, 'OTP কোড', { required: true, typeCharByChar: true });
     if (!r.ok) {
       this.progress('❌ কোডের ঘর পাওয়া যায়নি — আবার চেষ্টা করুন।');
-      return { ok: false, message: '❌ কোডের ঘর পাওয়া যায়নি — আবার চেষ্টা করুন।' };
+      return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, message: '❌ কোডের ঘর পাওয়া যায়নি — আবার চেষ্টা করুন।' });
     }
     // Exact read-back before any submit click: a mask that ate a
     // digit must fail here, named — never as the site blaming the
@@ -4193,14 +4221,14 @@ class StepHandler {
     const otpExact = await this._ensureExactOtp(otp, otpSels);
     if (!otpExact.ok) {
       this.progress('❌ ' + otpExact.reason);
-      return { ok: false, code: 'OTP_READBACK_MISMATCH', message: '❌ ' + otpExact.reason, failed: [{ field: 'OTP কোড', reason: otpExact.reason }] };
+      return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, code: 'OTP_READBACK_MISMATCH', message: '❌ ' + otpExact.reason, failed: [{ field: 'OTP কোড', reason: otpExact.reason }] });
     }
     const btn = await this._waitVisible([
       'button:has-text("সাবমিট")', 'button[type="submit"]',
     ], 12000);
     if (!btn) {
       this.progress('❌ জমা দেওয়ার বাটন পাওয়া যায়নি — আবার চেষ্টা করুন।');
-      return { ok: false, message: '❌ জমা দেওয়ার বাটন পাওয়া যায়নি — আবার চেষ্টা করুন।' };
+      return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, message: '❌ জমা দেওয়ার বাটন পাওয়া যায়নি — আবার চেষ্টা করুন।' });
     }
 
     // ═══ cinno (`) নীতি — 2026-10-11 live-verified ═══
@@ -4479,7 +4507,16 @@ class StepHandler {
             ? 'সাবমিটের নিশ্চিতকরণ বার্তা এসেছে কিন্তু নিশ্চিত করা যায়নি — আবার চেষ্টা করুন' : '');
         if (why) {
           this.progress('❌ ' + why);
-          return { ok: false, message: '❌ ' + why, failed: [{ field: 'চূড়ান্ত সাবমিট', reason: why }] };
+          const rejected = { ok: false, message: '❌ ' + why, failed: [{ field: 'চূড়ান্ত সাবমিট', reason: why }] };
+          // Refund proof ONLY on this click's own answer: a fresh BDRIS
+          // rejection (wrong/expired code named by the site included),
+          // a re-click blocked after such an error, or a confirmation
+          // that was never confirmed. A merely STALE pre-click error
+          // (perr.errs fallback) proves nothing about this submit, so
+          // it stays unproven — recorded, held, never refunded.
+          const proven = !!(submitBlockReason || freshAccumulated.length
+            || (confirmSeen && !confirmClicked));
+          return proven ? definitiveSubmitFailure(data._chargeToken, this.userId, rejected) : rejected;
         }
       }
       const why = sawSuccess
@@ -4512,7 +4549,7 @@ class StepHandler {
     this.emit('BOT_STATUS', {
       status: 'COMPLETED', message: '🎉 BDRIS আবেদন সফলভাবে জমা হয়েছে!',
       level: 'ok', ackId: ackText || 'BDRIS পোর্টালে সফলভাবে জমা হয়েছে.',
-      ackNum, submissionProof,
+      ackNum, submissionProof, chargeRef: chargeTokenRef(data._chargeToken),
       screenshot: null, pdf: null, original: originalSaved ? { appId: ackNum } : null,
       attachmentsPending: true,
       brnNote: s4BrnNote || undefined,
@@ -4583,7 +4620,7 @@ class StepHandler {
     return {
       ok: true, completed: true, step: 7, blocked: false,
       message: '🎉 BDRIS আবেদন সফলভাবে জমা হয়েছে!',
-      ackId: ackText, ackNum, submissionProof, screenshot,
+      ackId: ackText, ackNum, submissionProof, chargeRef: chargeTokenRef(data._chargeToken), screenshot,
       pdf: pdf ? { name: pdf.name, bytes: pdf.base64.length } : null,
       originalRec, originalSaved,
       failed: [],
@@ -5773,4 +5810,4 @@ class StepHandler {
   }
 }
 
-module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS, isOtherPersonRelation, applicantNameTransit, docMagicKind, validateDocUpload, DOC_MAX_BYTES, isForeignCountry, MISSION_FIELDS, houseRoadReadBack };
+module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, chargeTokenRef, definitiveSubmitFailure, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS, isOtherPersonRelation, applicantNameTransit, docMagicKind, validateDocUpload, DOC_MAX_BYTES, isForeignCountry, MISSION_FIELDS, houseRoadReadBack };

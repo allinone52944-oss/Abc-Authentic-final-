@@ -1372,6 +1372,7 @@ class BdrisEngineV2 {
                 ackId: result.ackId,
                 ackNum: result.ackNum,
                 submissionProof: result.submissionProof,
+                chargeRef: result.chargeRef,
                 screenshot: result.screenshot,
                 pdf: result.pdf,
                 original: result.originalRec || null,

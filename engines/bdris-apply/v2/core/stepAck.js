@@ -68,6 +68,13 @@ function toStepAck(result, stamp) {
     // Last 4 of the number the attempt carried, so the banner names
     // the submitted number even if the field changed mid-op.
     submitUnknown: r.submitUnknown === true || undefined,
+    // FAILED-FILING REFUND: the engine-signed definitive-failure proof
+    // (+ its payment ref) must reach the page, shape-checked — it is
+    // the only thing the backend will refund on. Unknown exits carry
+    // neither field.
+    filingFailed: r.filingFailed === true || undefined,
+    chargeRef: /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(String(r.chargeRef || '')) ? String(r.chargeRef) : undefined,
+    failureProof: /^[a-f0-9]{64}$/.test(String(r.failureProof || '')) ? String(r.failureProof) : undefined,
     phoneTail: /^\d{4}$/.test(String(r.phoneTail || '')) ? String(r.phoneTail) : undefined,
   };
 }
