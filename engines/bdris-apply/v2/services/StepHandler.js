@@ -373,6 +373,32 @@ function bnNorm(s) {
     .replace(/\s+/g, ' ')
     .trim();
 }
+// AUDIT #11 (2026-12-18) — foreign birth / embassy. Verified in code:
+// the country could already be non-Bangladesh (manual list + auto text,
+// country seated exact-first in _fillAddressSection), and the embassy
+// checkbox #bdMissionCheckbox was already checked in S0 — but every
+// layer still demanded the Bangladesh division/district/upazila/union/
+// ward cascade, a stale BD cascade in a draft was seated under a
+// foreign country, and the mission selection was never captured or
+// seated. One shared test: empty country is the BD default (old drafts
+// unchanged); only a stated non-BD country is foreign. Exact country/
+// city travel as typed — no mission, ward or post office is invented.
+function isForeignCountry(country) {
+  const c = bnNorm(country).toLowerCase();
+  if (!c) return false;
+  return !['বাংলাদেশ', 'bangladesh', 'bd', 'bgd'].includes(c);
+}
+// The only mission field names this codebase has ever proven (the
+// register-script probe's office group): country -> city -> office.
+// Their live widget/options are NOT proven, so _fillMissionSelection
+// seats only the user's exact values into visible selects of these
+// names, lets the site decide when a field is absent/optional, and
+// names the real field + options when a required one cannot be seated.
+const MISSION_FIELDS = [
+  ['officeAddrCountry', 'missionCountry', 'দূতাবাসের দেশ'],
+  ['officeAddrCity', 'missionCity', 'দূতাবাসের শহর'],
+  ['officeAddrOffice', 'missionOffice', 'দূতাবাস / মিশন অফিস'],
+];
 function bnToArab(s) {
   return String(s || '').replace(/[০-৯]/g, d => '০১২৩৪৫৬৭৮৯'.indexOf(d));
 }
@@ -850,6 +876,79 @@ class StepHandler {
     this.emit('PROGRESS', meta ? { message, ...meta } : message);
   }
 
+  // AUDIT #11: one mission field's live state — present/visible,
+  // provably required (required attr, aria-required, or a * label),
+  // and its real option texts. Absent or hidden is a fact, not an
+  // error: the site may not ask for a mission at this step at all.
+  async _missionFieldState(name) {
+    return this.page.evaluate((n) => {
+      const e = document.querySelector(`#${n}`) || document.querySelector(`select[name="${n}"]`);
+      if (!e || !e.options) return { present: false, visible: false, required: false, options: [], value: '' };
+      let visible = false;
+      try {
+        visible = !!(e.getClientRects && e.getClientRects().length) || e.offsetParent !== null;
+        if (visible && typeof getComputedStyle === 'function') {
+          const cs = getComputedStyle(e);
+          if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) visible = false;
+        }
+      } catch { visible = false; }
+      let required = !!(e.required || (e.getAttribute && e.getAttribute('aria-required') === 'true'));
+      if (!required) {
+        try {
+          const lab = (e.id && document.querySelector(`label[for="${e.id}"]`))
+            || (e.closest && e.closest('div,td,li') && e.closest('div,td,li').querySelector('label'));
+          required = !!(lab && /\*/.test(String(lab.textContent || '')));
+        } catch { /* required stays unproven — the site decides */ }
+      }
+      return {
+        present: true, visible, required,
+        options: Array.from(e.options)
+          .filter((o) => String(o.value || '').trim() && String(o.value) !== '-1')
+          .map((o) => String(o.text || '').trim()).filter(Boolean),
+        value: String(e.value || ''),
+      };
+    }, name).catch(() => ({ present: false, visible: false, required: false, options: [], value: '' }));
+  }
+
+  // AUDIT #11: seat the user's EXACT mission country/city/office
+  // after the embassy checkbox, cascade order, exact matcher only
+  // (_selectFirstMatch never seats a near value). Rules, in order:
+  // - field absent/hidden: nothing to seat, the site decides at Next;
+  // - value given: it must seat exactly, or the failure names the
+  //   field and the site's real options (never a guessed mission);
+  // - no value + provably required + still empty: honest named
+  //   failure with the options, draft untouched — the own site adds
+  //   no requirement the main site does not prove;
+  // - no value + optional/unproven: proceed, BDRIS itself decides.
+  async _fillMissionSelection(data = {}) {
+    const s0 = data.s0 || {};
+    const failed = [];
+    for (const [siteName, key, label] of MISSION_FIELDS) {
+      let state = await this._missionFieldState(siteName);
+      if (!state.present || !state.visible) continue;
+      if (!state.options.length && this.navigator && typeof this.navigator.waitForOptions === 'function') {
+        await this.navigator.waitForOptions(`select[name="${siteName}"], #${siteName}`, 5000).catch(() => {});
+        state = await this._missionFieldState(siteName);
+        if (!state.present || !state.visible) continue;
+      }
+      const want = String(data[key] || s0[key] || '').trim();
+      if (want) {
+        const r = await this._selectFirstMatch(
+          [`#${siteName}`, `select[name="${siteName}"]`], [want], label);
+        if (r && !r.ok && !r.skipped) failed.push({ field: label, reason: r.reason });
+      } else if (state.required && !state.value) {
+        const opts = state.options.slice(0, 20);
+        failed.push({
+          field: label,
+          reason: `${label} সরকারি সাইটে আবশ্যক, কিন্তু আবেদনে দেওয়া হয়নি — নিজে থেকে কোনো মিশন বসানো হয়নি।`
+            + (opts.length ? ` সাইটে আছে: ${opts.join(', ')}${state.options.length > opts.length ? ` (মোট ${state.options.length}টি)` : ''}।` : '')
+            + ' ভিত্তির ধাপে গিয়ে সঠিকটা লিখুন — খসড়ার বাকি তথ্য অপরিবর্তিত আছে।',
+        });
+      }
+    }
+    return failed;
+  }
+
   /**
    * Step 0: Select application basis (জন্মস্থান / স্থায়ী ঠিকানা)
    */
@@ -961,6 +1060,15 @@ class StepHandler {
         return { ok: false, step: 1, failed: [{ field: 'দূতাবাস অপশন', reason: 'দূতাবাস চেকবক্স পাওয়া যায়নি' }] };
       }
       await cb.check().catch(async () => { await this._robustClick(cb, 'embassy checkbox'); });
+      // AUDIT #11: the checkbox alone never named a mission. Seat the
+      // user's exact mission country/city/office when the site shows
+      // those fields; a required-but-unseated field is the honest
+      // named failure here, not a generic Next block later.
+      if (this.page && typeof this.page.waitForTimeout === 'function') {
+        await this.page.waitForTimeout(800).catch(() => {});
+      }
+      const missionFailed = await this._fillMissionSelection(data);
+      if (missionFailed.length) return { ok: false, step: 1, failed: missionFailed };
     }
 
     // Next via the shared pattern (v1: generic "পরবর্তী" + S1 anchor).
@@ -1168,8 +1276,14 @@ class StepHandler {
     // always carries them; a missing address is an honest failure
     // here, never a success. Names-only callers must not use
     // submitS1 as a step-completion probe.
-    if (!(data.division || data.district || data.vilBn)) {
-      failed.push({ field: 'জন্মস্থানের ঠিকানা', reason: 'জন্মস্থানের ঠিকানা (বিভাগ/জেলা/গ্রাম) দেওয়া হয়নি — ঠিকানা ছাড়া ধাপ ২ সম্পন্ন নয়' });
+    // AUDIT #11: a foreign birthplace has no BD division/district —
+    // its exact city/area is the address. BD drafts keep the old test.
+    const foreignBirth = isForeignCountry(data.country);
+    if (foreignBirth ? !(data.vilBn || data.birthCityBn || data.vilEn || data.birthCityEn)
+      : !(data.division || data.district || data.vilBn)) {
+      failed.push({ field: 'জন্মস্থানের ঠিকানা', reason: foreignBirth
+        ? 'বিদেশে জন্মস্থানের শহর/এলাকা দেওয়া হয়নি — শহর ছাড়া ধাপ ২ সম্পন্ন নয়'
+        : 'জন্মস্থানের ঠিকানা (বিভাগ/জেলা/গ্রাম) দেওয়া হয়নি — ঠিকানা ছাড়া ধাপ ২ সম্পন্ন নয়' });
       return { ok: false, failed, message: `${failed.length}টি ফিল্ড পূরণ হয়নি`, nameCheck };
     }
     {
@@ -1181,7 +1295,7 @@ class StepHandler {
         if (!txt('birthPlaceVilAreaTownBn') || !txt('birthPlacePostOfc')) return false;
         return true;
       }).catch(() => false);
-      if (data.division && !(await bpFilled())) {
+      if (!foreignBirth && data.division && !(await bpFilled())) {
         this.progress('⏳ জন্মস্থানের কিছু ঘর খালি থেকে গেছে — আবার বসানো হচ্ছে…');
         await this._fillAddressSection('birthPlace', data, failed);
       }
@@ -1761,8 +1875,12 @@ class StepHandler {
     const addrFilled = async (pre) => this.page.evaluate((p) => {
       const val = (n) => { const e = document.querySelector(`select[name="${n}"]`); return e && e.offsetParent !== null ? String(e.value || '') : 'x'; };
       const txt = (n) => { const e = document.querySelector(`input[name="${n}"]`); return e && e.offsetParent !== null ? String(e.value || '').trim() : 'x'; };
-      if (!val(p + 'Div') || !val(p + 'Dist') || !val(p + 'CityCorpCantOrUpazila')) return false;
-      if (!txt(p + 'VilAreaTownBn') || !txt(p + 'PostOfc')) return false;
+      const div = val(p + 'Div');
+      if (!div || !val(p + 'Dist') || !val(p + 'CityCorpCantOrUpazila')) return false;
+      if (!txt(p + 'VilAreaTownBn')) return false;
+      // #11: BD selects hidden ('x') = foreign shape — the exact city
+      // is the address, an unstated post office is not a failed copy.
+      if (div !== 'x' && !txt(p + 'PostOfc')) return false;
       return true;
     }, pre).catch(() => false);
     // স্থায়ী ঠিকানা
@@ -1782,7 +1900,7 @@ class StepHandler {
         await this.page.waitForTimeout(1200);
         if (!(await addrFilled('permAddr'))) {
           const src = await this._readAddressFromPage('birthPlace');
-          if (src.division || src.district || src.vilBn) {
+          if (src.division || src.district || src.vilBn || src.villageBn) {
             this.progress('⏳ কপি হয়নি — জন্মস্থান থেকে স্থায়ী ঠিকানা সরাসরি বসানো হচ্ছে…');
             await this._fillAddressSection('permAddr', src, failed);
           }
@@ -1809,7 +1927,7 @@ class StepHandler {
           const src = (data.perm && (data.perm.division || data.perm.district || data.perm.vilBn))
             ? data.perm
             : await this._readAddressFromPage('permAddr');
-          if (src.division || src.district || src.vilBn) {
+          if (src.division || src.district || src.vilBn || src.villageBn) {
             this.progress('⏳ কপি হয়নি — স্থায়ী ঠিকানা থেকে বর্তমান ঠিকানা সরাসরি বসানো হচ্ছে…');
             await this._fillAddressSection('prsntAddr', src, failed);
           }
@@ -5549,6 +5667,13 @@ class StepHandler {
       return false;
     }, countrySels).catch(() => false);
     if (hasCountry) keep(await this._selectFirstMatch(countrySels, [d.country || 'বাংলাদেশ'], 'দেশ', d.countryId));
+    // AUDIT #11: a stated non-BD country has no Bangladesh division/
+    // district/upazila/union/ward — the cascade is skipped whole, so
+    // a stale BD cascade left in a draft can never be seated under a
+    // foreign country, and no ward is invented. The exact city/area
+    // text below is the address; the site's own Next decides the rest.
+    const foreign = isForeignCountry(d.country);
+    if (!foreign) {
     keep(await this._selectFirstMatch([`#${prefix}Div`, `select[name="${prefix}Div"]`], [d.division], 'বিভাগ', d.divisionId));
     await this.navigator.waitForOptions(`select[name="${prefix}Dist"]`, 8000);
     keep(await this._selectFirstMatch([`#${prefix}Dist`, `select[name="${prefix}Dist"]`], [d.district], 'জেলা', d.districtId));
@@ -5596,23 +5721,28 @@ class StepHandler {
         else keep({ ok: false, field: 'ওয়ার্ড', reason: `"${d.ward}" অপশনের তালিকা আসেনি` });
       }
     }
+    } // end BD cascade (#11)
     const addr = async (idPart, value, label, required) => {
       if (!value && !required) return;
       keep(await this._typeInto([`#${idPart}`, `input[name="${idPart}"]`], value, label, { required }));
     };
-    await addr(prefix + 'PostOfc', d.postOfficeBn || d.postBn, 'ডাকঘর (বাংলা)', true);
-    await addr(prefix + 'PostOfcEn', d.postOfficeEn || d.postEn, 'ডাকঘর (ইংরেজি)', true);
+    // #11: abroad, a post office the user did not state is not
+    // invented from the city — optional here, the site decides.
+    await addr(prefix + 'PostOfc', d.postOfficeBn || d.postBn, 'ডাকঘর (বাংলা)', !foreign);
+    await addr(prefix + 'PostOfcEn', d.postOfficeEn || d.postEn, 'ডাকঘর (ইংরেজি)', !foreign);
     // পোস্ট কোড — সাইটের দৃশ্যমান ফর্মে সাধারণত hidden থাকে (validation-এ কখনো দাবি করে না,
     // live-verified 2026-10-10); দৃশ্যমান থাকলে বসাই, নইলে চুপচাপ এড়াই
     if (d.postCode) {
       const pcEl = await this._waitVisible([`#${prefix}PostCode`, `input[name="${prefix}PostCode"]`], 3000);
       if (pcEl) keep(await this._typeInto([`#${prefix}PostCode`, `input[name="${prefix}PostCode"]`], d.postCode, 'পোস্ট কোড', {}));
     }
-    await addr(prefix + 'VilAreaTownBn', d.villageBn || d.vilBn, 'গ্রাম/পাড়া/মহল্লা', true);
-    await addr(prefix + 'VilAreaTownEn', d.villageEn || d.vilEn, 'গ্রাম/পাড়া/মহল্লা (ইংরেজি)', true);
+    // #11: the exact birth city is the area when no separate area
+    // was typed — the user's own city, never an invented place.
+    await addr(prefix + 'VilAreaTownBn', d.villageBn || d.vilBn || d.birthCityBn, 'গ্রাম/পাড়া/মহল্লা', true);
+    await addr(prefix + 'VilAreaTownEn', d.villageEn || d.vilEn || d.birthCityEn, 'গ্রাম/পাড়া/মহল্লা (ইংরেজি)', true);
     await addr(prefix + 'HouseRoadBn', d.houseRoadBn || d.houseBn, 'বাসা ও সড়ক (বাংলা)', false);
     await addr(prefix + 'HouseRoadEn', d.houseRoadEn || d.houseEn, 'বাসা ও সড়ক (ইংরেজি)', false);
   }
 }
 
-module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS, isOtherPersonRelation, applicantNameTransit, docMagicKind, validateDocUpload, DOC_MAX_BYTES };
+module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS, isOtherPersonRelation, applicantNameTransit, docMagicKind, validateDocUpload, DOC_MAX_BYTES, isForeignCountry, MISSION_FIELDS };

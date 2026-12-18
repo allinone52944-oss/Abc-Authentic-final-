@@ -623,9 +623,25 @@ const hasLetters = (s) => /[A-Za-z\u0980-\u09FF]/.test(String(s || ''));
    সার্ভার ~২৫ মিনিট নিষ্ক্রিয়তায় ব্রাউজার বন্ধ করে দেয়; ট্যাব খোলা রেখে
    ফিরে এলে তখন আর কিচ্ছু কাজ করে না (“atke gelo”)। তাই ট্যাব খোলা সকেট
    থেকে নীরব হার্টবিট — UI-তে কিছুই দেখা যায় না, কিন্তু বট সবসময় জাগা থাকে। */
-setInterval(() => { try { if (socket.connected) socket.emit('KEEPALIVE'); } catch {} }, 4 * 60 * 1000);
+/* AUDIT #9 (2026-12-18): the heartbeat above used to fire for ANY
+   open tab forever, so an idle tab held its Chromium page (and now
+   a capacity seat) all day on the 956MB server. Activity-aware
+   instead: typing/clicking within 20 minutes, a running op/chain,
+   or waiting for the OTP code keeps the session exactly as before;
+   a truly idle tab stops beating, the server closes the page, and
+   the draft + the usual session recovery bring the user back. */
+let _lastUserActivity = Date.now();
+function shouldKeepAlive(now) {
+  if (typeof S !== 'undefined' && (S._opBusy || S._waitingAck || S.chain
+    || S.otpStage === 'code' || S.otpStage === 'submitting')) return true;
+  return ((now || Date.now()) - _lastUserActivity) < 20 * 60 * 1000;
+}
+['pointerdown', 'keydown', 'input', 'touchstart'].forEach((ev) => {
+  document.addEventListener(ev, () => { _lastUserActivity = Date.now(); }, { passive: true, capture: true });
+});
+setInterval(() => { try { if (socket.connected && shouldKeepAlive()) socket.emit('KEEPALIVE'); } catch {} }, 4 * 60 * 1000);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && socket.connected) { try { socket.emit('KEEPALIVE'); } catch {} }
+  if (!document.hidden && socket.connected) { _lastUserActivity = Date.now(); try { socket.emit('KEEPALIVE'); } catch {} }
 });
 socket.on('disconnect', () => {
   S.ready = false; S.starting = false; clearTimeout(S._startT);
@@ -931,7 +947,10 @@ function geoFindKey(obj, want) {
 /* k-লেভেলের অপশন static data থেকে দাও; না থাকলে null (engine fallback)।
    data-তে parent লেভেলগুলোর বাংলা লেবেল থাকে (geoChanged/data[k] = label)। */
 function staticGeoOpts(k, data) {
-  if (k === 'country') return (FB.country || ['বাংলাদেশ']).map(c => ({ id: c, name: c }));
+  // #11: __OTHER__ must survive the cascade reload too, or the
+  // other-country choice vanished seconds after the step rendered.
+  if (k === 'country') return (FB.country || ['বাংলাদেশ']).map(c => ({ id: c, name: c }))
+    .concat([{ id: '__OTHER__', name: 'অন্য দেশ (লিখুন)' }]);
   if (!GEO_DATA) return null;
   try {
     if (k === 'division') {
@@ -968,6 +987,105 @@ function staticGeoOpts(k, data) {
   return null; // country / ward → engine
 }
 
+/* AUDIT #11 (2026-12-18) — বিদেশে জন্ম / দূতাবাস। দেশ বাংলাদেশ না হলে
+   বাংলাদেশের বিভাগ/জেলা/উপজেলা/ইউনিয়ন/ওয়ার্ড লাগবে না (আগে প্রতিটি
+   স্তরেই চাইত, আর খসড়ার পুরনো BD ঠিকানা বিদেশি দেশের নিচে বসে যেত)।
+   হুবহু দেশ + শহর যায়; মিশন/ওয়ার্ড/ডাকঘর নিজে থেকে বসানো হয় না।
+   সার্ভারের isForeignCountry-র হুবহু জোড়া (খালি দেশ = পুরনো BD খসড়া)। */
+function isForeignCountryClient(country) {
+  const c = String(country || '').trim().toLowerCase();
+  if (!c) return false;
+  return !['বাংলাদেশ', 'bangladesh', 'bd', 'bgd'].includes(c);
+}
+function missionFieldsHtml(p, s0) {
+  s0 = s0 || {};
+  const fld = (k, lbl, ph) => '<div class="fld"><label for="' + p + '_' + k + '">' + esc(lbl) + '</label>'
+    + '<input type="text" id="' + p + '_' + k + '" value="' + esc(s0[k] || '') + '" placeholder="' + esc(ph) + '"></div>';
+  return '<div id="' + p + '_missionSec"' + (s0.embassy ? '' : ' style="display:none"') + '>'
+    + '<p class="hint">যে দূতাবাস/মিশনে আবেদন যাবে তার দেশ, শহর ও অফিসের নাম হুবহু লিখুন — সরকারি সাইটে ওই ঘর থাকলে ঠিক এটাই বসবে, নিজে থেকে কোনো মিশন বাছা হবে না। না জানলে খালি রাখুন; সাইট আবশ্যক করলে আসল কারণ ও তালিকা দেখানো হবে।</p>'
+    + '<div class="row2">'
+    + fld('missionCountry', 'দূতাবাসের দেশ', 'যেমন: যুক্তরাজ্য')
+    + fld('missionCity', 'দূতাবাসের শহর', 'যেমন: লন্ডন')
+    + fld('missionOffice', 'দূতাবাস / মিশন অফিস', 'সাইটে যে নামে আছে')
+    + '</div></div>';
+}
+function readMissionFields(p, prev) {
+  const out = {};
+  ['missionCountry', 'missionCity', 'missionOffice'].forEach((k) => {
+    const n = $(p + '_' + k);
+    out[k] = n ? String(n.value || '').trim() : String((prev && prev[k]) || '');
+  });
+  return out;
+}
+function bindMissionFields(p) {
+  ['missionCountry', 'missionCity', 'missionOffice'].forEach((k) => {
+    const n = $(p + '_' + k);
+    if (n) n.oninput = () => { S.d.s0 = S.d.s0 || {}; S.d.s0[k] = String(n.value || '').trim(); };
+  });
+}
+function birthCityFieldsHtml(p, s1, show, otherCountry) {
+  s1 = s1 || {};
+  return '<div id="' + p + '_foreignSec"' + (show ? '' : ' style="display:none"') + '>'
+    + '<p class="hint">🌍 বিদেশে জন্ম — বাংলাদেশের বিভাগ, জেলা, উপজেলা, ইউনিয়ন বা ওয়ার্ড লাগবে না। জন্মের শহরটা হুবহু লিখুন; ডাকঘর জানা না থাকলে খালি রাখুন।</p>'
+    + '<div class="row2">'
+    + (otherCountry != null
+      ? '<div class="fld"><label for="' + p + '_countryOther">দেশের নাম (তালিকায় না থাকলে) <b>*</b></label><input type="text" id="' + p + '_countryOther" value="' + esc(otherCountry) + '" placeholder="সরকারি সাইটে যে নামে আছে"></div>'
+      : '')
+    + '<div class="fld"><label for="' + p + '_birthCityBn">জন্মের শহর (বাংলায়)</label><input type="text" id="' + p + '_birthCityBn" value="' + esc(s1.birthCityBn || '') + '"></div>'
+    + '<div class="fld"><label for="' + p + '_birthCityEn">Birth City (English)</label><input type="text" id="' + p + '_birthCityEn" value="' + esc(s1.birthCityEn || '') + '"></div>'
+    + '</div></div>';
+}
+/* বিদেশি জন্মের নিজের-সাইট যাচাই: হুবহু দেশ + শহর/এলাকা (বাংলা ও
+   English)। BD ক্যাসকেডও নয়, ডাকঘরও বাধ্যতামূলক নয় — বাকিটা
+   সরকারি সাইটের Next ঠিক করবে, আসল কারণসহ। */
+function foreignBirthErrors(s1) {
+  const bad = [];
+  if (!String((s1 && s1.country) || '').trim()) bad.push('দেশের নাম লিখুন');
+  if (!(s1.vilBn || s1.birthCityBn)) bad.push('জন্মের শহর / এলাকা (বাংলায়)');
+  if (!(s1.vilEn || s1.birthCityEn)) bad.push('Birth City / Area (English)');
+  return bad;
+}
+function manualBirthCountry() {
+  const n = $('g_country');
+  if (!n) return '';
+  if (n.value === '__OTHER__') { const o = $('g_countryOther'); return o ? String(o.value || '').trim() : ''; }
+  return (n.tagName === 'SELECT' && n.value && n.selectedOptions[0])
+    ? n.selectedOptions[0].text : String(n.value || '').trim();
+}
+function applyForeignBirthUi() {
+  const n = $('g_country');
+  const foreign = !!n && (n.value === '__OTHER__' || isForeignCountryClient(manualBirthCountry()));
+  const sec = $('g_foreignSec'); if (sec) sec.style.display = foreign ? '' : 'none';
+  ['g_div', 'g_dist', 'g_cc', 'g_pu', 'g_ward'].forEach((id) => {
+    const f = $(id); const wrap = f && f.closest ? f.closest('.fld') : null;
+    if (wrap) wrap.style.display = foreign ? 'none' : '';
+  });
+  return foreign;
+}
+async function birthCountryChanged() {
+  if (applyForeignBirthUi()) {
+    // বিদেশ: BD ক্যাসকেড লোডই হবে না, পুরনো BD মানও খসড়া থেকে যাবে না
+    S.d.s1 = S.d.s1 || {};
+    S.d.s1.country = manualBirthCountry();
+    ['division', 'district', 'cityCorpUpazila', 'paurasavaUnion', 'ward'].forEach((k) => {
+      S.d.s1[k] = ''; delete S.d.s1[k + 'Id'];
+    });
+    delete S.d.s1.countryId;
+    return;
+  }
+  await geoChanged('country', GEO_LEVELS, S.d.s1);
+  applyForeignBirthUi();
+}
+function applyForeignAutoUi() {
+  const n = $('a_country');
+  const foreign = !!n && isForeignCountryClient(n.value);
+  const sec = $('a_foreignSec'); if (sec) sec.style.display = foreign ? '' : 'none';
+  ['geo_division', 'geo_district', 'geo_cityCorpUpazila', 'geo_paurasavaUnion', 'geo_ward'].forEach((id) => {
+    const f = $(id); const wrap = f && f.closest ? f.closest('.fld') : null;
+    if (wrap) wrap.style.display = foreign ? 'none' : '';
+  });
+  return foreign;
+}
 function san(s) {
   let t = String(s == null ? '' : s);
   t = t.replace(/🤖/g, '').replace(/ব্রাউজার/g, '').replace(/বট/g, '');
@@ -3472,8 +3590,10 @@ function renderStep1() {
       '<span class="rdot"></span><div><div class="rt">স্থায়ী ঠিকানা</div>' +
       '<div class="rs">স্থায়ী ঠিকানার ভিত্তিতে আবেদন</div></div></div></div>' +
     '<label class="chk"><input type="checkbox" id="s1emb"' + (s0.embassy ? ' checked' : '') + '>' +
-      '<span>বাংলাদেশ দূতাবাসে জন্ম নিবন্ধনের আবেদন (প্রযোজ্য হলে টিক দিন)</span></label>'
+      '<span>বাংলাদেশ দূতাবাসে জন্ম নিবন্ধনের আবেদন (প্রযোজ্য হলে টিক দিন)</span></label>' +
+    missionFieldsHtml('mb', s0)
   );
+  bindMissionFields('mb');
   const pick = (t) => {
     S.d.s0.addressType = t;
     // ALL-BUGS (e): the cards may be gone when a stale handler
@@ -3487,7 +3607,7 @@ function renderStep1() {
   // used to throw on these null elements and block the flow.
   const _rcB = $('rcBirth'); if (_rcB) { _rcB.onclick = () => pick('BIRTHPLACE'); _rcB.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick('BIRTHPLACE'); } }; }
   const _rcP = $('rcPerm'); if (_rcP) { _rcP.onclick = () => pick('PERMANENT'); _rcP.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick('PERMANENT'); } }; }
-  const _emb = $('s1emb'); if (_emb) _emb.onchange = () => { S.d.s0.embassy = !!_emb.checked; syncS0Live(); };
+  const _emb = $('s1emb'); if (_emb) _emb.onchange = () => { S.d.s0.embassy = !!_emb.checked; const _ms = $('mb_missionSec'); if (_ms) _ms.style.display = _emb.checked ? '' : 'none'; syncS0Live(); };
   setBtns([
     { html: 'পরবর্তী →', fn: () => submitStep1() },
     { html: '💾 খসড়ায় রাখুন', cls: 'ghost', fn: () => saveDraft(0, (r) => { if (r && r.ok) note('✔ খসড়ায় রাখা হয়েছে — “খসড়া” বাটন থেকে পরে চালু করতে পারবেন', 'ok'); else note('⚠️ খসড়া সেভ হয়নি — সংযোগ ফিরলে আবার চাপুন', 'err'); }) },
@@ -3499,7 +3619,7 @@ function submitStep1() {
   // handler fires after a body re-render (btnRow outlives
   // stepBody) — never throw on it; keep the stored value.
   const _emb = $('s1emb');
-  S.d.s0 = { addressType: S.d.s0.addressType || 'BIRTHPLACE', embassy: _emb ? !!_emb.checked : !!(S.d.s0 && S.d.s0.embassy) };
+  S.d.s0 = Object.assign({ addressType: S.d.s0.addressType || 'BIRTHPLACE', embassy: _emb ? !!_emb.checked : !!(S.d.s0 && S.d.s0.embassy) }, readMissionFields('mb', S.d.s0));
   if ((S.d.uiStep || 0) >= 2) {
     // ফিরে এসে কিছু বদলালে কেবল এই এক ধাপই আবার সাইটে বসাই (লকস্টেপ)
     if (stepChanged('SUBMIT_S0', payloadFor('SUBMIT_S0'))) { resendFrom('SUBMIT_S0'); return; }
@@ -3859,6 +3979,8 @@ async function warmFromData() {
   if (!current()) return;
   const data = S.d.s1 = S.d.s1 || {};
   if (!data.country) data.country = 'বাংলাদেশ';
+  // AUDIT #11: বিদেশি খসড়ায় BD ক্যাসকেড লোডই হয় না — হুবহু দেশ/শহরই থাকে
+  if (isForeignCountryClient(data.country)) { applyForeignBirthUi(); return; }
   /* Static fill: division সাথে সাথে load করো (country-এর জন্য অপেক্ষা নয়)।
      Country engine থেকে আসতে 15s লাগতে পারে — division parallel-এ চলবে। */
   const divFillP = (async () => {
@@ -4050,6 +4172,7 @@ function renderStep2() {
   const selBox = (id, lbl) => '<div class="fld"><label for="' + id + '" id="' + id + '_lbl">' + esc(lbl) + ' <b>*</b></label>' +
     '<select id="' + id + '">' + (id === 'g_country'
       ? (FB.country || ['বাংলাদেশ']).map(c => '<option value="' + esc(c) + '"' + (c === (s1.country || 'বাংলাদেশ') ? ' selected' : '') + '>' + esc(c) + '</option>').join('')
+        + '<option value="__OTHER__"' + ((s1.country && !(FB.country || []).includes(s1.country)) ? ' selected' : '') + '>অন্য দেশ (লিখুন)</option>'
       : '<option value="">লোড হচ্ছে…</option>') + '</select></div>';
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">২</span> নিবন্ধনাধীন ব্যক্তির পরিচিতি</div>' +
@@ -4078,10 +4201,13 @@ function renderStep2() {
       '<div class="fld"><label for="g_vilEn">গ্রাম / Area (English) <b>*</b></label><input type="text" id="g_vilEn" value="' + esc(s1.vilEn || '') + '"></div>' +
       '<div class="fld"><label for="g_houseBn">বাসা ও সড়ক (বাংলা)</label><input type="text" id="g_houseBn" value="' + esc(s1.houseBn || '') + '"></div>' +
       '<div class="fld"><label for="g_houseEn">বাসা ও সড়ক (English)</label><input type="text" id="g_houseEn" value="' + esc(s1.houseEn || '') + '"></div>' +
-    '</div>'
+    '</div>' +
+    birthCityFieldsHtml('g', s1, isForeignCountryClient(s1.country),
+      (s1.country && !(FB.country || []).includes(s1.country)) ? s1.country : '')
   );
   S.d.s1 = S.d.s1 || {};
-  GEO_LEVELS.forEach(L => { const n = $(L.ui); if (n) n.onchange = () => geoChanged(L.k, GEO_LEVELS, S.d.s1); });
+  GEO_LEVELS.forEach(L => { const n = $(L.ui); if (n) n.onchange = () => (L.k === 'country' ? birthCountryChanged() : geoChanged(L.k, GEO_LEVELS, S.d.s1)); });
+  applyForeignBirthUi();
   warmFromData().catch(warmFailNote);
   // ঠিকানা বই থেকে জন্মস্থানে বসানো (2026-10-17)
   const gb = $('gBook'); if (gb) gb.onclick = () => {
@@ -4109,6 +4235,12 @@ function collectStep2() {
   const prev = S.d.s1 || {};
   const g = {};
   GEO_LEVELS.forEach(L => collectAddressField(g, L.k, L.ui, prev));
+  // AUDIT #11: হুবহু দেশ (তালিকার বাইরে হলে লেখাটাই), বিদেশ হলে পুরনো
+  // BD ক্যাসকেড খসড়া থেকে মুছে যায় — বিদেশি দেশের নিচে কখনো বসে না।
+  const _cn = $('g_country');
+  const _isOther = !!_cn && _cn.value === '__OTHER__';
+  const _country = _isOther ? manualBirthCountry() : (g.country || 'বাংলাদেশ');
+  const _foreign = _isOther || isForeignCountryClient(_country);
   S.d.s1 = {
     firstNameBn: ($('s1_f_bn').value || '').trim(),
     lastNameBn: ($('s1_l_bn').value || '').trim(),
@@ -4117,11 +4249,16 @@ function collectStep2() {
     dob: readDobIso('s1_dob'),
     thChild: $('s1_child').value || '',
     gender: $('s1_gender').value || '',
-    country: g.country || 'বাংলাদেশ',
-    division: g.division, district: g.district, cityCorpUpazila: g.cityCorpUpazila,
-    paurasavaUnion: g.paurasavaUnion, ward: g.ward,
-    countryId: g.countryId, divisionId: g.divisionId, districtId: g.districtId,
-    cityCorpUpazilaId: g.cityCorpUpazilaId, paurasavaUnionId: g.paurasavaUnionId, wardId: g.wardId,
+    country: _country,
+    division: _foreign ? '' : g.division, district: _foreign ? '' : g.district,
+    cityCorpUpazila: _foreign ? '' : g.cityCorpUpazila,
+    paurasavaUnion: _foreign ? '' : g.paurasavaUnion, ward: _foreign ? '' : g.ward,
+    countryId: _isOther ? undefined : g.countryId,
+    divisionId: _foreign ? undefined : g.divisionId, districtId: _foreign ? undefined : g.districtId,
+    cityCorpUpazilaId: _foreign ? undefined : g.cityCorpUpazilaId,
+    paurasavaUnionId: _foreign ? undefined : g.paurasavaUnionId, wardId: _foreign ? undefined : g.wardId,
+    birthCityBn: $('g_birthCityBn') ? $('g_birthCityBn').value.trim() : (prev.birthCityBn || ''),
+    birthCityEn: $('g_birthCityEn') ? $('g_birthCityEn').value.trim() : (prev.birthCityEn || ''),
     postBn: $('g_postBn') ? $('g_postBn').value.trim() : '', postEn: $('g_postEn') ? $('g_postEn').value.trim() : '',
     vilBn: $('g_vilBn') ? $('g_vilBn').value.trim() : '', vilEn: $('g_vilEn') ? $('g_vilEn').value.trim() : '',
     houseBn: $('g_houseBn') ? $('g_houseBn').value.trim() : '', houseEn: $('g_houseEn') ? $('g_houseEn').value.trim() : ''
@@ -4137,20 +4274,28 @@ function submitStep2() {
   // Asked at the field, never defaulted (audit item 4).
   if (!s1.thChild) { bad.push('পিতা ও মাতার কততম সন্তান বেছে নিন'); $('s1_child').classList.add('bad'); }
   if (!s1.gender) { bad.push('লিঙ্গ বেছে নিন'); $('s1_gender').classList.add('bad'); }
-  if (!s1.division) bad.push('বিভাগ');
-  if (!s1.district) bad.push('জেলা');
+  // AUDIT #11: বিদেশে জন্ম হলে BD ক্যাসকেড/ডাকঘর নয় — হুবহু দেশ + শহরই
+  // নিজের সাইটের যাচাই; বাকিটা সরকারি সাইটের Next আসল কারণে ঠিক করবে।
+  const _foreign2 = isForeignCountryClient(s1.country) || !String(s1.country || '').trim();
+  if (_foreign2 && !String(s1.country || '').trim()) bad.push('দেশের নাম লিখুন');
+  if (!_foreign2 && !s1.division) bad.push('বিভাগ');
+  if (!_foreign2 && !s1.district) bad.push('জেলা');
   // সাইট যেখানে তালিকা দিয়েছে সেখানে বাছাই বাধ্যতামূলক — live-এ সাইট নিজেই দাবি করে
   // ("যেকোনো একটি নির্বাচন করুন! [birthPlaceCityCorpCantOrUpazila]"); খালি রাখলে মেইন সার্ভার আটকায়
   // 2026-11-13: a list still loading or failed (one placeholder option)
   // used to skip these checks entirely; the collected value decides now,
   // matching the Auto form's unconditional checks.
-  if (!s1.cityCorpUpazila) bad.push('সিটি কর্পোরেশন / উপজেলা');
-  if (!s1.paurasavaUnion) bad.push('পৌরসভা / ইউনিয়ন');
-  if (!s1.ward) bad.push('ওয়ার্ড');
-  if (!s1.postBn) bad.push('ডাকঘর (বাংলায়)');
-  if (!s1.postEn) bad.push('ডাকঘর (English)');
-  if (!s1.vilBn) bad.push('গ্রাম / পাড়া / মহল্লা');
-  if (!s1.vilEn) bad.push('গ্রাম / Area (English)');
+  if (_foreign2) {
+    if (String(s1.country || '').trim()) foreignBirthErrors(s1).forEach((e) => bad.push(e));
+  } else {
+    if (!s1.cityCorpUpazila) bad.push('সিটি কর্পোরেশন / উপজেলা');
+    if (!s1.paurasavaUnion) bad.push('পৌরসভা / ইউনিয়ন');
+    if (!s1.ward) bad.push('ওয়ার্ড');
+    if (!s1.postBn) bad.push('ডাকঘর (বাংলায়)');
+    if (!s1.postEn) bad.push('ডাকঘর (English)');
+    if (!s1.vilBn) bad.push('গ্রাম / পাড়া / মহল্লা');
+    if (!s1.vilEn) bad.push('গ্রাম / Area (English)');
+  }
   if (bad.length) { showFail(bad); note('⚠️ কিছু ঘর পূরণ করুন', 'warn'); return; }
   hideFail();
   // 2026-11-13: revisiting a finished step now validates first; the old
@@ -4971,6 +5116,7 @@ function directCtx() {
     paurasavaUnionId: s1.paurasavaUnionId, wardId: s1.wardId,
     postBn: s1.postBn, postEn: s1.postEn, vilBn: s1.vilBn, vilEn: s1.vilEn,
     houseBn: s1.houseBn, houseEn: s1.houseEn,
+    birthCityBn: s1.birthCityBn, birthCityEn: s1.birthCityEn,
   };
   const applicantNameEn = [s1.firstNameEn, s1.lastNameEn].filter(Boolean).join(' ');
   return {
@@ -5514,7 +5660,7 @@ function pvAddrTxt(a) {
   const t = pvJoin([a.division, a.district, a.cityCorpUpazila, a.paurasavaUnion, a.ward]);
   const rest = pvJoin([
     [a.postBn, a.postEn].filter(Boolean).join(' / '),
-    [a.vilBn, a.vilEn].filter(Boolean).join(' / '),
+    [a.vilBn || a.birthCityBn, a.vilEn || a.birthCityEn].filter(Boolean).join(' / '),
     [a.houseBn, a.houseEn].filter(Boolean).join(' / ')
   ]);
   return pvJoin([t, rest]);
@@ -5546,6 +5692,8 @@ function pvSheetHtml(editable, { contactInputsBelow = false } = {}) {
       sec('১। আবেদনের ধরন', 1) +
       r('ভিত্তি', s0.addressType === 'PERMANENT' ? 'স্থায়ী ঠিকানা' : 'জন্মস্থান') +
       r('দূতাবাস', s0.embassy ? 'হ্যাঁ (দূতাবাস/কনস্যুলেট)' : 'না') +
+      (s0.embassy && (s0.missionCountry || s0.missionCity || s0.missionOffice)
+        ? r('মিশন', [s0.missionOffice, s0.missionCity, s0.missionCountry].filter(Boolean).join(', ')) : '') +
       sec('২। নিবন্ধনাধীন ব্যক্তির তথ্য', 2) +
       r('নাম (বাংলায়)', nmBn) +
       r('নাম (English)', nmEn) +
@@ -6191,6 +6339,7 @@ function renderAuto() {
     '<div class="rcard' + (s0.addressType !== 'PERMANENT' ? ' sel' : '') + '" id="aBirth"><span class="rdot"></span><div><div class="rt">জন্মস্থান</div><div class="rs">জন্মস্থানের ভিত্তিতে আবেদন</div></div></div>' +
     '<div class="rcard' + (s0.addressType === 'PERMANENT' ? ' sel' : '') + '" id="aPerm"><span class="rdot"></span><div><div class="rt">স্থায়ী ঠিকানা</div><div class="rs">স্থায়ী ঠিকানার ভিত্তিতে আবেদন</div></div></div>' +
     '<label class="chk"><input type="checkbox" id="a_emb"' + (s0.embassy ? ' checked' : '') + '><span>বাংলাদেশ দূতাবাসে জন্ম নিবন্ধনের আবেদন (প্রযোজ্য হলে টিক দিন)</span></label>' +
+    missionFieldsHtml('a', s0) +
 
     '<div class="sec"><div class="sub-h"><span class="snum">২</span> নিবন্ধনাধীন ব্যক্তির পরিচিতি</div></div>' +
     '<div class="row2">' +
@@ -6217,6 +6366,7 @@ function renderAuto() {
       fldI('a_houseBn', 'বাসা ও সড়ক (বাংলা)', s1.houseBn) +
       fldI('a_houseEn', 'বাসা ও সড়ক (English)', s1.houseEn) +
     '</div>' +
+    birthCityFieldsHtml('a', s1, isForeignCountryClient(s1.country)) +
 
     '<div class="sec"><div class="sub-h"><span class="snum">৩</span> পিতামাতার তথ্য</div>' +
     '<p class="hint">২০১৩-এর আগে জন্ম হলে BRN ও তারিখ না দিলেও হবে — নাম অবশ্যই লাগবে।</p></div>' +
@@ -6255,6 +6405,10 @@ function renderAuto() {
   };
   $('aBirth').onclick = () => pick('BIRTHPLACE');
   $('aPerm').onclick = () => pick('PERMANENT');
+  bindMissionFields('a');
+  { const _ae = $('a_emb'); if (_ae) _ae.onchange = () => { const _ms = $('a_missionSec'); if (_ms) _ms.style.display = _ae.checked ? '' : 'none'; }; }
+  { const _ac = $('a_country'); if (_ac) _ac.oninput = () => applyForeignAutoUi(); }
+  applyForeignAutoUi();
   const toggle = () => {
     $('permSec').style.display = $('sp_same').checked ? 'none' : '';
     $('presSec').style.display = $('rp_same').checked ? 'none' : '';
@@ -6347,15 +6501,19 @@ function readPersonAuto(p) {
 }
 function collectAuto() {
   S.d = S.d || {};
-  S.d.s0 = { addressType: (S.d.s0 && S.d.s0.addressType) || 'BIRTHPLACE', embassy: !!(($('a_emb') || {}).checked) };
+  S.d.s0 = Object.assign({ addressType: (S.d.s0 && S.d.s0.addressType) || 'BIRTHPLACE', embassy: !!(($('a_emb') || {}).checked) }, readMissionFields('a', S.d.s0));
+  const _aCountry = ($('a_country').value || '').trim() || 'বাংলাদেশ';
+  const _aForeign = isForeignCountryClient(_aCountry); // #11: পুরনো BD ক্যাসকেড বিদেশি দেশের নিচে যাবে না
   S.d.s1 = {
     firstNameBn: ($('a_f_bn').value || '').trim(), lastNameBn: ($('a_l_bn').value || '').trim(),
     firstNameEn: ($('a_f_en').value || '').trim(), lastNameEn: ($('a_l_en').value || '').trim(),
     dob: readDobIso('a_dob'), thChild: $('a_child').value || '', gender: $('a_gender').value || '',
-    country: $('a_country').value || 'বাংলাদেশ',
-    division: ($('geo_division').value || '').trim(), district: ($('geo_district').value || '').trim(),
-    cityCorpUpazila: ($('geo_cityCorpUpazila').value || '').trim(), paurasavaUnion: ($('geo_paurasavaUnion').value || '').trim(),
-    ward: ($('geo_ward').value || '').trim(),
+    country: _aCountry,
+    division: _aForeign ? '' : ($('geo_division').value || '').trim(), district: _aForeign ? '' : ($('geo_district').value || '').trim(),
+    cityCorpUpazila: _aForeign ? '' : ($('geo_cityCorpUpazila').value || '').trim(), paurasavaUnion: _aForeign ? '' : ($('geo_paurasavaUnion').value || '').trim(),
+    ward: _aForeign ? '' : ($('geo_ward').value || '').trim(),
+    birthCityBn: $('a_birthCityBn') ? $('a_birthCityBn').value.trim() : '',
+    birthCityEn: $('a_birthCityEn') ? $('a_birthCityEn').value.trim() : '',
     postBn: ($('a_postBn').value || '').trim(), postEn: ($('a_postEn').value || '').trim(),
     vilBn: ($('a_vilBn').value || '').trim(), vilEn: ($('a_vilEn').value || '').trim(),
     houseBn: ($('a_houseBn').value || '').trim(), houseEn: ($('a_houseEn').value || '').trim()
@@ -6398,16 +6556,23 @@ function validateAuto() {
   if (!s1.dob) { bad.push('জন্ম তারিখ (DD/MM/YYYY)'); mark('a_dob'); }
   if (!s1.thChild) { bad.push('পিতা ও মাতার কততম সন্তান বেছে নিন'); mark('a_child'); }
   if (!s1.gender) { bad.push('লিঙ্গ বেছে নিন'); mark('a_gender'); }
-  if (!s1.division) { bad.push('বিভাগ'); mark('geo_division'); }
-  if (!s1.district) { bad.push('জেলা'); mark('geo_district'); }
-  // সাইটের নিয়ম: জন্মস্থান-ঠিকানায় সিটি কর্পোরেশন/উপজেলা, পৌরসভা/ইউনিয়ন ও ওয়ার্ড বাধ্যতামূলক
-  if (!s1.cityCorpUpazila) { bad.push('সিটি কর্পোরেশন / উপজেলা'); mark('geo_cityCorpUpazila'); }
-  if (!s1.paurasavaUnion) { bad.push('পৌরসভা / ইউনিয়ন'); mark('geo_paurasavaUnion'); }
-  if (!s1.ward) { bad.push('ওয়ার্ড'); mark('geo_ward'); }
-  if (!s1.postBn) { bad.push('ডাকঘর (বাংলায়)'); mark('a_postBn'); }
-  if (!s1.postEn) { bad.push('ডাকঘর (English)'); mark('a_postEn'); }
-  if (!s1.vilBn) { bad.push('গ্রাম / পাড়া / মহল্লা'); mark('a_vilBn'); }
-  if (!s1.vilEn) { bad.push('গ্রাম / Area (English)'); mark('a_vilEn'); }
+  if (isForeignCountryClient(s1.country)) {
+    // AUDIT #11: বিদেশে জন্ম — BD বিভাগ/ওয়ার্ড/ডাকঘর নয়, হুবহু দেশ + শহর
+    foreignBirthErrors(s1).forEach((e) => bad.push(e));
+    if (!(s1.vilBn || s1.birthCityBn)) mark('a_birthCityBn');
+    if (!(s1.vilEn || s1.birthCityEn)) mark('a_birthCityEn');
+  } else {
+    if (!s1.division) { bad.push('বিভাগ'); mark('geo_division'); }
+    if (!s1.district) { bad.push('জেলা'); mark('geo_district'); }
+    // সাইটের নিয়ম: জন্মস্থান-ঠিকানায় সিটি কর্পোরেশন/উপজেলা, পৌরসভা/ইউনিয়ন ও ওয়ার্ড বাধ্যতামূলক
+    if (!s1.cityCorpUpazila) { bad.push('সিটি কর্পোরেশন / উপজেলা'); mark('geo_cityCorpUpazila'); }
+    if (!s1.paurasavaUnion) { bad.push('পৌরসভা / ইউনিয়ন'); mark('geo_paurasavaUnion'); }
+    if (!s1.ward) { bad.push('ওয়ার্ড'); mark('geo_ward'); }
+    if (!s1.postBn) { bad.push('ডাকঘর (বাংলায়)'); mark('a_postBn'); }
+    if (!s1.postEn) { bad.push('ডাকঘর (English)'); mark('a_postEn'); }
+    if (!s1.vilBn) { bad.push('গ্রাম / পাড়া / মহল্লা'); mark('a_vilBn'); }
+    if (!s1.vilEn) { bad.push('গ্রাম / Area (English)'); mark('a_vilEn'); }
+  }
   const brnExempt = isParentBrnExemptClient(s1.dob);
   [['af', 'পিতা'], ['am', 'মাতা']].forEach(([p, who]) => {
     const o = p === 'af' ? s2.father : s2.mother;
@@ -6773,7 +6938,12 @@ function startSession() {
   // Name the session this tab was using (page memory only) so a
   // reconnect gets exactly that verified session back, not another.
   socket.emit('START_BDRIS_SESSION', { sessionId: S._botSessionId || null });
-  // READY না এলে আটকে থাকবে না — timeout-এ flag ছেড়ে দিই, পরের ensureReady আবার চেষ্টা করবে
+  armStartWatchdog();
+}
+function armStartWatchdog() {
+  // READY না এলে আটকে থাকবে না — timeout-এ flag ছেড়ে দিই, পরের ensureReady আবার চেষ্টা করবে।
+  // AUDIT #9: QUEUED খবর এলে আবার সাজাই — সারিতে জায়গা ধরা থাকা অবস্থায়
+  // "আবার চেষ্টা করুন" বলা মিথ্যা হতো; watchdog নীরবতা মাপে, মোট সময় নয়।
   clearTimeout(S._startT);
   S._startT = setTimeout(() => {
     if (!S.ready && S.starting) {
@@ -7486,6 +7656,16 @@ socket.on('BOT_STATUS', (d) => {
     clearTimeout(S._startT);
     busy(false);
     showBanner('warn', san(d.message || '⏳ অন্য একজন এখন আবেদন করছেন। কিছুক্ষণ পর আবার চেষ্টা করুন।'), () => { hideBanner(); });
+    return;
+  }
+  if (st === 'QUEUED') {
+    // AUDIT #9: capacity/page queue is VISIBLE with the real
+    // position (warn, never dropped info), the start watchdog is
+    // fed by the heartbeat, and a queued op's stuck guard measures
+    // silence — never a silent hang, never a false "try again".
+    note(san(d.message || '⏳ সারিতে আছেন — আসন খালি হলেই সংযোগ হবে।'), 'warn');
+    if (S.starting) armStartWatchdog();
+    if (S._opBusy) refreshOpWatchdog();
     return;
   }
   if (st === 'PROGRESS') {

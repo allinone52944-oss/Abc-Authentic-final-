@@ -34,6 +34,7 @@ const {
 } = require('../../../../shared/originalsDir');
 
 const { isCompleteForm1Pdf, storedForm1Size } = require('../../../../shared/form1Pdf');
+const { SessionLock } = require('../core/sessionLock');
 
 const SITE = 'https://bdris.gov.bd';
 
@@ -155,6 +156,12 @@ class OriginalFetcher {
     this.candCap = Math.max(4, parseInt(options.candCap || DEFAULT_CAND_CAP, 10));
     this.roundsPerWorker = Math.max(1, parseInt(options.roundsPerWorker || DEFAULT_ROUNDS_PER_WORKER, 10));
     this.jobTtlMs = Math.max(100, parseInt(options.jobTtlMs || DEFAULT_JOB_TTL_MS, 10));
+    // AUDIT #9: the background drain was serial, but foreground
+    // FETCH_ORIGINAL jobs for different acks opened Chromium contexts
+    // in parallel beside the form sessions. One print job at a time;
+    // the queue wait is outside the job timeout, and a job that
+    // outlives its caller's window still caches its PDF for retry.
+    this._jobLock = new SessionLock();
 
     this.jobs = new Map(); // appId -> { status, promise, result, startedAt, done }
     this.activeJobs = 0;
@@ -349,6 +356,20 @@ class OriginalFetcher {
 
   // ── v1 bug fix: job-level timeout — worker আটকে গেলেও job 'running'-এ থাকে না ──
   async _runWithTimeout(rec, job) {
+    const release = await this._jobLock.acquire('original-print', 'FETCH_ORIGINAL', { waitMs: 15 * 60 * 1000 });
+    if (!release) {
+      const e = new Error('Original PDF queue wait timed out');
+      e.code = 'JOB_TIMEOUT';
+      throw e;
+    }
+    try {
+      return await this._runJobTimed(rec, job);
+    } finally {
+      release();
+    }
+  }
+
+  async _runJobTimed(rec, job) {
     let timer;
     const timeoutP = new Promise((_, reject) => {
       timer = setTimeout(() => {
