@@ -42,7 +42,9 @@ function toStepAck(result, stamp) {
   const r = result || {};
   const failed = Array.isArray(r.failed) ? r.failed.slice() : [];
   if (r.ok === false && failed.length === 0) {
-    failed.push({ reason: r.message || r.error || 'EXECUTION_FAILED' });
+    failed.push({ reason: r.message || (r.error === 'TIMEOUT'
+      ? 'সরকারি সাইট সময়মতো উত্তর দেয়নি — আপনার তথ্য ও খসড়া অক্ষত আছে। কিছুক্ষণ পর আবার চেষ্টা করুন।'
+      : 'কাজটি শেষ করা যায়নি — আপনার তথ্য ও খসড়া অক্ষত আছে, আবার চেষ্টা করুন।') }); // #17: never a bare English code
   }
   return {
     ...opStamp(stamp && stamp.op, stamp && stamp.opId),

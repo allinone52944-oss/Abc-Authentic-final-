@@ -474,7 +474,8 @@ function directHasLetters(s) {
   return /[A-Za-z\u0980-\u09FF]/.test(String(s || ''));
 }
 function transitDirectName(s) {
-  const t = String(s || '').replace(/[^A-Za-z\u0980-\u09FF\u200C\u200D` ]/g, '').replace(/\s+/g, ' ').trim().replace(/`/g, '').trim();
+  // #16: hyphen -> space, never welded ('Abdul-Karim' -> 'Abdul Karim')
+  const t = String(s || '').replace(/[-\u2010-\u2015]/g, ' ').replace(/[^A-Za-z\u0980-\u09FF\u200C\u200D` ]/g, '').replace(/\s+/g, ' ').trim().replace(/`/g, '').trim();
   return directHasLetters(t) ? t : '';
 }
 const DIRECT_RELATION_MAP = {

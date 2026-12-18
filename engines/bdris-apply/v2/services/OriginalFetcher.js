@@ -35,6 +35,7 @@ const {
 
 const { isCompleteForm1Pdf, storedForm1Size } = require('../../../../shared/form1Pdf');
 const { SessionLock } = require('../core/sessionLock');
+const { scrubLogText, maskLogId } = require('../core/logScrub');
 
 const SITE = 'https://bdris.gov.bd';
 
@@ -51,7 +52,7 @@ const DEFAULT_JOB_TTL_MS = 30 * 60 * 1000;
 // সার্ভার step + label পাঠায়, ফ্রন্টএন্ড শুধু দেখায়।
 const STEP_LABELS = {
   'print-page': '🖨️ প্রিন্ট পেজ খুলছে…',
-  'captcha': '🔤 ক্যাপচা মিলছে…',
+  'captcha': '🔤 যাচাই চলছে…', // #17: engine-side step, plain customer wording
   'search': '🔍 রেকর্ড খোঁজা হচ্ছে…',
   'pdf': '📄 PDF বানানো হচ্ছে…',
 };
@@ -266,7 +267,7 @@ class OriginalFetcher {
             await this.ensureOriginal(rec);
           }
         } catch {
-          this.log('Original PDF background job failed', 'appId=' + key);
+          this.log('Original PDF background job failed', 'appId=' + maskLogId(key));
         } finally {
           if (!this.stopping) this.updatePending(key, false);
         }
@@ -280,7 +281,7 @@ class OriginalFetcher {
     try {
       (pending ? markOriginalPending : clearOriginalPending)(key, this.originalsDir);
     } catch {
-      this.log('Original PDF state write failed', 'appId=' + key);
+      this.log('Original PDF state write failed', 'appId=' + maskLogId(key));
     }
   }
 
@@ -332,7 +333,7 @@ class OriginalFetcher {
         const reason = code === 'JOB_TIMEOUT' ? 'JOB_TIMEOUT'
           : ['EACCES', 'EPERM', 'ENOSPC', 'EROFS'].includes(code) ? 'STORAGE_UNAVAILABLE'
           : 'FETCH_FAILED';
-        this.log('Original PDF failed', 'appId=' + key, reason);
+        this.log('Original PDF failed', 'appId=' + maskLogId(key), reason);
         const res = { ok: false, url: null, bytes: 0, err: reason };
         this._settleJob(key, job, 'failed', res);
         return job;
@@ -524,7 +525,7 @@ class OriginalFetcher {
             job.done = true;
             return { err: e.code };
           }
-          this.log('W' + wid, 'open-fail', String(e.message || e).split('\n')[0].slice(0, 80));
+          this.log('W' + wid, 'open-fail', scrubLogText(String(e.message || e).split('\n')[0], 80));
           await sleep(jitter(1200, 2500));
           continue;
         }
@@ -537,7 +538,7 @@ class OriginalFetcher {
         const gray = Buffer.from(cap.grayB64, 'base64');
         let cands = [];
         try { cands = this.solve2.candidatesFromGray(gray, cap.w, cap.h, this._templates(), { cap: this.candCap }).list; }
-        catch (e) { this.log('W' + wid, 'solve-err', String(e.message || e).slice(0, 100)); }
+        catch (e) { this.log('W' + wid, 'solve-err', scrubLogText(e.message || e, 100)); }
         if (!cands.length) cands = ['abc12'];
         const f = await this._runOp(page, 'fields', []);
         const base = { data: (f && f.data) || '', appId: rec.appId, date: rec.date, nameEn, mobileNo: rec.mobileNo, email: rec.email || '' };
@@ -624,7 +625,7 @@ class OriginalFetcher {
       }
       job.done = true;
       const reason = results.find(result => result?.err)?.err || 'FETCH_FAILED';
-      this.log('Original PDF unavailable', 'appId=' + rec.appId, reason, (Date.now() - t0) + 'ms');
+      this.log('Original PDF unavailable', 'appId=' + maskLogId(rec.appId), reason, (Date.now() - t0) + 'ms');
       return { ok: false, url: null, bytes: 0, err: reason, ms: Date.now() - t0 };
     } finally {
       this.activeJobs--;
