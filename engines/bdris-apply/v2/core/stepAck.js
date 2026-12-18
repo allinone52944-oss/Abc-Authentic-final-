@@ -44,6 +44,7 @@ function toStepAck(result) {
     code: r.code || (r.error === 'TIMEOUT' ? 'TIMEOUT' : undefined),
     relationBn: r.relationBn,
     verifyStatus: r.verifyStatus,
+    verifyState: r.verifyState,
     verifyReason: r.verifyReason,
     brnNote: r.brnNote,
   };
@@ -53,4 +54,27 @@ function shouldDropSession(result) {
   return !!(result && result.error === 'TIMEOUT');
 }
 
-module.exports = { toStepAck, shouldDropSession };
+/**
+ * Progress wire contract (2026-12-18): StepHandler emits PROGRESS
+ * as a string, or {message, parent?, verifyState?, reason?} when a
+ * per-parent verify outcome is known. The server socket boundary
+ * for step commands translates ONLY that event to
+ * BOT_STATUS {status:'PROGRESS', message, op?, parent?,
+ * verifyState?, reason?}; every other event/payload passes through
+ * untouched, so other listeners keep their exact shapes. Unknown
+ * meta keys are dropped, never forwarded blindly.
+ */
+function translateProgressEmit(emit, op) {
+  return (event, payload) => {
+    if (event !== 'PROGRESS') return emit(event, payload);
+    const p = (payload && typeof payload === 'object') ? payload : { message: payload };
+    const out = { status: 'PROGRESS', message: p.message == null ? '' : String(p.message) };
+    if (op) out.op = op;
+    if (p.parent === 'father' || p.parent === 'mother') out.parent = p.parent;
+    if (typeof p.verifyState === 'string' && p.verifyState) out.verifyState = p.verifyState;
+    if (p.reason !== undefined) out.reason = p.reason;
+    return emit('BOT_STATUS', out);
+  };
+}
+
+module.exports = { toStepAck, shouldDropSession, translateProgressEmit };

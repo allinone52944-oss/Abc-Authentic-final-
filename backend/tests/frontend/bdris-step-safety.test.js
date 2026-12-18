@@ -27,7 +27,8 @@ test('the 2013 parents step waits for verification and keeps the previous step a
     S: { d: form, _passedOps: { SUBMIT_S2: true }, verify: { father: true, mother: true }, verifyReason: {} },
     OPS: [{ op: 'SUBMIT_S0' }, { op: 'SUBMIT_S1' }, { op: 'SUBMIT_S2' }],
     collectStep3() {}, isParentBrnExemptClient: () => false, hideFail() {}, note() {},
-    stepChanged: () => true, payloadFor: () => payload, renderStep3: jest.fn(), autoSaveDraft: jest.fn(),
+    stepChanged: () => true, payloadFor: () => payload, els: () => [], s2InFlight: () => false,
+    beginParentVerifyUi: jest.fn(), autoSaveDraft: jest.fn(),
     goStep: jest.fn(), emitStep: jest.fn(),
   };
   vm.createContext(c);
@@ -36,7 +37,12 @@ test('the 2013 parents step waits for verification and keeps the previous step a
   expect(c.emitStep).toHaveBeenCalledWith('SUBMIT_S2', payload);
   expect(c.goStep).not.toHaveBeenCalled();
   expect(form.uiStep).toBe(3);
-  expect(c.S.verify).toEqual({ father: null, mother: null });
+  // NO-STOP (2026-12-18): no silent null reset + re-render — pending
+  // badges, the one-click lock and the visible progress line are set
+  // in place by beginParentVerifyUi (behaviour proven in
+  // engines/bdris-apply/v2/tests/parent-verify-no-stop-frontend.test.js).
+  expect(c.beginParentVerifyUi).toHaveBeenCalledTimes(1);
+  expect(c.autoSaveDraft).toHaveBeenCalledWith(3);
 });
 test('a failed draft save on pause does not claim it was saved', () => {
   const notes = []; let home = 0;

@@ -281,6 +281,15 @@ input.bad, select.bad{border-color:var(--status-danger); box-shadow:0 0 0 3px rg
 .livenote.warn{color:var(--status-warn); border-color:rgba(251,191,36,.4)}
 .livenote.err{color:var(--status-danger); border-color:rgba(251,113,133,.4)}
 .livenote.info{color:var(--status-info); border-color:rgba(125,211,252,.4)}
+/* PARENT-VERIFY NO-STOP: the running op's own line — separate from
+   .livenote so progress never clobbers a success/error note (and
+   note()'s silent-info filter can never swallow it). */
+.opprogress{display:none; align-items:center; gap:10px; margin-top:16px; padding:12px 15px;
+  border-radius:var(--r-lg); font-size:14px; border:1px solid rgba(125,211,252,.4);
+  background:var(--bg-page); color:var(--status-info)}
+.opprogress.on{display:flex}
+.opprogress .opmsg{flex:1; min-width:0; overflow-wrap:anywhere}
+.opprogress .optime{flex:none; font-size:12.5px; color:var(--text-muted); font-variant-numeric:tabular-nums}
 
 /* ── failbox ── */
 .failbox{display:none; margin-top:14px; border:1px solid rgba(251,113,133,.4); border-radius:var(--r-lg);
@@ -478,6 +487,7 @@ input.bad, select.bad{border-color:var(--status-danger); box-shadow:0 0 0 3px rg
     <div class="stepper hidden" id="stepper"></div>
     <div id="stepBody"></div>
     <div class="btnrow" id="btnRow"></div>
+    <div class="opprogress" id="opProgress" role="status" aria-live="polite"></div>
     <div class="livenote" id="liveNote"></div>
     <div class="failbox" id="failBox"></div>
   </main>
@@ -606,7 +616,7 @@ const $ = (id) => document.getElementById(id);
 const el = (sel) => document.querySelector(sel);
 const els = (sel) => Array.from(document.querySelectorAll(sel));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const cleanName = (s) => String(s || '').replace(/\./g, '').trim();
+const cleanName = (s) => String(s || '').replace(/\s+/g, ' ').trim(); // dot/backtick নামের অংশ — নিজের site কখনো মুছবে না
 const hasLetters = (s) => /[A-Za-z\u0980-\u09FF]/.test(String(s || ''));
 
 /* ═══════════ সেশন জাগিয়ে রাখা — ট্যাব খোলা মানে বট প্রস্তুত ═══════════
@@ -631,7 +641,7 @@ const S = {
   mode: null,        // 'auto' | 'manual'
   cur: null,         // manual current ui step
   ready: false, starting: false,
-  verify: { father: null, mother: null },   // null | true | false
+  verify: { father: null, mother: null },   // null | 'pending' | true | false | 'inconclusive' | 'skipped-*' (see normVerifyState)
   verifyReason: { father: null, mother: null }, // site reason text (verbatim) for failed attempts
   d: {},             // all collected data
   draftId: null,
@@ -879,6 +889,241 @@ function busy(on, msg, watchdogMs) {
   // filter. 'warn' (amber) is the waiting state; 'ok' would lie that the
   // work already succeeded. The watchdog's own late message is 'warn' too.
   if (on && msg) note(msg, 'warn');
+}
+/* ═══════════ PARENT-VERIFY NO-STOP (2026-12-18) ═══════════
+   Users come to apply easily; our own flow must never trap them at
+   parent verification. With real BRN+DOB given, the engine tries,
+   shows the HONEST result per parent (✔ only when truly verified),
+   and moves on when the site advanced — only a genuine site
+   rejection stops the step, with its real reason shown. This block
+   owns three pieces the old flow lacked:
+   (1) a VISIBLE progress line for the running op (note() drops info
+       messages by design, so PROGRESS used to be invisible);
+   (2) per-parent badges painted IN PLACE (stable ids, never a full
+       re-render that could wipe typed inputs);
+   (3) a Step-3 button lock owned by the SUBMIT_S2 op itself — NOT
+       busy(), whose 90s watchdog would re-open the buttons mid-op
+       on a slow-but-alive verify (the S2 budget is longer). The lock
+       is released by the ack (opFinish), by opAbort (which the
+       150s stuck guard, session loss and view aborts all route
+       through), and PROGRESS refreshes the stuck guard, so a live
+       op is never cut and a dead one never locks forever. OTP and
+       submit keep their existing busy() behaviour untouched. */
+function opProgressTimeText() {
+  const secs = Math.max(0, Math.floor((Date.now() - (S._opProg ? S._opProg.since : Date.now())) / 1000));
+  return String(secs).replace(/\d/g, x => '০১২৩৪৫৬৭৮৯'[+x]) + ' সেকেন্ড';
+}
+function opProgressShow(msg, op) {
+  const text = san(msg || 'প্রক্রিয়া চলছে…');
+  if (!S._opProg || (op && S._opProg.op && op !== S._opProg.op)) {
+    S._opProg = { op: op || S._waitingAck || null, msg: text, since: Date.now() };
+  } else { S._opProg.msg = text; if (op) S._opProg.op = op; }
+  const el = $('opProgress');
+  if (!el) return;
+  el.innerHTML = '<span class="opmsg">' + esc(S._opProg.msg) + '</span>' +
+    '<span class="optime" id="opProgressTime" aria-hidden="true">' + esc(opProgressTimeText()) + '</span>';
+  el.className = 'opprogress on';
+  if (!S._opProgT) {
+    // Elapsed only — the message node is rewritten on real progress,
+    // so the polite live region is not re-announced every second.
+    S._opProgT = setInterval(() => {
+      const t = $('opProgressTime');
+      if (t && S._opProg) t.textContent = opProgressTimeText();
+    }, 1000);
+  }
+}
+function opProgressClear(op) {
+  if (op && S._opProg && S._opProg.op && S._opProg.op !== op) return;
+  S._opProg = null;
+  if (S._opProgT) { clearInterval(S._opProgT); S._opProgT = null; }
+  const el = $('opProgress');
+  if (el) { el.className = 'opprogress'; el.innerHTML = ''; }
+}
+/* Verify values, one internal vocabulary:
+   true verified · false mismatch/missing · 'inconclusive'
+   (unreachable / no conclusive answer — the contract's null) ·
+   'pending' running · 'skipped-pre2013'/'skipped-family' · null not
+   attempted yet. Accepts the contract shapes: verifyStatus /
+   verifyState as {father,mother}, a single-parent PROGRESS
+   {parent, verifyState, reason}, booleans, state strings, or
+   {status|state|verified, reason} objects. Unknown values change
+   nothing — a badge is never guessed, and ✔ is only ever true. */
+function normVerifyState(v) {
+  if (v === undefined) return undefined;
+  if (v && typeof v === 'object') {
+    return normVerifyState('status' in v ? v.status : 'state' in v ? v.state : 'verified' in v ? v.verified : v.value);
+  }
+  if (v === true || v === 'verified' || v === 'ok' || v === 'success') return true;
+  if (v === false || ['mismatch', 'missing', 'failed', 'unverified', 'not-verified'].includes(v)) return false;
+  if (v === null || ['inconclusive', 'unreachable', 'unknown', 'error', 'timeout', 'duplicate', 'family-180'].includes(v)) return 'inconclusive';
+  if (['pending', 'running', 'checking', 'in-progress'].includes(v)) return 'pending';
+  if (v === 'skipped-pre2013' || v === 'skipped-family') return v;
+  return undefined;
+}
+function parentBadgeHtml(v, r) {
+  const reason = r ? '<div class="vreason">' + esc(r) + '</div>' : '';
+  if (v === true) return '<span class="vbadge ok">✔ যাচাই সফল</span>';
+  if (v === false) return '<span class="vbadge warn">✖ যাচাই মেলেনি</span>' + reason;
+  if (v === 'inconclusive') return '<span class="vbadge warn">⚠️ যাচাই নিশ্চিত হয়নি</span>' + reason;
+  if (v === 'pending') return '<span class="vbadge wait">⏳ যাচাই চলছে…</span>';
+  if (v === 'skipped-pre2013') return '<span class="vbadge warn">২০১৩-পূর্ব — প্রয়োজন নেই</span>';
+  if (v === 'skipped-family') return '<span class="vbadge warn">পরিবার — BRN ছাড়া এগোনো</span>';
+  return '<span class="vbadge wait">যাচাই বাকি</span>';
+}
+function paintParentBadges() {
+  ['father', 'mother'].forEach(p => {
+    const el = $(p + '_vbadge');
+    if (el) el.innerHTML = parentBadgeHtml(S.verify[p], S.verifyReason[p]);
+  });
+}
+function applyVerifyMeta(d) {
+  if (!d || typeof d !== 'object') return;
+  const set = (p, val, reason) => {
+    const n = normVerifyState(val);
+    if (n !== undefined) S.verify[p] = n;
+    const r = reason !== undefined ? reason : (val && typeof val === 'object' ? val.reason : undefined);
+    if (r !== undefined) S.verifyReason[p] = r || null;
+    if (n === true) S.verifyReason[p] = null;
+  };
+  // verifyStatus first, verifyState after — the richer field wins.
+  [d.verifyStatus, d.verifyState].forEach(src => {
+    if (src && typeof src === 'object') ['father', 'mother'].forEach(p => { if (p in src) set(p, src[p]); });
+  });
+  if (d.verifyReason && typeof d.verifyReason === 'object') {
+    ['father', 'mother'].forEach(p => { if (p in d.verifyReason) S.verifyReason[p] = d.verifyReason[p] || null; });
+  }
+  if (d.parent === 'father' || d.parent === 'mother') {
+    const single = ('verifyState' in d && (d.verifyState === null || typeof d.verifyState !== 'object')) ? d.verifyState
+      : ('verifyStatus' in d && (d.verifyStatus === null || typeof d.verifyStatus !== 'object')) ? d.verifyStatus : undefined;
+    if (single !== undefined) set(d.parent, single, d.reason);
+    else {
+      if (S.verify[d.parent] == null) S.verify[d.parent] = 'pending';
+      if (d.reason !== undefined && S.verify[d.parent] !== true) S.verifyReason[d.parent] = d.reason || null;
+    }
+  }
+  paintParentBadges();
+}
+/* The op ended (ack/abort) — a parent still 'pending' got no
+   conclusive answer. Say exactly that, never ✔, never pending
+   forever. */
+function settlePendingVerify() {
+  ['father', 'mother'].forEach(p => { if (S.verify[p] === 'pending') S.verify[p] = 'inconclusive'; });
+  paintParentBadges();
+}
+
+/* BDRIS Next itself may refuse parents (duplicate record, mismatch,
+   unreachable, timeout). That never traps the user in OUR flow:
+   with complete real parent data the draft carries an honest
+   sync-pending state, address/documents/preview are completed
+   locally, and the existing S4Prep replay retries BDRIS once per
+   deliberate code press. No fake advance/verified/OTP: official
+   code only comes from an otpSent ack after BDRIS really advances. */
+function parentDataComplete() {
+  if (!S.d || !S.d.s1 || isParentBrnExemptClient(S.d.s1.dob)) return false;
+  return ['father', 'mother'].every(k => {
+    const o = (S.d.s2 || {})[k] || {};
+    return /^\d{17}$/.test(o.brn || '') && !!o.dob && !!o.nameBn && !!o.nameEn;
+  });
+}
+function parentSyncPending() {
+  const x = S.d && S.d.bdrisSync;
+  return x && x.parents === 'pending' ? x : null;
+}
+const FAMILY_180_BN = 'BDRIS বলছে সন্তানদের বয়সের ব্যবধান অন্তত ১৮০ দিন হতে হবে (Difference of age among children needs to be at least 180 days)';
+function isFamily180Client(d, failed) {
+  const x = ((d && d.code) || '') + ' ' + ((d && (d.reason || d.message)) || '') + ' ' + (failed || []).map(y => y && y.reason).join(' ');
+  return /BDRIS_FAMILY_180_DAYS/.test(x) || (/difference of age/i.test(x) && /180/.test(x)) || /at least 180 days/i.test(x) || /১৮০ দিন হতে হবে/.test(x);
+}
+function syncReasonText(d, failed) {
+  if (isFamily180Client(d, failed)) return FAMILY_180_BN;
+  const replay = (failed || []).find(x => x && x.code === 'S4PREP_REPLAY_FAILED');
+  const raw = (replay && replay.reason) || (failed || []).map(x => x && x.reason).filter(Boolean).join(' | ')
+    || (d && (d.reason || d.message)) || 'BDRIS পিতামাতার ধাপ থেকে এগোতে দিচ্ছে না';
+  return san(String(raw).replace(/❌/g, '').replace(/\d{10,}/g, '••••')).slice(0, 500);
+}
+function markParentSyncBlocked(d, failed) {
+  if (!parentDataComplete() || !d) return false;
+  // Not a verify/sync obstacle: first-child eligibility and an
+  // applicant-DOB conflict keep their dedicated correction screens.
+  if (d.code === 'BDRIS_FIRST_CHILD_EXISTS') return false;
+  if (!isFamily180Client(d, failed) && (failed || []).some(x => x && x.field === 'আবেদনকারীর জন্ম তারিখ')) return false;
+  S.d.bdrisSync = { parents: 'pending', reason: syncReasonText(d, failed), code: isFamily180Client(d, failed) ? 'BDRIS_FAMILY_180_DAYS' : (d.code || ''), at: new Date().toISOString() };
+  if (S._passedOps) delete S._passedOps.SUBMIT_S2;
+  return true;
+}
+function clearParentSyncPending() {
+  if (S.d && S.d.bdrisSync) delete S.d.bdrisSync;
+}
+function parentSyncPendingHtml() {
+  const x = parentSyncPending();
+  if (!x) return '';
+  return '<p class="hint" id="bdrisSyncPending">ℹ️ <b>BDRIS sync বাকি</b> — ' + esc(x.reason || 'পিতামাতার ধাপ BDRIS-এ এখনো এগোয়নি') +
+    ' আপনার তথ্য অপরিবর্তিত আছে; বাকি তথ্য এখানে শেষ করুন, কোড পাঠানোর আগে ইঞ্জিন আবার BDRIS sync চেষ্টা করবে।</p>';
+}
+function continueOwnFlowAfterParentBlock(d, failed) {
+  if (!markParentSyncBlocked(d, failed)) return false;
+  dropSent('SUBMIT_S2');
+  opAbort(); busy(false);
+  S.d.uiStep = Math.max(S.d.uiStep || 0, 4);
+  autoSaveDraft(4);
+  goStep(4);
+  return true;
+}
+function advanceLocalIfParentPending(n) {
+  if (!parentSyncPending()) return false;
+  S.d.uiStep = Math.max(S.d.uiStep || 0, n);
+  if (n >= 6) S.d.docsDone = false; // local docs, never claimed uploaded
+  autoSaveDraft(n);
+  goStep(n);
+  return true;
+}
+function handleParentSyncPrepFailure(d, failed, retryFn) {
+  if (!parentSyncPending()) return false;
+  const reasons = (failed || []).map(x => x.reason || '').join(' ');
+  if (/মেয়াদ শেষ হয়নি|not expired/i.test(reasons) || isOtpCapReason(reasons)) {
+    clearParentSyncPending(); // contact was reached; existing OTP rules decide
+    return false;
+  }
+  S.d.bdrisSync.reason = syncReasonText(d, failed);
+  S.d.bdrisSync.at = new Date().toISOString();
+  dropSent('SUBMIT_S4_PREP');
+  opAbort(); busy(false); hideFail();
+  autoSaveDraft(6);
+  showBanner('warn', 'ℹ️ BDRIS sync এখনো বাকি — ' + esc(S.d.bdrisSync.reason) +
+    ' পূর্ণ খসড়া এখানেই আছে, কোনো কোড পাঠানো বা জমা হয়নি।', () => { hideBanner(); retryFn(); }, 'আবার sync চেষ্টা করুন');
+  return true;
+}
+function s2InFlight() {
+  return S._waitingAck === 'SUBMIT_S2' || (S._opQ || []).some(j => j.op === 'SUBMIT_S2');
+}
+function lockStep3() {
+  S._s2Locked = true;
+  els('#btnRow .btn').forEach(b => {
+    // Take ownership from busy(): its watchdog/busy(false) must not
+    // re-enable a button this op still holds.
+    delete b.dataset.was;
+    b.dataset.s2lock = '1';
+    b.disabled = true;
+  });
+}
+function unlockStep3() {
+  S._s2Locked = false;
+  els('#btnRow .btn').forEach(b => {
+    if (b.dataset.s2lock) { b.disabled = false; delete b.dataset.s2lock; }
+  });
+}
+function beginParentVerifyUi() {
+  S.verify.father = S.verify.mother = 'pending';
+  S.verifyReason.father = S.verifyReason.mother = null;
+  paintParentBadges();
+  lockStep3();
+  opProgressShow('পিতামাতার তথ্য যাচাই হচ্ছে…', 'SUBMIT_S2');
+}
+function handleOpProgress(d) {
+  // Alive: the stuck guard measures silence, not total op time.
+  if (S._opBusy || S._waitingAck) S._opStartedAt = Date.now();
+  applyVerifyMeta(d);
+  opProgressShow(d.message || 'প্রক্রিয়া চলছে…', d.op || S._waitingAck || null);
 }
 function showFail(list) {
   const f = $('failBox');
@@ -2056,7 +2301,8 @@ async function openDraft(draftId) {
     other: dr.other || {},
     docs: savedDocs.filter(x => x && x.base64).map(x => ({ ...x, docType: String(x.docType ?? '') })),
     docsSaved: savedDocs.filter(Boolean).length,
-    email: dr.email || '', phone: dr.phone || ''
+    email: dr.email || '', phone: dr.phone || '',
+    bdrisSync: dr.bdrisSync && dr.bdrisSync.parents === 'pending' ? dr.bdrisSync : undefined
   };
   draftWriteScope().version = Number.isSafeInteger(dr.writeVersion) ? dr.writeVersion : 0;
   resetSent(); // খসড়া চালু মানে চেইন শুরু থেকেই যাবে — ধাপ-রেকর্ড নতুন
@@ -2337,7 +2583,7 @@ function draftPayload(uiStep) {
     mode: S.mode, uiStep: uiStep != null ? uiStep : (S.d.uiStep || 0),
     s0: S.d.s0 || {}, s1: S.d.s1 || {}, s2: S.d.s2 || {}, s2b: S.d.s2b || {},
     relation: S.d.relation || '', other: S.d.other || {}, docs: docsMetaOf(S.d.docs),
-    email: S.d.email || '', phone: S.d.phone || ''
+    email: S.d.email || '', phone: S.d.phone || '', bdrisSync: S.d.bdrisSync || undefined
   };
 }
 const draftWrites = new WeakMap();
@@ -2701,6 +2947,9 @@ function pumpOpQ() {
   }
   S._inFlight = job;
   S._sentAny = true; // সেশনে অন্তত একটা ধাপ গেছে — fresh READY-র ব্যাখ্যায় দরকার
+  // NO-STOP: a queued parent verify that only now starts (an earlier
+  // op's ack cleared its line) shows itself again immediately.
+  if (job.op === 'SUBMIT_S2' && S._s2Locked) opProgressShow('পিতামাতার তথ্য যাচাই হচ্ছে…', 'SUBMIT_S2');
   // সাধারণত ২-৪ সেকেন্ডেই শেষ — এর বেশি লাগলে নরম ইঙ্গিত (এর আগে কিছুই দেখাবে না)
   clearTimeout(S._opSlowT);
   S._opSlowT = setTimeout(() => {
@@ -2708,9 +2957,15 @@ function pumpOpQ() {
   }, 3200);
 }
 function opFinish() {
+  const doneOp = S._waitingAck;
   S._opBusy = false;
   S._waitingAck = null;
   clearTimeout(S._opSlowT);
+  // NO-STOP: this op's progress line ends with its ack (the ack's own
+  // success/error UI takes over — never clobbered). The Step-3 lock
+  // opens only when SUBMIT_S2 is neither running nor still queued.
+  opProgressClear(doneOp);
+  if (S._s2Locked && !s2InFlight()) unlockStep3();
   if (S._slowShown && S.view !== 'done') { S._slowShown = false; noteOff(); }
   setTimeout(pumpOpQ, 80);
 }
@@ -2730,6 +2985,12 @@ function opAbort() {
   }
   S._opQ = []; S._opBusy = false; S._waitingAck = null; S._slowShown = false;
   clearTimeout(S._opSlowT); S._pumpWait = false; S._pumpSince = 0;
+  // NO-STOP: every abort path (stuck guard, session loss, failure,
+  // view change) ends the progress line, opens the Step-3 lock and
+  // settles a still-pending badge to honest 'inconclusive'.
+  opProgressClear();
+  if (S._s2Locked) unlockStep3();
+  settlePendingVerify();
 }
 // FAILQSAVE FIX: the single restore path for a held (never-emitted)
 // S4_PREP. Goes through emitStep, so it gets a fresh ctx and a normal
@@ -3530,13 +3791,10 @@ function renderStep3(firstChildConflict = false) {
   const brnExempt = isParentBrnExemptClient(S.d.s1.dob);
   const vf = S.verify.father, vm = S.verify.mother;
   const rf = S.verifyReason.father, rm = S.verifyReason.mother;
-  const badge = (v, r) => v === true ? '<span class="vbadge ok">✔ যাচাই সফল</span>' :
-    v === false ? '<span class="vbadge warn">✖ যাচাই হয়নি</span>' + (r ? '<div class="vreason">' + esc(r) + '</div>' : '') :
-    v === 'skipped-pre2013' ? '<span class="vbadge warn">২০১৩-পূর্ব — প্রয়োজন নেই</span>' :
-    v === 'skipped-family' ? '<span class="vbadge warn">পরিবার — BRN ছাড়া এগোনো</span>' :
-    '<span class="vbadge wait">যাচাই বাকি</span>';
+  // NO-STOP: stable badge ids — progress/ack paint the badge in
+  // place, never a re-render that could wipe typed inputs.
   const person = (p, o, v, r) => (
-    '<div class="addrwrap"><div class="ah"><span class="t">' + (p === 'father' ? 'পিতার তথ্য' : 'মাতার তথ্য') + '</span>' + badge(v, r) + '</div>' +
+    '<div class="addrwrap"><div class="ah"><span class="t">' + (p === 'father' ? 'পিতার তথ্য' : 'মাতার তথ্য') + '</span><span id="' + p + '_vbadge">' + parentBadgeHtml(v, r) + '</span></div>' +
     '<div class="row2">' +
       '<div class="fld"><label for="' + p + '_brn">জন্ম নিবন্ধন নম্বর (BRN) ' + (brnExempt ? '' : '<b>*</b>') + '</label><input type="text" id="' + p + '_brn" value="' + esc(o.brn || '') + '" placeholder="১৭ ডিজিটের নম্বর"></div>' +
       dobFieldHtml(p + '_dob', 'জন্ম তারিখ (খ্রিঃ)', o.dob, !brnExempt) +
@@ -3549,7 +3807,7 @@ function renderStep3(firstChildConflict = false) {
     '<div class="sec"><div class="sub-h"><span class="snum">৩</span> পিতামাতার তথ্য</div>' +
     (brnExempt
       ? '<p class="hint">২০১৩-এর আগে জন্ম — পিতামাতার জন্ম নিবন্ধন নম্বর না থাকলেও এগোনো যাবে (নাম অবশ্যই লাগবে)।</p>'
-      : '<p class="hint">পিতামাতা দুজনের ১৭ ডিজিটের জন্ম নিবন্ধন নম্বর ও জন্ম তারিখ দিন। দুজনের যাচাই সফল হলে পরের ধাপ খুলবে।</p>') +
+      : '<p class="hint">পিতামাতা দুজনের আসল ১৭ ডিজিটের জন্ম নিবন্ধন নম্বর ও জন্ম তারিখ দিন। ইঞ্জিন যাচাই করে পরের ধাপে এগিয়ে নেবে — যাচাইয়ের ফল নামের পাশের ব্যাজে দেখা যাবে, আর সরকারি সাইট কোনো তথ্য ফিরিয়ে দিলে আসল কারণ এখানেই দেখানো হবে।</p>') +
     '</div>' +
     (firstChildConflict
       ? '<div class="parent-conflict" id="firstChildConflict" role="alert" tabindex="-1" aria-labelledby="firstChildTitle">' +
@@ -3570,6 +3828,8 @@ function renderStep3(firstChildConflict = false) {
     { html: '💾 খসড়ায় রাখুন', cls: 'ghost', fn: () => { collectStep3(); saveDraft(3, (r) => { if (r && r.ok) note('✔ খসড়ায় রাখা হয়েছে', 'ok'); else note('⚠️ খসড়া সেভ হয়নি — সংযোগ ফিরলে আবার চাপুন', 'err'); }); } },
     { html: '← পূর্ববর্তী', cls: 'ghost', fn: () => { collectStep3(); if (S.draftId) saveDraft(2, () => {}); goStep(2); } }
   ]);
+  // Fresh buttons inherit a still-running verify's lock.
+  if (S._s2Locked) lockStep3();
 }
 function readPerson(p) {
   return {
@@ -3582,6 +3842,10 @@ function readPerson(p) {
 }
 function collectStep3() { S.d.s2 = { father: readPerson('father'), mother: readPerson('mother') }; }
 function submitStep3() {
+  // NO-STOP, one click: a verify already queued/running owns the
+  // step — a second press (even a synthetic one past the disabled
+  // buttons) sends no second op and touches nothing.
+  if (S._s2Locked) return;
   collectStep3();
   const brnExempt = isParentBrnExemptClient(S.d.s1.dob);
   const bad = [];
@@ -3596,22 +3860,27 @@ function submitStep3() {
   hideFail();
   if (!brnExempt) {
     const payload = payloadFor('SUBMIT_S2');
-    if (S._passedOps?.SUBMIT_S2 && !stepChanged('SUBMIT_S2', payload) && S.verify.father === true && S.verify.mother === true) {
+    // NO-STOP: the step passed when the site advanced with this
+    // exact payload — the verify OUTCOME never re-opens the gate.
+    // (Changed data still re-sends below: the site must hold what
+    // the user actually typed.)
+    if (S._passedOps?.SUBMIT_S2 && !stepChanged('SUBMIT_S2', payload)) {
       goStep(4);
       return;
     }
-    if (S._waitingAck === 'SUBMIT_S2' || S._opQ?.some(job => job.op === 'SUBMIT_S2')) return;
+    if (s2InFlight()) return;
     for (const { op } of OPS.slice(2)) {
       if (S._passedOps) delete S._passedOps[op];
       if (S._sentP) delete S._sentP[op];
     }
-    S.d.uiStep = 3;
-    S.verify.father = S.verify.mother = null;
-    S.verifyReason.father = S.verifyReason.mother = null;
-    renderStep3();
+    S.d.uiStep = parentSyncPending() ? Math.max(S.d.uiStep || 0, 3) : 3;
+    els('#stepBody .bad').forEach(e => e.classList.remove('bad'));
+    // Draft first, then the visible state (pending badges, locked
+    // buttons, progress line — in place, inputs untouched), then
+    // the one op. No invisible info note.
     autoSaveDraft(3);
+    beginParentVerifyUi();
     emitStep('SUBMIT_S2', payload);
-    note('পিতামাতার জন্ম নিবন্ধন যাচাই চলছে…', 'info');
     return;
   }
   const brnWarn = parentBrnWarnings();
@@ -3695,6 +3964,7 @@ function renderStep4() {
   );
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">৪</span> স্থায়ী ও বর্তমান ঠিকানা</div>' +
+    parentSyncPendingHtml() +
     '<p class="hint">ঠিকানা একই হলে টিক দিন — আলাদা হলে ঘরগুলো পূরণ করুন। “ঠিকানা বই” থেকে সংরক্ষিত ঠিকানা এক চাপে বসাতে পারবেন।</p></div>' +
     addressCopyChoice('sp', permCopy, 'জন্মস্থানের ঠিকানা ও স্থায়ী ঠিকানা একই', 'বই থেকে স্থায়ী ঠিকানা নিন') +
     '<div id="permSec"' + (permCopy ? ' style="display:none"' : '') + '>' +
@@ -3780,6 +4050,7 @@ function submitStep4() {
   if (!z.presCopy && z.pres) need(z.pres, 'বর্তমান');
   if (bad.length) { showFail(bad); note('⚠️ কিছু ঘর পূরণ করুন', 'warn'); return; }
   hideFail();
+  if (advanceLocalIfParentPending(5)) return;
   if ((S.d.uiStep || 0) >= 5) {
     if (stepChanged('SUBMIT_S2B', payloadFor('SUBMIT_S2B'))) { resendFrom('SUBMIT_S2B'); return; }
     goStep(5); return;
@@ -3882,6 +4153,7 @@ function renderStep5() {
     '<span class="rdot"></span><div><div class="rt">' + esc(r) + '</div></div></div>').join('');
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">৫</span> আবেদনকারীর পরিচয় ও ডকুমেন্ট</div>' +
+    parentSyncPendingHtml() +
     '<p class="hint">আবেদনকারী নিবন্ধনাধীন ব্যক্তির কে, তা বেছে নিন। তারপর দুই ধরনের কাগজের ছবি দিন — দুটোই জরুরি।</p></div>' +
     '<div class="relgrid">' + rels + '</div>' +
     (S._relDropped ? '<p class="hint" id="relNote">⚠️ সংরক্ষিত সম্পর্ক (' + esc(S._relDropped) + ') বসানো যায়নি — আবার বেছে নিন।</p>' : '') +
@@ -3931,6 +4203,7 @@ function submitStep5() {
     return;
   }
   hideFail();
+  if (advanceLocalIfParentPending(6)) return;
   // 2026-11-13: revisiting a finished step now validates first; the old
   // early return re-sent cleared required fields without any warning.
   if ((S.d.uiStep || 0) >= 6) {
@@ -3946,6 +4219,7 @@ function renderStep6() {
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">৬</span> আবেদন প্রিভিউ — জমার আগেই সব দেখে নিন</div>' +
     '<p class="hint">এটাই আপনার পূর্ণ আবেদন — কাগজপত্রসহ সব তথ্য এখান থেকেই মূল সাইটে যাবে। কোনো অংশে ভুল দেখলে সেই অংশের পাশের “✏️ ঠিক করুন” চাপলেই সরাসরি সেই ধাপে গিয়ে ঠিক করতে পারবেন। সব ঠিক থাকলে নিচের নম্বর মিলিয়ে “📲 কোড পাঠান” চাপুন — মোবাইলে আসা কোডটিই শেষ ধাপ।</p></div>' +
+    parentSyncPendingHtml() +
     pvSheetHtml(true, { contactInputsBelow: true }) +
     '<div class="sec"><div class="sub-h"><span class="snum">📞</span> যোগাযোগ — এই নম্বরেই কোড আসবে</div>' +
     '<p class="hint">নম্বরটি হাতে রাখুন — কোড এসে গেলে নিচের ঘরে বসাতে পারবেন। চাইলে এখান থেকেই খসড়ায় রেখে পরে ফিরে আসতে পারবেন।</p></div>' +
@@ -4605,7 +4879,7 @@ function sendOtp() {
   // (phased: send now, submit after the OTP) instead of bot
   // SUBMIT_S4_PREP. The direct path never renders 'sending'
   // before server proof (see directSend).
-  if (directHttpEnabled()) { directSend(); return; }
+  if (!parentSyncPending() && directHttpEnabled()) { directSend(); return; }
   // ALL-BUGS (a): NO OTP view before server proof — not even a
   // 'sending' view. The old code rendered the OTP view here and
   // the ack only flipped its hint, so a FAILED send (e.g. 400
@@ -4814,6 +5088,7 @@ function renderPreview(backFn, editable, { addressReview = false } = {}) {
       : editable
       ? '<p class="hint">তথ্য মিলিয়ে নিন। সব ঠিক থাকলে “কোড পাঠান” চাপুন। কোডটি এই পেজেই বসাতে পারবেন।</p></div>'
       : '<p class="hint">নিচের তথ্যগুলোই মূল জন্ম নিবন্ধন সাইটে যাবে। কিছু ভুল থাকলে “← তথ্য মিলিয়ে ফিরে যান” চেপে ঠিক করে আবার আসুন।</p></div>') +
+    (addressReview ? '' : parentSyncPendingHtml()) +
     pvSheetHtml(!!editable) +
     (editable ? '<div id="pvOtpSec"></div>' : '')
   );
@@ -5729,7 +6004,17 @@ function chainAck(d) {
   const o = c.ops[c.k] || {};
   const failed = Array.isArray(d.failed) ? d.failed : [];
   if (d.relationBn) S.d.relation = d.relationBn;
+  // NO-STOP: keep the honest verify result for the badges; the chain
+  // itself never gated on it (only a blocked/failed ack stops it).
+  applyVerifyMeta(d);
+  if (o.op === 'SUBMIT_S2') settlePendingVerify();
   if (d.blocked || failed.length) {
+    if (o.op === 'SUBMIT_S2' && markParentSyncBlocked(d, failed)) {
+      dropSent(o.op); S.chain = null; busy(false);
+      S.d.uiStep = 6; autoSaveDraft(6);
+      renderPreview(() => renderAuto(), true);
+      return;
+    }
     const p = $('pr' + c.k); if (p) p.className = 'prow err';
     if (o.op) dropSent(o.op); // ব্যর্থ ধাপ সাইটে যাওয়া গণ্য নয় — রিট্রাই আবার পাঠাবে
     showFail(failed.map(f => (f.field ? f.field + ' — ' : '') + (f.reason || 'সমস্যা হয়েছে')));
@@ -5741,6 +6026,7 @@ function chainAck(d) {
     return;
   }
   hideFail();
+  if (['SUBMIT_S2', 'SUBMIT_S2B', 'SUBMIT_S3_DOCS'].includes(o.op)) clearParentSyncPending();
   // Debug-2 (2026-10-26): uiStep is a SCREEN number (advanceAndSend
   // and manualStepAck both use the OPS step: S0 done -> screen 2,
   // S1 done -> screen 3), but the engine returns SITE-step numbers
@@ -5964,6 +6250,12 @@ function manualStepAck(d) {
   // ack এসেই গেছে মানে এই ধাপের কাজ শেষ — বাটন আবার চালু (S4_OTP সাবমিট বাদেঃ
   // সেটার সাফল্য DONE-ইভেন্টে গিয়ে ধরা পড়ে, ততক্ষণ ডাবল-চাপ আটকে রাখি)
   if (op !== 'SUBMIT_S4_OTP') busy(false);
+  // NO-STOP: the ack's verify result lands on the badges BEFORE any
+  // early return (session/resumable/failure), and a parent still
+  // pending when SUBMIT_S2 ends becomes honest 'inconclusive' —
+  // never pending forever, never a false ✔.
+  applyVerifyMeta(d);
+  if (op === 'SUBMIT_S2') settlePendingVerify();
   const failed = Array.isArray(d.failed) ? d.failed : [];
   if (d.relationBn) S.d.relation = d.relationBn;
   if (op === 'SUBMIT_S4_OTP' && d.code === 'TIMEOUT') {
@@ -5984,6 +6276,10 @@ function manualStepAck(d) {
     if (staleAck) { opAbort(); return; } // পুরনো ধাপ — নতুন সেশনে আর দরকার নেই
     // লকস্টেপ: নতুন সেশন মানেই বট নিজে পুরো চেইন চালাবে না — ইউজারের সেই ক্লিকের ধাপটিই
     // (এক চাপে) আবার পাঠানোর সুযোগ দিই; ব্যাকএন্ডের ensureAligned আগের ধাপগুলো নিজে সাজায়
+    if (op === 'SUBMIT_S2' && S.cur === 3 && $('father_brn')) {
+      collectStep3();
+      if (continueOwnFlowAfterParentBlock(d, failed)) return;
+    }
     opAbort();
     if (inlineAutoOtp && op === 'SUBMIT_S4_OTP') {
       S._otpSessionLive = false;
@@ -6009,23 +6305,15 @@ function manualStepAck(d) {
     if (rp) {
       note('🔄 সংযোগ নতুন — তথ্য আপনার হাতেই আছে', 'info');
       showBanner('warn', '⚠️ সংযোগ নতুন করে সাজানো দরকার — এক চাপে আগের ধাপটি আবার বসবে।', () => {
-        hideBanner(); note('⏳ আপনার ধাপটি আবার বসানো হচ্ছে…', 'info'); emitStep(op, rp);
+        hideBanner();
+        if (op === 'SUBMIT_S2' && S.cur === 3 && $('father_brn') && !isParentBrnExemptClient(S.d.s1?.dob)) beginParentVerifyUi();
+        emitStep(op, rp);
       }, 'আবার চেষ্টা করুন');
     }
     return;
   }
-  if (d.verifyStatus && typeof d.verifyStatus === 'object') {
-    if ('father' in d.verifyStatus) S.verify.father = d.verifyStatus.father;
-    if ('mother' in d.verifyStatus) S.verify.mother = d.verifyStatus.mother;
-  }
-  // PARENT-VERIFY (2026-10-31): the site's verbatim reason for a
-  // failed attempt travels with the status, so the step-3 badge
-  // shows WHY verification failed — never a bare pending badge
-  // after an attempt.
-  if (d.verifyReason && typeof d.verifyReason === 'object') {
-    if ('father' in d.verifyReason) S.verifyReason.father = d.verifyReason.father;
-    if ('mother' in d.verifyReason) S.verifyReason.mother = d.verifyReason.mother;
-  }
+  // Verify status + the site's verbatim reason (2026-10-31 rule)
+  // were applied to the badges at the top of this handler.
   // Parent-BRN site-rule note (2026-10-29, points 4+5): a BRN
   // withheld from the site form by the pre-2013 or family rule is
   // shown, never silent — the draft still holds the given BRN.
@@ -6041,6 +6329,11 @@ function manualStepAck(d) {
     // that have NOT passed keep their failure display.
     if (op && S._passedOps && S._passedOps[op]) { opAbort(); busy(false); return; }
     if (staleAck) { if (op) dropSent(op); return; } // পুরনো ধাপের ব্যর্থতা — মেরামত চলছে, নীরব থাকি
+    if (op === 'SUBMIT_S4_PREP' && handleParentSyncPrepFailure(d, failed, () => sendOtp())) return;
+    if (op === 'SUBMIT_S2' && S.cur === 3 && $('father_brn')) {
+      collectStep3();
+      if (continueOwnFlowAfterParentBlock(d, failed)) return;
+    }
     if (op === 'SUBMIT_S2' && d.code === 'BDRIS_FIRST_CHILD_EXISTS' && failed.length === 1 && S.cur === 3 && $('father_brn')) {
       collectStep3();
       dropSent(op);
@@ -6094,8 +6387,15 @@ function manualStepAck(d) {
     const _late = !!(_opStep && (S.d.uiStep || 0) >= _opStep);
     const _failLines = (_late ? ['আগের ধাপ (' + (OPS[_oi].label || op) + ') থেকে এসেছে — সেই ধাপে ফিরে ঠিক করুন'] : []).concat(failed.map(x => (x.field ? x.field + ' — ' : '') + (x.reason || 'সমস্যা হয়েছে'))).concat(_failDropped.map(o => opLabel(o) + ' — ব্যর্থতার কারণে পাঠানো যায়নি')).concat((_failSavedPrep && !_failWillRepump) ? ['কোড পাঠানো — ব্যর্থতার কারণে পাঠানো যায়নি'] : []).concat(_failHeldOtp ? ['কোড জমা ধরে রাখা হয়েছে — পরের সফল কোড-পাঠানোর পর স্বয়ংক্রিয়ভাবে জমা হবে'] : []);
     if (op === 'SUBMIT_S2' && S.cur === 3 && $('father_brn')) {
+      // NO-STOP: badges were painted in place — no re-render, so
+      // typed inputs and focus survive the failure. The real reason
+      // is above; the data stays here and in the draft, and the next
+      // path is one corrected press. (Auto-save is async, so the
+      // copy does not claim a confirmed save.)
       collectStep3();
-      renderStep3();
+      paintParentBadges();
+      autoSaveDraft(3);
+      _failLines.push('আপনার তথ্য হারায়নি — এই পর্দাতেই আছে। মিলিয়ে দেখে আবার “পরবর্তী” চাপুন।');
     }
     if (_failLines.length) showFail(_failLines);
     note('⚠️ ' + san(d.message || 'কিছু মিলছে না — ঠিক করে আবার চেষ্টা করুন'), 'warn');
@@ -6170,7 +6470,12 @@ function manualStepAck(d) {
     const rp = (op && op !== 'SUBMIT_S4_OTP') ? payloadFor(op) : null;
     if (rp) {
       showBanner('warn', '⚠️ ' + san(_firstReason || 'একটি ধাপে সমস্যা হয়েছে') + ' — ঠিক করে আবার চেষ্টা করুন।', () => {
-        hideBanner(); hideFail(); note('⏳ আবার পাঠানো হচ্ছে…', 'info'); emitStep(op, rp);
+        hideBanner(); hideFail();
+        // NO-STOP: a Step-3 retry goes through submitStep3, so it
+        // sends the CURRENT typed data with the same one-click lock
+        // and visible progress — never a stale payload, never silent.
+        if (op === 'SUBMIT_S2' && S.cur === 3 && $('father_brn') && !isParentBrnExemptClient(S.d.s1?.dob)) { submitStep3(); return; }
+        emitStep(op, rp);
       }, op === 'SUBMIT_S4_PREP' ? 'আবার কোড পাঠান' : 'আবার চেষ্টা করুন');
     }
     return;
@@ -6184,14 +6489,27 @@ function manualStepAck(d) {
   // covered.
   if (op === 'SUBMIT_S2' && !staleAck && S.cur === 3 && $('father_brn') && !isParentBrnExemptClient(S.d.s1?.dob)) {
     collectStep3();
-    if (d.verifyStatus?.father !== true || d.verifyStatus?.mother !== true || stepChanged(op, payloadFor(op))) {
+    // NO-STOP (2026-12-18): the old gate sent the user back unless
+    // BOTH parents verified true — a timeout, a missed toast or an
+    // unreachable verify became the same dead end despite real BRNs.
+    // That gate is gone: a successful ack means the site advanced,
+    // so the flow advances whatever the verify outcome (the badges
+    // keep the honest result). The ONE thing preserved is stale-data
+    // safety: if the user edited the form while the op ran, the site
+    // holds the OLD data, so advancing would file data the user no
+    // longer sees. Stay, say so plainly, keep the typed data — one
+    // press sends the current data. The old verify result belonged
+    // to the old data, so the badges reset instead of lying.
+    if (stepChanged(op, payloadFor(op))) {
       dropSent(op);
       S.verify.father = S.verify.mother = null;
       S.verifyReason.father = S.verifyReason.mother = null;
-      renderStep3();
-      showFail(['পিতামাতার বর্তমান তথ্য যাচাই নিশ্চিত হয়নি — আবার চেষ্টা করুন।']);
+      paintParentBadges();
+      autoSaveDraft(3);
+      showFail(['যাচাই চলাকালীন তথ্য বদলেছে — বর্তমান তথ্যটাই পাঠাতে আবার “পরবর্তী” চাপুন। আপনার তথ্য হারায়নি।']);
       return;
     }
+    clearParentSyncPending();
     (S._passedOps = S._passedOps || {})[op] = true;
     S.d.uiStep = Math.max(S.d.uiStep || 0, 4);
     autoSaveDraft(4);
@@ -6199,6 +6517,7 @@ function manualStepAck(d) {
     return;
   }
   if (op && !staleAck) { (S._passedOps = S._passedOps || {})[op] = true; }
+  if (['SUBMIT_S2', 'SUBMIT_S2B', 'SUBMIT_S3_DOCS'].includes(op) || (op === 'SUBMIT_S4_PREP' && d.otpSent === true)) clearParentSyncPending();
   // সফল ack → এই ধাপ সাইটে বসে গেছে: uiStep এগোই। ফলে পেছনে গিয়ে তথ্য না বদলে
   // “পরবর্তী” চাপলে সাইটে আবার পাঠানো হয় না — শুধু UI এগোয় (ডুপ্লিকেট নয়)।
   // (stale ack — নতুন সেশনের পুরনো উত্তর — গণনায় ধরা হয় না)
@@ -6311,6 +6630,8 @@ socket.on('STEP_CHANGE_ACK', (d) => {
   if (S.view === 'flow') { manualStepAck(d); return; }
   // অন্য ভিউ (done/home/status): ack এসে পৌঁছালে op-অবস্থা অবশ্যই ছেড়ে দিই —
   // নইলে _opBusy/_waitingAck আটকে থেকে পরের ক্লিকগুলো চিরতরে “এক মুহূর্ত পরে” বলে ফিরে যায়
+  applyVerifyMeta(d);
+  if (S._waitingAck === 'SUBMIT_S2') settlePendingVerify();
   opFinish();
 });
 /* OPQUEUE-LOST-SEND FIX (2026-10-28): fresh-READY রিসেটে সারি চুপচাপ
@@ -6489,7 +6810,15 @@ socket.on('BOT_STATUS', (d) => {
     showBanner('warn', san(d.message || '⏳ অন্য একজন এখন আবেদন করছেন। কিছুক্ষণ পর আবার চেষ্টা করুন।'), () => { hideBanner(); });
     return;
   }
-  if (st === 'PROGRESS' || st === 'OTP_WAITING') {
+  if (st === 'PROGRESS') {
+    // NO-STOP: progress is VISIBLE on its own line (note() drops info
+    // by design — that silent mode stays for everything else), it
+    // refreshes the stuck guard, and its parent meta paints the
+    // badge in place. OTP_WAITING keeps its old behaviour below.
+    handleOpProgress(d);
+    return;
+  }
+  if (st === 'OTP_WAITING') {
     const lv = ['ok', 'warn', 'err', 'info'].includes(d.level) ? d.level : 'info';
     note(san(d.message || 'প্রক্রিয়া চলছে…'), lv);
     return;
@@ -6622,7 +6951,9 @@ socket.on('BOT_STATUS', (d) => {
       // Now the banner itself carries both (escaped — showBanner
       // injects raw HTML), via the existing opLabel() step names.
       showBanner('err', '⚠️ ' + esc(opLabel(diedOp)) + ' — ' + esc(san(msg)), () => {
-        hideBanner(); note('⏳ আবার পাঠানো হচ্ছে…', 'info'); emitStep(diedOp, payloadFor(diedOp));
+        hideBanner();
+        if (diedOp === 'SUBMIT_S2' && S.cur === 3 && $('father_brn') && !isParentBrnExemptClient(S.d.s1?.dob)) { submitStep3(); return; }
+        emitStep(diedOp, payloadFor(diedOp));
       }, 'আবার চেষ্টা করুন');
     }
     return;

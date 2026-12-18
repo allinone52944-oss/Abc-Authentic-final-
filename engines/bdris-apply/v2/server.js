@@ -143,7 +143,7 @@ function draftFilingIdentity(data) {
 }
 const { SessionManager } = require('./core/SessionManager');
 const { CommandExecutor } = require('./core/CommandExecutor');
-const { toStepAck, shouldDropSession } = require('./core/stepAck');
+const { toStepAck, shouldDropSession, translateProgressEmit } = require('./core/stepAck');
 const { BdrisNavigator } = require('./services/BdrisNavigator');
 const { AddressService } = require('./services/AddressService');
 const { StepHandler, verifyChargeToken, _setConsumedTokensFile } = require('./services/StepHandler');
@@ -560,7 +560,8 @@ class BdrisEngineV2 {
           }
           const nav = new BdrisNavigator(session.page);
           const handler = new StepHandler(nav, {
-            emit: (ev, msg) => ctx.emit(ev, msg),
+            // Socket boundary: PROGRESS -> BOT_STATUS PROGRESS (op-tagged)
+            emit: translateProgressEmit((ev, msg) => ctx.emit(ev, msg), cmdName),
             saveOriginalRecord: (ack, rec) => this.originalFetcher?.saveAndQueue(ack, rec),
             userId: ctx.socket?.abcUser?.id || null,
             // D6: handlers were stateless across steps (new instance
@@ -736,7 +737,7 @@ class BdrisEngineV2 {
           // submitS4Prep is possible here too.
           const plan = buildPlaywrightFallbackPlan(data || {}, session);
           const handler = new StepHandler(nav, {
-            emit: (ev, msg) => ctx.emit(ev, msg),
+            emit: translateProgressEmit((ev, msg) => ctx.emit(ev, msg), 'SUBMIT_HTTP_CHAIN'),
             saveOriginalRecord: (ack, rec) => this.originalFetcher?.saveAndQueue(ack, rec),
             userId,
             ...plan.handlerOptions,
