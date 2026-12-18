@@ -773,7 +773,7 @@ function otherPersonSection() {
   const o = S.d.other || {};
   const show = isOtherRelation(S.d.relation);
   return '<div id="otherSec" class="sec"' + (show ? '' : ' style="display:none"') + '><div class="sub-h"><span class="snum">👤</span> আবেদনকারীর তথ্য (অন্যান্য / অভিভাবক)</div>' +
-    '<p class="hint">সম্পর্ক অন্যান্য বা অভিভাবক হলে মূল সাইট এই ব্যক্তির জন্ম নিবন্ধন নম্বর, জন্ম তারিখ ও English নাম চায় — তিনটিই বাধ্যতামূলক।</p>' +
+    '<p class="hint">সম্পর্ক অন্যান্য বা অভিভাবক হলে মূল সাইট এই ব্যক্তির জন্ম নিবন্ধন নম্বর, জন্ম তারিখ ও English নাম চায় — তিনটিই বাধ্যতামূলক। নাম হুবহু লিখুন: এক-শব্দের নাম একবারই চলবে; মূল সাইট নামে ডট/চিহ্ন নেয় না বলে সাইটে চিহ্ন-ছাড়া রূপটাই যাবে, আপনার লেখা নাম খসড়ায় হুবহু থাকবে।</p>' +
     '<div class="row2">' +
     '<div class="fld"><label for="other_brn">জন্ম নিবন্ধন নম্বর (BRN) <b>*</b></label><input type="text" id="other_brn" value="' + esc(o.brn || '') + '" placeholder="১৭ ডিজিটের নম্বর"></div>' +
     dobFieldHtml('other_dob', 'জন্ম তারিখ (খ্রিঃ)', o.dob || '', true) +
@@ -801,7 +801,11 @@ function otherPersonErrors() {
   const digits = normalizeBrnField(o.brn);
   if (!/^\d{17}$/.test(digits)) errs.push({ msg: 'অন্য ব্যক্তির জন্ম নিবন্ধন নম্বর (১৭ ডিজিট)', id: 'other_brn' });
   if (!o.dob) errs.push({ msg: 'অন্য ব্যক্তির জন্ম তারিখ (DD/MM/YYYY)', id: 'other_dob' });
-  if (!o.en || o.en.trim().length < 2) errs.push({ msg: 'অন্য ব্যক্তির নাম (English)', id: 'other_en' });
+  // Marks-only ('..', '``') passed the old length check and died
+  // at the site; a name needs letters. Single word is fine, dot/
+  // cinno stay exactly as typed in the draft; the site gets the mark-free form it accepts.
+  const enLetters = String(o.en || '').replace(/[^A-Za-z\u0980-\u09FF ]/g, '').replace(/\s+/g, ' ').trim();
+  if (enLetters.length < 2) errs.push({ msg: 'অন্য ব্যক্তির নাম (English) — পুরো নামটি লিখুন; এক-শব্দের নাম চলবে', id: 'other_en' });
   return errs;
 }
 const DOC_TYPES = [
@@ -2783,7 +2787,7 @@ function freshData(mode) {
     mode: mode, uiStep: 0,
     s0: { addressType: 'BIRTHPLACE', embassy: false },
     s1: { country: 'বাংলাদেশ' }, s2: { father: {}, mother: {} }, s2b: {},
-    relation: '', docs: [], email: '', phone: ''
+    relation: '', other: {}, docs: [], email: '', phone: ''
   };
 }
 function startManual() {
@@ -2975,19 +2979,32 @@ function autoSaveDraft(uiStep) {
    ব্যবহারকারী পিছনে গিয়ে তথ্য বদলে আবার “পরবর্তী” চাপলে কেবল সেই এক ধাপই আবার
    যায় (resendFrom) — ব্যাকএন্ড নিজে সাইটকে সঠিক ধাপে ফিরিয়ে নেয়, বট কখনো
    নিজে নিজে পুরো চেইন চালায় না (১০০% লকস্টেপ)। */
-/* Partial hash of a doc's base64 (first + last 4k chars, djb2) — the
-   signature must distinguish same name/type with DIFFERENT content
-   without comparing (or storing in the signature) the full base64. */
+/* FULL-content hash of a doc's base64 (audit item 10; the old
+   name is kept for its callers). First+last 4k missed a same-name,
+   same-size file changed only in the middle, so the changed file
+   was never re-uploaded. Two cheap accumulators over every char;
+   the signature itself still stores no content. */
 function docsPartialHash(b64) {
   const s = String(b64 || '');
-  const sample = s.slice(0, 4096) + '|' + s.slice(-4096);
-  let h = 5381;
-  for (let i = 0; i < sample.length; i++) h = (((h << 5) + h) + sample.charCodeAt(i)) >>> 0;
-  return h.toString(36);
+  let h1 = 5381, h2 = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = (((h1 << 5) + h1) + c) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x01000193) >>> 0;
+  }
+  return h1.toString(36) + '-' + h2.toString(36);
 }
 function docsMetaSig(payload) {
   const docs = (payload && payload.docs) || [];
-  return JSON.stringify({ rel: (payload && payload.relation) || '', d: docs.map(x => [x && x.name, x && x.docType, Math.round((String(x && x.base64 || '').length * 3) / 4), docsPartialHash(x && x.base64)]) });
+  const rel = (payload && payload.relation) || '';
+  // GUARDIAN/OTHERS (audit item 8): the other person is part of
+  // this step. Without it, editing their BRN/DOB/name after the
+  // step had been sent changed nothing in the signature, so the
+  // correction was never re-sent to the site.
+  const o = ['অভিভাবক', 'অন্যান্য', 'GUARDIAN', 'OTHER', 'OTHERS'].includes(rel)
+    ? ((payload && payload.other) || {}) : {};
+  return JSON.stringify({ rel, other: [o.brn || '', o.dob || '', o.en || ''],
+    d: docs.map(x => [x && x.name, x && x.docType, x && x.mimeType, Math.round((String(x && x.base64 || '').length * 3) / 4), docsPartialHash(x && x.base64)]) });
 }
 /* Documents-return recovery (2026-10-26, permanent fix): the old banner
    sent the user to step 5 and asked them to re-add documents, but the
@@ -4420,13 +4437,137 @@ function submitStep4() {
 }
 
 /* ═══════════ step 5: ডকুমেন্ট (ধরন ৪০ ও ৪১) ═══════════ */
-function fileToDoc(f) {
+/* ── DOC UPLOAD (audit item 10, 2026-12-18) ──
+   The site takes JPG/PNG, each at most 2MB (bot step and the
+   direct client's UPLOAD_MIME_TYPES agree; no code anywhere
+   shows a PDF being accepted). The old picker hard-rejected
+   every phone photo over 2MB and left the type to a dropdown
+   after the fact. Now: labelled 40/41 slots decide the type by
+   the user's own click, a JPG/PNG already within the limit goes
+   through byte-for-byte, a bigger one (or a WebP/HEIC this
+   browser can decode) is re-encoded on a canvas, legibility
+   first, only until it fits, and anything that truly cannot be
+   read gets a clear Bengali reason with the way out. The bytes
+   (magic), not the claimed mime/name, decide what a file is. */
+const DOC_MAX_BYTES = 2 * 1024 * 1024;
+function docMagicKindClient(bytes) {
+  const b = bytes || [];
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpeg';
+  if (b.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => b[i] === v)) return 'png';
+  const head = Array.from(b.slice(0, 16)).map(c => String.fromCharCode(c)).join('');
+  if (head.startsWith('%PDF')) return 'pdf';
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return 'webp';
+  if (head.slice(4, 8) === 'ftyp' && /heic|heix|hevc|hevx|mif1|mif2|msf1|heif/.test(head.slice(8, 16))) return 'heic';
+  return '';
+}
+function docFileKind(file, magic) {
+  if (magic) return magic;
+  const t = String((file && file.type) || '').toLowerCase();
+  const n = String((file && file.name) || '').toLowerCase();
+  if (t === 'application/pdf' || n.endsWith('.pdf')) return 'pdf';
+  if (/heic|heif/.test(t) || /\.(heic|heif)$/.test(n)) return 'heic';
+  if (t === 'image/webp' || n.endsWith('.webp')) return 'webp';
+  if (t.startsWith('image/') || /\.(jpe?g|png|gif|bmp|avif)$/.test(n)) return 'image';
+  return 'other';
+}
+/* Legibility-first encode ladder: full size (capped at 2600px on
+   the long side — a document photo stays easily readable there)
+   at high quality first, then smaller/softer only as needed.
+   Never upscales, aspect always kept. */
+function docEncodeAttempts(w, h) {
+  const steps = [[2600, .90], [2600, .84], [2200, .84], [2200, .78], [1800, .80], [1800, .73],
+    [1500, .76], [1500, .68], [1200, .72], [1200, .63], [1000, .66], [850, .60]];
+  const long = Math.max(w, h) || 1;
+  const seen = new Set(), out = [];
+  for (const [cap, quality] of steps) {
+    const k = Math.min(1, cap / long);
+    const width = Math.max(1, Math.round(w * k)), height = Math.max(1, Math.round(h * k));
+    const key = width + 'x' + height + '@' + quality;
+    if (seen.has(key)) continue;
+    seen.add(key); out.push({ width, height, quality });
+  }
+  return out;
+}
+function docJpegName(name) {
+  return (String(name || 'document').replace(/\.[A-Za-z0-9]{2,5}$/, '') || 'document') + '.jpg';
+}
+function blobToDoc(blob, name, mimeType, docType) {
   return new Promise((res) => {
     const rd = new FileReader();
-    rd.onload = () => res({ name: f.name, mimeType: f.type || 'image/jpeg', base64: b64Of(rd.result), docType: '' });
+    rd.onload = () => res({ name, mimeType, base64: b64Of(rd.result), docType });
     rd.onerror = () => res(null);
-    rd.readAsDataURL(f);
+    rd.readAsDataURL(blob);
   });
+}
+async function decodeDocImage(file) {
+  if (typeof createImageBitmap === 'function') {
+    try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* fall through */ }
+    try { return await createImageBitmap(file); } catch { /* fall through */ }
+  }
+  return new Promise((res) => {
+    const url = URL.createObjectURL(file);
+    const im = new Image();
+    im.onload = () => { URL.revokeObjectURL(url); res(im); };
+    im.onerror = () => { URL.revokeObjectURL(url); res(null); };
+    im.src = url;
+  });
+}
+function docCanvasJpeg(src, width, height, quality) {
+  return new Promise((res) => {
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = width; cv.height = height;
+      const cx = cv.getContext('2d');
+      cx.fillStyle = '#fff'; cx.fillRect(0, 0, width, height); // PNG transparency -> paper white
+      cx.drawImage(src, 0, 0, width, height);
+      cv.toBlob(b => res(b || null), 'image/jpeg', quality);
+    } catch { res(null); }
+  });
+}
+/* One chosen file -> { doc, note } or { error } (Bengali, with the
+   way out). slotType is the labelled slot the user clicked. */
+async function prepareDocFile(file, slotType) {
+  const docType = ['40', '41'].includes(slotType) ? slotType : '';
+  const name = String((file && file.name) || 'ফাইল');
+  if (!file || !file.size) return { error: '“' + name + '” খালি ফাইল — কাগজের ছবি আবার বেছে নিন' };
+  if (file.size > 32 * 1024 * 1024) return { error: '“' + name + '” অনেক বড় (৩২ MB-এর বেশি) — ফোনের সাধারণ ক্যামেরায় তোলা ছবি দিন' };
+  let magic = '';
+  try { magic = docMagicKindClient(new Uint8Array(await file.slice(0, 16).arrayBuffer())); } catch { magic = ''; }
+  const kind = docFileKind(file, magic);
+  if (kind === 'pdf') return { error: '“' + name + '” — মূল সাইট কাগজ হিসেবে PDF নেয় না, শুধু JPG/PNG ছবি নেয়। PDF-এর পাতার স্ক্রিনশট বা ফটো তুলে সেই ছবি যোগ করুন' };
+  if (kind === 'other') return { error: '“' + name + '” ছবি নয় — কাগজের JPG/PNG ছবি যোগ করুন' };
+  if ((kind === 'jpeg' || kind === 'png') && file.size <= DOC_MAX_BYTES) {
+    // Already what the site takes: original bytes, untouched.
+    const doc = await blobToDoc(file, name, kind === 'png' ? 'image/png' : 'image/jpeg', docType);
+    return doc ? { doc, note: '' } : { error: '“' + name + '” পড়া যায়নি — আবার চেষ্টা করুন' };
+  }
+  const src = await decodeDocImage(file).catch(() => null);
+  const w = src && (src.naturalWidth || src.width), h = src && (src.naturalHeight || src.height);
+  if (!src || !w || !h) {
+    return { error: kind === 'heic'
+      ? '“' + name + '” iPhone-এর HEIC ছবি — এই ব্রাউজার সেটি খুলতে পারে না। ফোনের Settings → Camera → Formats → Most Compatible করে আবার তুলুন, অথবা ছবিটি JPG করে যোগ করুন'
+      : '“' + name + '” এই ব্রাউজারে খোলা যায়নি — কাগজের JPG/PNG ছবি যোগ করুন' };
+  }
+  try {
+    for (const a of docEncodeAttempts(w, h)) {
+      const blob = await docCanvasJpeg(src, a.width, a.height, a.quality);
+      if (blob && blob.size && blob.size <= DOC_MAX_BYTES) {
+        const doc = await blobToDoc(blob, docJpegName(name), 'image/jpeg', docType);
+        if (!doc) break;
+        return { doc, note: (kind === 'webp' || kind === 'heic' || kind === 'image')
+          ? '“' + name + '” JPG করে যোগ করা হয়েছে'
+          : '“' + name + '” বড় ছিল — পড়া-যায় এমন রেখেই ছোট করে যোগ করা হয়েছে' };
+      }
+    }
+  } finally { if (src.close) try { src.close(); } catch { /* done */ } }
+  return { error: '“' + name + '” ছোট করেও ২ MB-এর মধ্যে আনা যায়নি — কাগজের আরেকটি পরিষ্কার ছবি তুলে যোগ করুন' };
+}
+function docPickerHtml() {
+  return '<div class="mt8">' + DOC_TYPES.map(t =>
+    '<button class="btn ghost" data-doc-slot="' + t.v + '" style="margin:0 8px 8px 0">➕ ধরন ' +
+    (t.v === '40' ? '৪০' : '৪১') + ' — ' + esc(t.t) + '</button>').join('') +
+    '<input type="file" id="docFile" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" multiple style="display:none">' +
+    '<p class="hint">যে ধরনের কাগজ, সেই বাটন চেপে ছবি দিন — ধরন নিজে থেকে অনুমান করা হয় না। বড় ছবি পড়া-যায় এমন রেখে নিজে থেকেই ছোট হবে; PDF মূল সাইট নেয় না, পাতার ছবি দিন।</p></div>';
 }
 function docTypeStatus() {
   const docs = S.d.docs || [];
@@ -4438,7 +4579,7 @@ function renderDocRows() {
   const docs = S.d.docs || [];
   if (!docs.length) {
     box.innerHTML = '<div class="draft-card"><div class="di">🖼️</div><div><div class="dt">এখনো কোনো কাগজ যোগ করা হয়নি</div>' +
-      '<div class="ds">নিচের “ছবি যোগ করুন” চেপে ফোন/কম্পিউটার থেকে ছবি বেছে নিন (JPG/PNG, প্রতিটি সর্বোচ্চ ২ MB)।</div></div></div>';
+      '<div class="ds">নিচে ধরন ৪০ ও ৪১-এর আলাদা বাটন চেপে ছবি বেছে নিন। বড় ছবি নিজে থেকেই ছোট হবে; PDF চলবে না।</div></div></div>';
   } else {
     box.innerHTML = docs.map((d, i) => '<div class="docrow">' +
       (d.base64 ? '<img class="dthumb" data-full="' + i + '" src="data:' + esc(d.mimeType || 'image/jpeg') + ';base64,' + d.base64 + '" alt="">' : '<span class="dthumb" style="display:flex;align-items:center;justify-content:center;font-size:20px">🖼️</span>') +
@@ -4464,38 +4605,40 @@ function renderDocRows() {
 }
 function bindDocumentPicker(afterUpload) {
   const input = $('docFile');
-  const addButton = $('addDoc');
+  const slotButtons = els('[data-doc-slot]');
   let reading = false;
-  addButton.onclick = () => input.click();
+  let slotType = '';
+  // Labelled slots (audit item 10): the type is the slot the user
+  // clicked, never the upload order and never a default. The row
+  // dropdown stays, so a mis-click can still be corrected.
+  slotButtons.forEach(b => b.onclick = () => { slotType = b.dataset.docSlot || ''; input.click(); });
   input.onchange = async () => {
     const files = Array.from(input.files || []);
     input.value = '';
     if (!files.length) return;
     if (reading) { note('⏳ আগের ছবি যোগ হচ্ছে — একটু অপেক্ষা করুন', 'warn'); return; }
-
     const form = S.d;
     const pickerIsCurrent = () => S.d === form && $('docFile') === input;
     reading = true;
-    addButton.disabled = true;
+    slotButtons.forEach(b => { b.disabled = true; });
     busy(true, '⏳ ছবি যোগ হচ্ছে…');
-    let uploadWarning = false;
+    const errors = [], notes = [];
     try {
       for (const file of files) {
-        if (form.docs.length >= 6) { uploadWarning = true; note('সর্বোচ্চ ৬টি কাগজ দেওয়া যাবে', 'warn'); break; }
-        const isImage = /^image\/(?:jpe?g|pjpeg|png)$/i.test(file.type) || (!file.type && /\.(jpe?g|png)$/i.test(file.name));
-        if (!isImage) { uploadWarning = true; note('শুধু JPG/PNG ছবি চলবে — ' + file.name, 'warn'); continue; }
-        if (file.size > 2 * 1024 * 1024) { uploadWarning = true; note('“' + file.name + '” ২MB-এর বেশি — ছোট করে আবার দিন', 'warn'); continue; }
-        const doc = await fileToDoc(file);
+        if (form.docs.length >= 6) { errors.push('সর্বোচ্চ ৬টি কাগজ দেওয়া যাবে'); break; }
+        const r = await prepareDocFile(file, slotType);
         if (!pickerIsCurrent()) return;
-        if (!doc) { uploadWarning = true; note('“' + file.name + '” পড়া যায়নি — আবার চেষ্টা করুন', 'warn'); continue; }
-        form.docs.push(doc);
+        if (r.error) { errors.push(r.error); continue; }
+        form.docs.push(r.doc);
+        if (r.note) notes.push(r.note);
       }
       renderDocRows();
       afterUpload?.();
-      if (!uploadWarning) noteOff();
+      if (errors.length) { showFail(errors); note('⚠️ কিছু ছবি যোগ করা যায়নি — নিচে কারণ দেখুন', 'warn'); }
+      else { hideFail(); if (notes.length) note('✔ ' + notes.join(' '), 'ok'); else noteOff(); }
     } finally {
       reading = false;
-      addButton.disabled = false;
+      slotButtons.forEach(b => { b.disabled = false; });
       if (pickerIsCurrent()) busy(false);
     }
   };
@@ -4522,8 +4665,7 @@ function renderStep5() {
     '<div class="sec"><div class="sub-h"><span class="snum">📎</span> কাগজপত্র</div>' +
     '<div id="docTypes" class="hint"></div></div>' +
     '<div id="docRows"></div>' +
-    '<div class="mt8"><button class="btn ghost" id="addDoc">➕ ছবি যোগ করুন</button>' +
-    '<input type="file" id="docFile" accept="image/jpeg,image/png,.jpg,.jpeg,.png" multiple style="display:none"></div>'
+    docPickerHtml()
   );
   renderDocRows();
   els('.rcard.rsm').forEach(c => c.onclick = () => {
@@ -5436,7 +5578,7 @@ function pvSheetHtml(editable, { contactInputsBelow = false } = {}) {
           r('আবেদনকারীর জন্ম তারিখ', other.dob)
         : '') +
       (docs.length
-        ? docs.map((d) => r('কাগজ — ধরন ' + (d.docType === '41' ? '৪১' : '৪০'), d.name || '')).join('') +
+        ? docs.map((d) => r(d.docType === '41' ? 'কাগজ — ধরন ৪১' : d.docType === '40' ? 'কাগজ — ধরন ৪০' : 'কাগজ — ধরন বাছা হয়নি', d.name || '')).join('') +
           (docs.some((d) => d && d.base64)
             ? '<div class="pvdocs">' + docs.map((d, i) => (d && d.base64)
               ? '<img class="pvdoc" src="data:' + esc(d.mimeType || 'image/jpeg') + ';base64,' + d.base64 + '" alt="কাগজ ' + (i + 1) + '" title="' + esc(d.name || ('কাগজ ' + (i + 1))) + '">'
@@ -6091,14 +6233,13 @@ function renderAuto() {
       '<div class="row2">' + addrTextInputs('rp', z.pres || {}) + '</div></div></div>' +
 
     '<div class="sec"><div class="sub-h"><span class="snum">৫</span> আবেদনকারী ও কাগজপত্র</div>' +
-    '<p class="hint">আবেদনকারী কে তা বেছে নিন। তারপর দুই ধরনের কাগজের ছবি দিন (JPG/PNG, প্রতিটি সর্বোচ্চ ২ MB)।</p></div>' +
+    '<p class="hint">আবেদনকারী কে তা বেছে নিন। তারপর ধরন ৪০ ও ৪১-এর আলাদা বাটনে কাগজের ছবি দিন — বড় ছবি নিজে থেকেই ছোট হবে, PDF চলবে না।</p></div>' +
     '<div class="relgrid" id="relGrid">' + (() => { const st = relationRenderState(S.d.relation); S.d.relation = st.value; S._relDropped = st.dropped; return relationCardsHtml(); })() + '</div>' +
     '<div id="relNoteWrap">' + relationNoteHtml() + '</div>' +
     otherPersonSection() +
     '<div id="docTypes" class="hint"></div>' +
     '<div id="docRows"></div>' +
-    '<div class="mt8"><button class="btn ghost" id="addDoc">➕ ছবি যোগ করুন</button>' +
-    '<input type="file" id="docFile" accept="image/jpeg,image/png,.jpg,.jpeg,.png" multiple style="display:none"></div>' +
+    docPickerHtml() +
 
     '<div class="sec"><div class="sub-h"><span class="snum">📞</span> যোগাযোগ (OTP এখানেই আসবে)</div></div>' +
     '<div class="row2">' +

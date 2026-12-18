@@ -458,7 +458,7 @@ describe('A4 S3 upload not confirmed', () => {
   it('a no-collapse upload fails S3 with a distinct reason and is not retried', async () => {
     const page = makeStepPage({ step: 'docs', collapseNever: true });
     const h = makeHandler(page, { applicantDob: '1980-01-01' });
-    const tiny = Buffer.from('x').toString('base64');
+    const tiny = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 120]).toString('base64');
     const out = await h.submitS3({
       relation: 'নিজ',
       docs: [

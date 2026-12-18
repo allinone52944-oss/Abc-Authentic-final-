@@ -151,7 +151,7 @@ describe('several rows: newest row and its own Start', () => {
     const h = handler(page);
     h._waitVisible = async () => ({ anchor: true });
     h._clickNextAndWait = async () => ({ ok: true });
-    const b64 = Buffer.from('fixture').toString('base64');
+    const b64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('fixture')]).toString('base64');
     const out = await h.submitS3({ docs: [
       { name: 'a.jpg', mimeType: 'image/jpeg', base64: b64, docType: '40' },
       { name: 'b.jpg', mimeType: 'image/jpeg', base64: b64, docType: '41' },

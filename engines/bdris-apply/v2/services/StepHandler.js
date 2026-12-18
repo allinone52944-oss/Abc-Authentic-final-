@@ -285,6 +285,70 @@ function transitName(s) {
   return cleanName(s).replace(/[`\.]/g, '').replace(/\s+/g, ' ').trim();
 }
 function hasNameMarks(s) { return /[`\.]/.test(String(s || '')); }
+// ── GUARDIAN/OTHERS NAME (audit item 8, 2026-12-18) ──
+// The own form already collects the other person (BRN + DOB +
+// English name, the only fields the site block has — no Bangla
+// name exists in code or on the site), and _fillOthersPerson
+// types the mark-free transit form the site accepts (the exact
+// typed name stays in the draft/preview). What was missing: the S4 probe
+// autofix refilled an empty #applicantName with the SUBJECT's
+// name even for a guardian/other filing — the wrong person.
+// One field, one full name: a single-word name goes once, never
+// split or doubled; marks-only has no letters and is no name.
+function isOtherPersonRelation(v) {
+  return ['GUARDIAN', 'OTHER', 'OTHERS'].includes(relationSiteValue(v));
+}
+function applicantNameTransit(data = {}) {
+  if (isOtherPersonRelation(data.relation)) {
+    return transitName((data.other || (data.s3 && data.s3.other) || {}).en);
+  }
+  const s1 = data.s1 || {};
+  return [s1.firstNameEn, s1.lastNameEn].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
+}
+// ── DOC UPLOAD VALIDATION (audit item 10, 2026-12-18) ──
+// BDRIS evidence in code is JPG/PNG only, both paths (this bot
+// step and http/client.js UPLOAD_MIME_TYPES); nothing anywhere
+// shows the site accepting a PDF, so a PDF is never uploaded
+// blind. The old check trusted the claimed mime/name: any
+// image/* (HEIC/WebP an old draft or another client carried)
+// passed unreadable, and a missing docType silently became 40
+// (type by default, not by the user's labelled slot). Now the
+// BYTES decide: real JPEG/PNG signature, explicit 40/41, and
+// the 2MB site limit — mime/extension are normalised to the
+// bytes so a PNG named .jpg still uploads as what it is. A
+// rejection names the file and the real reason in Bengali; no
+// document is substituted, converted here, or re-typed.
+const DOC_MAX_BYTES = 2 * 1024 * 1024;
+function docMagicKind(buf) {
+  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf || []);
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpeg';
+  if (b.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => b[i] === v)) return 'png';
+  const head = b.slice(0, 16).toString('latin1');
+  if (head.startsWith('%PDF')) return 'pdf';
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return 'webp';
+  if (head.slice(4, 8) === 'ftyp' && /heic|heix|hevc|hevx|mif1|mif2|msf1|heif/.test(head.slice(8, 16))) return 'heic';
+  return '';
+}
+function validateDocUpload(d) {
+  const name = String((d && d.name) || 'ফাইল');
+  const docType = String((d && d.docType) ?? '');
+  if (!['40', '41'].includes(docType)) {
+    return { ok: false, reason: `${name} — কাগজের ধরন (৪০ বা ৪১) বাছা হয়নি; ধরন অনুমান করে আপলোড করা হয়নি, ডকুমেন্ট ধাপে ধরন বেছে আবার চেষ্টা করুন` };
+  }
+  let buf;
+  try { buf = Buffer.from(String((d && d.base64) || ''), 'base64'); } catch { buf = Buffer.alloc(0); }
+  if (!buf.length) return { ok: false, reason: `${name} — ছবির তথ্য নেই; ছবিটি আবার যোগ করুন` };
+  if (buf.length > DOC_MAX_BYTES) {
+    return { ok: false, reason: `${name} — ২ MB-এর বেশি; ডকুমেন্ট ধাপে ছবিটি আবার যোগ করুন (যোগ করার সময়ই পড়া-যায় এমন রেখে ছোট করা হবে)` };
+  }
+  const kind = docMagicKind(buf);
+  if (kind === 'pdf') return { ok: false, reason: `${name} — মূল সাইট কাগজ হিসেবে PDF নেয় না, শুধু JPG/PNG ছবি নেয়; PDF-এর পাতার ছবি (স্ক্রিনশট/ফটো) যোগ করুন` };
+  if (kind === 'heic' || kind === 'webp') return { ok: false, reason: `${name} — এই ছবির ধরন (${kind.toUpperCase()}) মূল সাইট পড়তে পারে না; ডকুমেন্ট ধাপে ছবিটি আবার যোগ করুন (যোগ করার সময় JPG করা হবে, না হলে ফোনের ক্যামেরা সেটিংসে JPG/Most Compatible করে আবার তুলুন)` };
+  if (kind !== 'jpeg' && kind !== 'png') return { ok: false, reason: `${name} — আসল JPG/PNG ছবি নয়; কাগজের পরিষ্কার JPG/PNG ছবি আবার যোগ করুন` };
+  const ext = kind === 'png' ? '.png' : '.jpg';
+  const base = name.replace(/\.[A-Za-z0-9]{2,5}$/, '') || 'document';
+  return { ok: true, doc: { ...d, docType, mimeType: kind === 'png' ? 'image/png' : 'image/jpeg', name: base + ext } };
+}
 function isoToBdFormat(iso) {
   if (!iso) return '';
   const [y, m, d] = iso.split('-');
@@ -1877,6 +1941,10 @@ class StepHandler {
     const brn = normalizeBrn(other.brn);
     const dobBd = isoToBdFormat(other.dob);
     const enName = transitName(other.en);
+    // Marks-only / one-letter transit is no usable name (the site
+    // field needs 2+ characters): never doubled or invented to
+    // pass — named here, draft intact, the user corrects the form.
+    if (enName.length < 2) return { ok: false, field: who, reason: `${who}-এর নাম (English) ঠিক নেই — শুধু চিহ্ন বা এক অক্ষরে নাম হয় না; ফর্মে পুরো নামটি লিখুন (এক-শব্দের নাম চলবে, ডট/চিহ্নসহই লিখুন), তারপর আবার চেষ্টা করুন` };
     const r1 = await this._typeInto([found.brn], brn, `${who}-এর BRN`, { required: true });
     if (!r1.ok) return r1;
     const r2 = await this._typeMaskedDate([found.dob], dobBd, `${who}-এর জন্ম তারিখ`);
@@ -2658,14 +2726,14 @@ class StepHandler {
     // ডকুমেন্ট — শুধু image (jpg/jpeg/png), প্রতিটি ≤2MB, কমপক্ষে ১টি বাধ্যতামূলক
     const docs = (Array.isArray(data.docs) ? data.docs : []).filter(d => typeof d?.base64 === 'string' && d.base64.length);
     const bad = [];
-    const good = docs.filter(d => {
-      const mt = (d.mimeType || '').toLowerCase();
-      const isImg = mt.startsWith('image/') || /\.(jpe?g|png)$/i.test(d.name || '');
-      const size = Buffer.byteLength(d.base64, 'base64');
-      if (!isImg) { bad.push(`${d.name || 'ফাইল'} — শুধু JPG/PNG চলবে`); return false; }
-      if (size > 2 * 1024 * 1024) { bad.push(`${d.name || 'ফাইল'} — 2MB-এর বেশি`); return false; }
-      return true;
-    });
+    // DOC UPLOAD (audit item 10): bytes + explicit slot type decide
+    // (validateDocUpload) — never the claimed mime, never a
+    // default 40 for an untyped file.
+    const good = [];
+    for (const d of docs) {
+      const v = validateDocUpload(d);
+      if (v.ok) good.push(v.doc); else bad.push(v.reason);
+    }
     bad.forEach(b => failed.push({ field: 'ডকুমেন্ট', reason: b }));
     if (good.length === 0) {
       this.progress('❌ ডকুমেন্ট ছাড়া BDRIS এগোতে দেবে না। ছবি যোগ করে আবার চেষ্টা করুন।');
@@ -2759,7 +2827,7 @@ class StepHandler {
         return 'ok';
       };
       for (const d of good) {
-        const wantType = d.docType === '41' ? '41' : '40';
+        const wantType = d.docType; // validated explicit 40/41 — never a default
         try {
           let r = await attemptUpload(d, wantType);
           if (r === 'no-row') { // রি-রেন্ডার টাইমিং — একবার পুনঃচেষ্টা
@@ -2864,7 +2932,7 @@ class StepHandler {
           }));
           if (missing.length) this.progress('🔄 BDRIS বলছে প্রয়োজনীয় কাগজ সাইটে নেই — থাকা কাগজই আবার পাঠানো হচ্ছে…');
           for (const t of missing) {
-            const d = good.find((x) => (x.docType === '41' ? '41' : '40') === t);
+            const d = good.find((x) => x.docType === t);
             if (!d) continue;
             try {
               let r = await attemptUpload(d, t);
@@ -3285,8 +3353,9 @@ class StepHandler {
       console.log('S4-PRE-PROBE:', this._scrubSiteReason(JSON.stringify(p)));
       if (p.valid === false) {
         console.log('S4-PROBE-BLOCKED:', this._scrubSiteReason(JSON.stringify(p)));
-        const s1 = fd.s1 || {};
-        const nmFallback = [s1.firstNameEn, s1.lastNameEn].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
+        // GUARDIAN/OTHERS (audit item 8): an empty applicant name
+        // is refilled with the FILER's name, never the subject's.
+        const nmFallback = applicantNameTransit(data);
         // RELATION-EXACT (audit item 3): the probe autofix re-seats
         // ONLY the chosen relation (it travels with S4Prep); the old
         // SELF/FATHER/vis[0] pick here could re-declare the father
@@ -5546,4 +5615,4 @@ class StepHandler {
   }
 }
 
-module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };
+module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS, isOtherPersonRelation, applicantNameTransit, docMagicKind, validateDocUpload, DOC_MAX_BYTES };

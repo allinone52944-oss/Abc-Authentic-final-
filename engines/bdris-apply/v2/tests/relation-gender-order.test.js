@@ -85,7 +85,7 @@ function makeHandler(state) {
   return h;
 }
 const docs = () => {
-  const b64 = Buffer.from('fixture-image').toString('base64');
+  const b64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('fixture-image')]).toString('base64');
   return [
     { name: 'a.jpg', mimeType: 'image/jpeg', base64: b64, docType: '40' },
     { name: 'b.jpg', mimeType: 'image/jpeg', base64: b64, docType: '41' },
