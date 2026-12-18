@@ -37,6 +37,7 @@ test('COMPLETED emits before screenshot/PDF capture completes', async () => {
   const prevSecret = process.env.JWT_SECRET;
   process.env.JWT_SECRET = 'test-secret-all-bugs-c';
   const events = [];
+  let submitted = false; // submit-honesty: success is FRESH (after the click), never pre-click stale
   try {
     const page = {
       // Success detection: selector appears at once.
@@ -48,11 +49,11 @@ test('COMPLETED emits before screenshot/PDF capture completes', async () => {
         const src = String((fn && fn.toString()) || '');
         // clickSubmit's success probe (the only evaluate carrying
         // the toast check) reports visible success.
-        if (src.includes('jq-toast-single')) return { succ: true, errs: [] };
+        if (src.includes('jq-toast-single')) return { succ: submitted, succTexts: submitted ? ['আবেদন নম্বর: 123456789'] : [], errs: [] };
         // Stubbed typing: exact code read-back (2026-12-18).
         if (src.includes('#otp')) return '123456';
         // Ack-text / live-number probes read the success banner.
-        return src.includes('const body') ? '123456789' : 'আবেদন নম্বর: 123456789';
+        return src.includes('const body') ? (submitted ? '123456789' : '') : 'আবেদন নম্বর: 123456789';
       },
     };
     const h = new StepHandler({ page }, {
@@ -66,7 +67,7 @@ test('COMPLETED emits before screenshot/PDF capture completes', async () => {
     h._ensureOtpStep = async () => ({ ok: true });
     h._typeInto = async () => ({ ok: true });
     h._waitVisible = async () => ({ el: true });
-    h._robustClick = async () => {};
+    h._robustClick = async () => { submitted = true; };
 
     const tok = validChargeToken('u1', 'test-secret-all-bugs-c', 'imm-completed-1');
     let settled = false;

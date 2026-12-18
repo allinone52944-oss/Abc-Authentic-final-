@@ -556,7 +556,7 @@ class BdrisEngineV2 {
       // refreshes on every PROGRESS event, so a long replay does not
       // trip the 75s frontend op guard while the engine is working.
       ['SUBMIT_S4_PREP', 'submitS4Prep', 300000],
-      ['SUBMIT_S4_OTP', 'submitS4', 120000],
+      ['SUBMIT_S4_OTP', 'submitS4', 180000], // submit-honesty: 50s outcome poll (+confirm extension/number poll/attachments) must finish inside the op, not race out as TIMEOUT,
     ];
 
     for (const [cmdName, methodName, timeoutMs] of stepCommands) {
