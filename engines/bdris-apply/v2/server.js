@@ -858,7 +858,13 @@ class BdrisEngineV2 {
       // evaluate() keep the old behaviour (cannot verify).
       const verifyReusedSession = async (sid) => {
         const sess = sid ? this.sessionManager.get(sid) : null;
-        if (!sess?.page || typeof sess.page.evaluate !== 'function') return true;
+        // SESSION-FRESH (audit item 5): a session GONE from the map
+        // (expired / dropped) or with no page is dead, never
+        // "verified" — the old true here reported a stale closure
+        // id READY. A closed real page fails evaluate below.
+        if (!sess) return false;
+        if (!sess.page) { await this.sessionManager.destroy(sid).catch(() => {}); return false; }
+        if (typeof sess.page.evaluate !== 'function') return true;
         try {
           const nav = new BdrisNavigator(sess.page);
           const state = await nav.getPageState();
@@ -873,14 +879,40 @@ class BdrisEngineV2 {
 
       // Legacy: START_BDRIS_SESSION (frontend page-load-এ emit করে)
       // v1-এর মতো BOT_STATUS/READY পাঠাতে হবে, নইলে frontend "প্রস্তুত হচ্ছে"-তে আটকে থাকে
-      socket.on('START_BDRIS_SESSION', async () => {
+      socket.on('START_BDRIS_SESSION', async (data = {}) => {
         try {
           socket.emit('BOT_STATUS', { status: 'LOADING', message: '⏳ সংযোগ প্রস্তুত হচ্ছে...' });
+          // SESSION-FRESH (audit item 5): fresh means a TRULY new
+          // page was created here — nothing else. The old
+          // unconditional fresh:true made a 2-second network
+          // reconnect (same verified session, bot page untouched
+          // at its step) reset the UI to step 1, kill a live OTP
+          // screen and replay everything. READY now carries the
+          // session id; the client preserves its screen only when
+          // that id matches the session it was already using.
+          let fresh = false;
           // Session তৈরি বা reuse (INIT_SESSION-এর logic)
           if (sessionId && !(await verifyReusedSession(sessionId))) sessionId = null;
           let sid = sessionId;
           if (!sid) {
-            if (userId) {
+            // The reconnecting client names the session it was on:
+            // prefer exactly that one (owned by this user, active,
+            // in-time, page verified) over any other same-user
+            // session findByUser might return first. A claimed id
+            // that is dead/foreign is simply ignored — never trusted.
+            const claimedId = data && typeof data.sessionId === 'string' ? data.sessionId : null;
+            if (claimedId && userId) {
+              const claimed = this.sessionManager.get(claimedId);
+              const inTime = !this.sessionManager.sessionTimeoutMs ||
+                Date.now() - claimed?.lastActivity <= this.sessionManager.sessionTimeoutMs;
+              if (claimed && String(claimed.userId) === String(userId) &&
+                  claimed.state === 'ACTIVE' && inTime &&
+                  await verifyReusedSession(claimedId)) {
+                sid = claimedId;
+                this.sessionManager.touch(sid);
+              }
+            }
+            if (!sid && userId) {
               const existing = this.sessionManager.findByUser(userId);
               if (existing) {
                 if (await verifyReusedSession(existing.id)) {
@@ -892,6 +924,7 @@ class BdrisEngineV2 {
               }
             }
             if (!sid) {
+              fresh = true; // genuinely new page/session — the ONLY fresh
               const sess = await this.sessionManager.create(userId, { socketId: socket.id });
               sid = sess.id;
               const nav = new BdrisNavigator(sess.page);
@@ -911,8 +944,8 @@ class BdrisEngineV2 {
             }
             sessionId = sid;
           }
-          socket.emit('BOT_STATUS', { status: 'READY', message: '✅ BDRIS সেশন প্রস্তুত।', fresh: true });
-          socket.emit('SESSION_READY', { sessionId: sid });
+          socket.emit('BOT_STATUS', { status: 'READY', message: '✅ BDRIS সেশন প্রস্তুত।', fresh, reused: !fresh, sessionId: sid });
+          socket.emit('SESSION_READY', { sessionId: sid, fresh, reused: !fresh });
         } catch (e) {
           socket.emit('BOT_STATUS', { status: 'ERROR', message: '❌ সংযোগ তৈরি হয়নি — আবার চেষ্টা করুন।' });
         }
