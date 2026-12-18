@@ -46,7 +46,8 @@ describe('direct retry after outcome-unknown', () => {
 
   it('a fresh send and DONE both clear the remembered code', () => {
     const send = section('async function directSend()', 'function directSendAck');
-    assert.ok(send.includes('S._lastDirectOtp = null'), 'a fresh send must supersede the remembered code');
+    assert.ok(send.includes('clearTypedOtp()'), 'a fresh send must supersede the remembered code');
+    assert.ok(section('function clearTypedOtp()', 'function opProgressTimeText').includes('S._lastDirectOtp = null'), 'clearTypedOtp clears the remembered code');
     const completion = section('function renderApplicationCompletion(d)', "socket.on('BOT_STATUS'");
     assert.match(completion, /S\._directOtp = false;\s*S\._lastDirectOtp = null;/,
       'DONE must clear the remembered code and exit the direct OTP flow');

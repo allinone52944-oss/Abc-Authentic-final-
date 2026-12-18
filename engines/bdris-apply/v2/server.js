@@ -143,7 +143,7 @@ function draftFilingIdentity(data) {
 }
 const { SessionManager } = require('./core/SessionManager');
 const { CommandExecutor } = require('./core/CommandExecutor');
-const { toStepAck, shouldDropSession, translateProgressEmit } = require('./core/stepAck');
+const { toStepAck, shouldDropSession, translateProgressEmit, opStamp } = require('./core/stepAck');
 const { BdrisNavigator } = require('./services/BdrisNavigator');
 const { AddressService } = require('./services/AddressService');
 const { StepHandler, verifyChargeToken, _setConsumedTokensFile } = require('./services/StepHandler');
@@ -569,7 +569,7 @@ class BdrisEngineV2 {
           const nav = new BdrisNavigator(session.page);
           const handler = new StepHandler(nav, {
             // Socket boundary: PROGRESS -> BOT_STATUS PROGRESS (op-tagged)
-            emit: translateProgressEmit((ev, msg) => ctx.emit(ev, msg), cmdName),
+            emit: translateProgressEmit((ev, msg) => ctx.emit(ev, msg), cmdName, params && params._opId),
             saveOriginalRecord: (ack, rec) => this.originalFetcher?.saveAndQueue(ack, rec),
             userId: ctx.socket?.abcUser?.id || null,
             // D6: handlers were stateless across steps (new instance
@@ -1211,13 +1211,13 @@ class BdrisEngineV2 {
                 sessionId = null;
                 await this.sessionManager.destroy(failedId).catch(() => {});
               }
-              socket.emit('STEP_CHANGE_ACK', { step: 0, failed: [{ reason: e.message }] });
+              socket.emit('STEP_CHANGE_ACK', { ...opStamp(evName, data && data._opId), step: 0, failed: [{ reason: e.message }] });
               return;
             }
           }
           const session = this.sessionManager.get(sessionId);
           if (!session) {
-            socket.emit('STEP_CHANGE_ACK', { step: 0, failed: [{ reason: 'SESSION_EXPIRED' }] });
+            socket.emit('STEP_CHANGE_ACK', { ...opStamp(evName, data && data._opId), step: 0, failed: [{ reason: 'SESSION_EXPIRED' }] });
             return;
           }
           this.sessionManager.touch(sessionId);
@@ -1248,7 +1248,7 @@ class BdrisEngineV2 {
             // cancels the underlying work, and sessions are reused
             // across reloads), so drop the session: the next op
             // bootstraps a fresh page instead of fighting a zombie.
-            const ack = toStepAck(result);
+            const ack = toStepAck(result, { op: evName, opId: data && data._opId });
             if (shouldDropSession(result) && sessionId) {
               const dropped = sessionId;
               sessionId = null;
@@ -1281,6 +1281,7 @@ class BdrisEngineV2 {
             }
           } catch (e) {
             socket.emit('STEP_CHANGE_ACK', {
+              ...opStamp(evName, data && data._opId),
               step: 0,
               failed: [{ reason: e.message || 'EXECUTION_FAILED' }],
             });

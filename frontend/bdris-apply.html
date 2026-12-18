@@ -987,16 +987,18 @@ function busy(on, msg, watchdogMs) {
     if (on) { if (!b.disabled) { b.dataset.was = '1'; b.disabled = true; } }
     else if (b.dataset.was) { b.disabled = false; delete b.dataset.was; }
   });
-  clearTimeout(S._busyWdog);
-  // নিরাপত্তা-জাল: কোনো কারণে ack হারালেও বাটন ৯০ সেকেন্ডের বেশি নিষ্ক্রিয় বসে থাকবে না
-  // SUBMIT-SAFETY (2026-10-30): submit passes its own 200s window
-  // (same policy as the submit fetch) — a 90s watchdog here used
-  // to re-enable buttons mid-submit while the server kept working.
-  if (on) S._busyWdog = setTimeout(() => {
-    if (S.otpStage === 'submitting') { note('⏳ জমার ফলের জন্য অপেক্ষা চলছে…', 'warn'); return; }
-    busy(false);
-    note('⏳ একটু দেরি হচ্ছে — আবার চেষ্টা করুন', 'warn');
-  }, watchdogMs || 90000);
+  clearTimeout(S._busyWdog); S._busyWdog = null;
+  // OP-LOCK (audit item 6): the old fixed 90s watchdog re-opened
+  // the buttons mid code-send (replay + site cooldown runs up to
+  // ~3min, PROGRESS flowing the whole time) — a second press sent
+  // a second SMS and burned the cap. Now ONE in-flight op owns
+  // the lock until its own ack, or until TRUE silence: PROGRESS
+  // refreshes the watchdog (refreshOpWatchdog), and only 150s
+  // with no progress at all hands over to guardOpBusy, which
+  // fails the stuck op honestly and unlocks. Non-op busy (login,
+  // draft, photo, direct fetch) keeps its old fixed window;
+  // SUBMIT-SAFETY: direct submit still passes its own 200s.
+  if (on) { S._busySince = Date.now(); S._busyWdogMs = watchdogMs || 90000; armBusyWatchdog(S._busyWdogMs); }
   // AUDIT #71 (2026-11-05): a busy message is the user waiting (login, OTP
   // send, submit…) — it must be VISIBLE, not dropped by note()'s info
   // filter. 'warn' (amber) is the waiting state; 'ok' would lie that the
@@ -1008,6 +1010,60 @@ function busy(on, msg, watchdogMs) {
   // worked. Clear ONLY a note busy() itself put up — a success /
   // error note shown since is never erased here.
   if (!on && S._busyNoteOn) noteOff();
+}
+function opLockActive() { return !!(S._opBusy || S._waitingAck || (S._opQ && S._opQ.length)); }
+function armBusyWatchdog(ms) {
+  clearTimeout(S._busyWdog);
+  S._busyWdog = setTimeout(() => {
+    if (opLockActive()) {
+      const last = Math.max(S._opStartedAt || 0, S._pumpSince || 0, S._busySince || 0);
+      // Alive (progress within the bounded silence): the op keeps
+      // its buttons, however long it legitimately runs.
+      if (Date.now() - last <= 150000) { armBusyWatchdog(15000); return; }
+      // True stuck: 150s of silence. guardOpBusy owns the honest
+      // ending (real fail lines / unconfirmed submit) + unlock.
+      guardOpBusy();
+      if (opLockActive()) armBusyWatchdog(15000);
+      return;
+    }
+    if (S.otpStage === 'submitting') { note('⏳ জমার ফলের জন্য অপেক্ষা চলছে…', 'warn'); return; }
+    busy(false);
+    note('⏳ একটু দেরি হচ্ছে — আবার চেষ্টা করুন', 'warn');
+  }, ms);
+}
+/* A live progress/alive event from the in-flight op: the stuck
+   guard and the button watchdog both measure SILENCE from here,
+   never total op time. */
+function refreshOpWatchdog() {
+  if (S._opBusy || S._waitingAck) S._opStartedAt = Date.now();
+  if (S._busyWdog) armBusyWatchdog(S._busyWdogMs || 90000);
+}
+/* OP-LOCK: an ack/progress belongs to the ONE in-flight op only.
+   The server now stamps op+opId (the _opId this tab minted at
+   emit) on every STEP_CHANGE_ACK and op PROGRESS, so a late ack
+   from an aborted/timed-out op can never be credited to the op
+   now waiting. Id-less legacy acks are accepted only while an op
+   is actually waiting; nothing waiting = nothing to credit. */
+function ackMatchesInFlight(d) {
+  if (!S._waitingAck) return false;
+  if (d && d.op && d.op !== S._waitingAck) return false;
+  if (d && d.opId) return !!(S._inFlight && S._inFlight.opId === d.opId);
+  return true;
+}
+function progressMatchesInFlight(d) {
+  if (!d || !d.opId) return !d || !d.op || !S._waitingAck || d.op === S._waitingAck;
+  return !!(S._waitingAck && S._inFlight && S._inFlight.opId === d.opId);
+}
+/* OP-LOCK: a new code send voids every older code on this page —
+   typed boxes, a held submit, the remembered direct code. The
+   old flow auto-submitted a held code after the NEXT successful
+   send, i.e. a dead code against a fresh SMS. Cleared at send
+   START, so a code the user types while the send runs (the new
+   SMS can land before the ack) is never wiped by the ack. */
+function clearTypedOtp() {
+  S._pendingSubmit = null;
+  S._lastDirectOtp = null;
+  try { els('.otpbox').forEach(b => { b.value = ''; }); } catch (e) {}
 }
 /* ═══════════ PARENT-VERIFY NO-STOP (2026-12-18) ═══════════
    Users come to apply easily; our own flow must never trap them at
@@ -1299,8 +1355,9 @@ function beginParentVerifyUi() {
   opProgressShow('পিতামাতার তথ্য যাচাই হচ্ছে…', 'SUBMIT_S2');
 }
 function handleOpProgress(d) {
-  // Alive: the stuck guard measures silence, not total op time.
-  if (S._opBusy || S._waitingAck) S._opStartedAt = Date.now();
+  if (!progressMatchesInFlight(d)) return; // zombie op's progress never refreshes or paints
+  // Alive: stuck guard + button watchdog measure silence, not total time.
+  refreshOpWatchdog();
   applyVerifyMeta(d);
   opProgressShow(d.message || 'প্রক্রিয়া চলছে…', d.op || S._waitingAck || null);
 }
@@ -3178,7 +3235,15 @@ function emitStep(op, payload, onAckExtra) {
   payload = Object.assign({}, payload, { ctx: { s0: S.d.s0, s1: S.d.s1, s2: S.d.s2, s2b: S.d.s2b, relation: S.d.relation || '', other: S.d.other || {} } });
   // FAILQSAVE FIX: a manual S4_PREP click supersedes any held copy —
   // otherwise the held copy could later double-send beside this one.
+  // OP-LOCK: a code send / submit already in flight owns the
+  // page — a second press (double click, watchdog-era habit,
+  // second button) joins it silently instead of queueing a
+  // second SMS or submit behind it. Returns true so callers do
+  // not unlock the buttons the running op still holds. Other ops
+  // keep the queue (an edited step re-sent mid-op must still go).
+  if ((op === 'SUBMIT_S4_PREP' || op === 'SUBMIT_S4_OTP') && S._waitingAck === op) return true;
   if (op === 'SUBMIT_S4_PREP') {
+    clearTypedOtp(); // new send: no older typed/held code survives it
     S._heldPrep = null;
     // CHANGED-PHONE: a new send attempt voids the old pass HERE,
     // centrally — manual send, OTP-view resend, auto, banner retry
@@ -3212,6 +3277,7 @@ function pumpOpQ() {
   }
   const job = S._opQ.shift();
   if (job.op === 'SUBMIT_S4_PREP') {
+    clearTypedOtp(); // repumps bypass emitStep — the send still voids older codes
     S._heldPrep = null; // the queue's copy is the live send now — a held copy would be stale
     if (S._passedOps) delete S._passedOps.SUBMIT_S4_PREP; // repumps that bypass emitStep void the old pass too
   }
@@ -4845,7 +4911,7 @@ async function directSend() {
   // RESEED (2026-10-30): a fresh send supersedes any remembered
   // submit code — the retry button must never reuse a code from
   // an earlier filing's attempt.
-  S._lastDirectOtp = null;
+  clearTypedOtp(); // OP-LOCK: direct resend voids typed/held older codes too
   // Truthful display: NO OTP view before server proof — only a
   // transient busy note. The view renders on a sent-proof ack.
   // DIRECT HTTP BYPASS: fetch replaces the socket emit entirely
@@ -6765,8 +6831,12 @@ function manualStepAck(d) {
     // queued copy is the same failed action and is dropped, not
     // held — the user re-presses deliberately.
     const _failSavedOtp = takeQueuedOtp();
+    // OP-LOCK (audit item 6) supersedes the held auto-submit: the
+    // queued code is NOT held — firing it after the next send
+    // submitted a dead code against a fresh SMS. The fail line
+    // below tells the user plainly to enter the new code.
     const _failHeldOtp = (_failSavedOtp && op !== 'SUBMIT_S4_OTP') ? _failSavedOtp : null;
-    if (_failHeldOtp) S._pendingSubmit = _failHeldOtp;
+    S._pendingSubmit = null;
     const _failDropped = (S._opQ || []).map(j => j.op);
     // Never repump a queued code send while the documents are still
     // blocked: BDRIS is not on the contact step, the prep could only
@@ -6787,7 +6857,7 @@ function manualStepAck(d) {
     const _oi = op ? OPS.findIndex(o => o.op === op) : -1;
     const _opStep = _oi >= 0 ? (OPS[_oi].step || 0) : 0;
     const _late = !!(_opStep && (S.d.uiStep || 0) >= _opStep);
-    const _failLines = (_late ? ['আগের ধাপ (' + (OPS[_oi].label || op) + ') থেকে এসেছে — সেই ধাপে ফিরে ঠিক করুন'] : []).concat(failed.map(x => (x.field ? x.field + ' — ' : '') + (x.reason || 'সমস্যা হয়েছে'))).concat(_failDropped.map(o => opLabel(o) + ' — ব্যর্থতার কারণে পাঠানো যায়নি')).concat((_failSavedPrep && !_failWillRepump) ? ['কোড পাঠানো — ব্যর্থতার কারণে পাঠানো যায়নি'] : []).concat(_failHeldOtp ? ['কোড জমা ধরে রাখা হয়েছে — পরের সফল কোড-পাঠানোর পর স্বয়ংক্রিয়ভাবে জমা হবে'] : []);
+    const _failLines = (_late ? ['আগের ধাপ (' + (OPS[_oi].label || op) + ') থেকে এসেছে — সেই ধাপে ফিরে ঠিক করুন'] : []).concat(failed.map(x => (x.field ? x.field + ' — ' : '') + (x.reason || 'সমস্যা হয়েছে'))).concat(_failDropped.map(o => opLabel(o) + ' — ব্যর্থতার কারণে পাঠানো যায়নি')).concat((_failSavedPrep && !_failWillRepump) ? ['কোড পাঠানো — ব্যর্থতার কারণে পাঠানো যায়নি'] : []).concat(_failHeldOtp ? ['আগের কোডটি জমা দেওয়া হয়নি — নতুন কোড এলে সেটা বসিয়ে আবার জমা দিন'] : []);
     if (op === 'SUBMIT_S2' && S.cur === 3 && $('father_brn')) {
       // NO-STOP: badges were painted in place — no re-render, so
       // typed inputs and focus survive the failure. The real reason
@@ -6978,23 +7048,9 @@ function manualStepAck(d) {
       // নোট রেন্ডারের পরে — নইলে renderOtpCode-এর noteOff() তাজা নোট মুছে দিত
       note('📲 কোড পাঠানো হয়েছে — মোবাইলে এসেছে কি না দেখুন', 'ok');
       autoSaveDraft(6); // FINAL-SOLUTION (#9): send success auto-saves
-      // FINAL-SOLUTION (#4): the held submit fires ONCE now —
-      // the same user press, the same filing, no new send. The
-      // code currently in the boxes wins (the user may have
-      // corrected a digit while waiting); otherwise the held
-      // payload's code. Single-shot: cleared before emitting,
-      // and only while still on the OTP view.
-      if (S._pendingSubmit && S.otpStage === 'code' && _proofBefore === otpProofPhone()) { // a held code belongs to its own number only
-        const held = S._pendingSubmit; S._pendingSubmit = null;
-        let otpNow = '';
-        try {
-          const boxes = els('.otpbox');
-          if (boxes && boxes.length === 6) otpNow = boxes.map(b => (b.value || '').replace(/\D/g, '')).join('');
-        } catch (e) {}
-        const payload = Object.assign({}, held.payload, (otpNow.length === 6 ? { otp: otpNow } : {}));
-        note('⏳ ধরে রাখা কোড-জমা স্বয়ংক্রিয়ভাবে পাঠানো হচ্ছে…', 'info');
-        emitStep(held.op, payload);
-      }
+      // OP-LOCK: nothing auto-submits here. Any older typed/held
+      // code died when this send started; the user enters the
+      // code that just arrived and presses submit themselves.
     } else {
       // ALL-BUGS (a): ok ack WITHOUT otpSent proof is not
       // delivery. Already on the OTP view (re-send): keep the
@@ -7060,6 +7116,10 @@ function showUnconfirmedSocketSubmission(msg) {
 if (typeof socket !== 'undefined' && socket && socket.on) socket.on('SESSION_EXPIRED', (d) => onSessionExpired(d && (d.message || d.reason)));
 socket.on('STEP_CHANGE_ACK', (d) => {
   d = (d && typeof d === 'object') ? d : {};
+  // OP-LOCK: only the in-flight op's own ack (op+opId) is ever
+  // credited — a late ack from an aborted/timed-out op, or one
+  // arriving with nothing waiting, is ignored whole.
+  if (!ackMatchesInFlight(d)) { traceQ('ACKSTALE', d.op || S._waitingAck, { q: (S._opQ || []).length }); return; }
   if (S.view === 'progress' && S.chain) { chainAck(d); return; }
   if (S.view === 'progress' && S._waitingAck === 'SUBMIT_S4_PREP') { otpPrepAck(d); return; }
   if (S.view === 'flow') { manualStepAck(d); return; }
@@ -7226,7 +7286,8 @@ socket.on('BOT_STATUS', (d) => {
   // user what to quote to support, so the failure is diagnosable.
   const noMsgError = (kind, fallback) => fallback + ' (' + kind + ' • ' + fmtTime(new Date().toISOString()) + ' — সাপোর্টে এই লাইনটি জানান)';
   // চলন্ত অপের জীবিত-খবর — guardOpBusy-র সময়সীমা রিফ্রেশ করি
-  if (S._opBusy && (st === 'PROGRESS' || st === 'LOADING' || st === 'OTP_WAITING' || st === 'READY')) S._opStartedAt = Date.now();
+  if (S._opBusy && (st === 'LOADING' || st === 'OTP_WAITING' || st === 'READY')) refreshOpWatchdog();
+  // PROGRESS refreshes inside handleOpProgress, op+opId-matched only.
   if (st === 'READY') {
     S.ready = true; S.starting = false;
     clearTimeout(S._startT);

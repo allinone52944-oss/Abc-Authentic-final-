@@ -27,13 +27,25 @@
  * cleanly returned failure leaves the page in a known state.
  */
 
-function toStepAck(result) {
+/* OP-LOCK (audit item 6): every ack carries the op + the _opId
+   the tab minted at emit, so the frontend credits it to that one
+   in-flight op only — a late ack from an aborted/timed-out op is
+   never read as the waiting op's result. The id is shape-checked
+   (op name + short random suffix), never echoed blindly. */
+function opStamp(op, opId) {
+  const out = {};
+  if (typeof op === 'string' && /^[A-Z0-9_]{1,32}$/.test(op)) out.op = op;
+  if (typeof opId === 'string' && /^[\w#.-]{1,80}$/.test(opId)) out.opId = opId;
+  return out;
+}
+function toStepAck(result, stamp) {
   const r = result || {};
   const failed = Array.isArray(r.failed) ? r.failed.slice() : [];
   if (r.ok === false && failed.length === 0) {
     failed.push({ reason: r.message || r.error || 'EXECUTION_FAILED' });
   }
   return {
+    ...opStamp(stamp && stamp.op, stamp && stamp.opId),
     step: r.step || 0,
     message: r.message || '',
     failed,
@@ -72,12 +84,12 @@ function shouldDropSession(result) {
  * untouched, so other listeners keep their exact shapes. Unknown
  * meta keys are dropped, never forwarded blindly.
  */
-function translateProgressEmit(emit, op) {
+function translateProgressEmit(emit, op, opId) {
   return (event, payload) => {
     if (event !== 'PROGRESS') return emit(event, payload);
     const p = (payload && typeof payload === 'object') ? payload : { message: payload };
     const out = { status: 'PROGRESS', message: p.message == null ? '' : String(p.message) };
-    if (op) out.op = op;
+    Object.assign(out, opStamp(op, opId)); // zombie progress is identifiable, not just op-named
     if (p.parent === 'father' || p.parent === 'mother') out.parent = p.parent;
     if (typeof p.verifyState === 'string' && p.verifyState) out.verifyState = p.verifyState;
     if (p.reason !== undefined) out.reason = p.reason;
@@ -85,4 +97,4 @@ function translateProgressEmit(emit, op) {
   };
 }
 
-module.exports = { toStepAck, shouldDropSession, translateProgressEmit };
+module.exports = { toStepAck, shouldDropSession, translateProgressEmit, opStamp };
