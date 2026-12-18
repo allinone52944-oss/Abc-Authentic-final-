@@ -35,7 +35,7 @@ function load() {
     d: { uiStep: 6, s0: {}, s1: { dob: '2020-05-01' }, s2: {}, s2b: {},
       relation: 'পিতা', other: {}, docs, phone: '01000000000', email: '' } };
   const ctx = { S, console, Date, setTimeout, clearTimeout,
-    $: id => elsMap[id] || null,
+    $: id => elsMap[id] || null, els: () => [],
     esc: s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])),
     socket: { connected: true, emit: (op, payload) => calls.emits.push({ op, payload }) },
     traceQ: () => {}, bnDigits: s => String(s || ''), defaultRelation: () => 'পিতা',
@@ -58,7 +58,7 @@ function load() {
      'clearDocsSyncPending', 'docsSyncPendingLine', 'docsSyncPendingHtml', 'paintDocsSyncPending',
      'showDocsBlockedBanner', 's2InFlight', 'docsPartialHash', 'docsMetaSig', 'docsReadyForResend',
      'documentsReturnAction', 'sigOf', 'dropSent', 'takeQueuedPrep', 'takeQueuedOtp', 'opLabel',
-     'otpProofPhone', 'recordOtpProof', 'inFlightPrepPhone', 'phoneTailOf', 'paintContactPhone', 'syncContactFromDom', 'otpSendFailItem', 'otpErrorText', 'unexpiredIsOurProof', 'emitStep', 'pumpOpQ', 'opFinish', 'opAbort', 'advanceAndSend', 'payloadFor', 'collectStep6',
+     'otpProofPhone', 'recordOtpProof', 'inFlightPrepPhone', 'phoneTailOf', 'paintContactPhone', 'syncContactFromDom', 'otpSendFailItem', 'otpErrorText', 'unexpiredIsOurProof', 'clearTypedOtp', 'emitStep', 'pumpOpQ', 'opFinish', 'opAbort', 'advanceAndSend', 'payloadFor', 'collectStep6',
      'chainAck', 'manualStepAck']
     .map(extractFn).join('\n'), ctx);
   return { ctx, S, calls, elsMap, docs };

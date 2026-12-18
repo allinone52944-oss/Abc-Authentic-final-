@@ -38,6 +38,7 @@ class CommandExecutor {
     this.completedCommands = new Map(); // commandId -> result (for dedup)
     this.maxCacheSize = 100;
     this.inflightCommands = new Map(); // join key -> promise (for in-flight dedup)
+    this.inflightOps = new Map(); // user|op -> join key (code send/submit slot)
   }
 
   register(name, handler, options = {}) {
@@ -77,9 +78,11 @@ class CommandExecutor {
     // Restricted to SUBMIT_* (the page-mutating ops): read-only
     // commands keep their existing behaviour.
     let joinKey = null;
+    let opSlot = null;
+    let user = 'anon';
     if (commandName.startsWith('SUBMIT_')) {
       try {
-        const user = (context && (context.userId || (context.session && context.session.userId))) || 'anon';
+        user = (context && (context.userId || (context.session && context.session.userId))) || 'anon';
         joinKey = `${user}|${commandName}|${stableOpKey(params)}`;
       } catch {
         joinKey = null; // unhashable payload → old behaviour (run), never a wrong join
@@ -89,6 +92,25 @@ class CommandExecutor {
         if (inflight) {
           console.log(`EXECUTOR-JOIN: ${commandName} joined in-flight run`);
           return inflight;
+        }
+        // OP-LOCK (audit item 6): identical payloads join above,
+        // but a DIFFERENT code send/submit for the same user while
+        // one runs (second tab, edited number, double press that
+        // changed ctx) used to drive the same page in parallel —
+        // a second SMS, cap burned. It is refused honestly; the
+        // running op's ack is the one that counts, and a press
+        // after it settles runs fresh. Other steps keep the old
+        // join-only behaviour.
+        if (commandName === 'SUBMIT_S4_PREP' || commandName === 'SUBMIT_S4_OTP') {
+          const slot = `${user}|${commandName}`;
+          if (this.inflightOps.has(slot)) {
+            console.log(`EXECUTOR-OP-IN-FLIGHT: ${commandName} refused, one already running`);
+            const reason = commandName === 'SUBMIT_S4_PREP'
+              ? 'আগের কোড পাঠানো এখনো চলছে — সেটা শেষ না হওয়া পর্যন্ত আরেকটা কোড পাঠানো হবে না'
+              : 'আগের জমা এখনো চলছে — সেটা শেষ না হওয়া পর্যন্ত আবার জমা দেওয়া হবে না';
+            return { ok: false, code: 'OP_IN_FLIGHT', message: reason, failed: [{ code: 'OP_IN_FLIGHT', reason }] };
+          }
+          opSlot = slot;
         }
       }
     }
@@ -136,6 +158,7 @@ class CommandExecutor {
         };
       }
     })();
+    if (opSlot) this.inflightOps.set(opSlot, joinKey);
     if (joinKey) {
       this.inflightCommands.set(joinKey, runPromise);
       try {
@@ -144,6 +167,7 @@ class CommandExecutor {
         // Delete only if this run still owns the slot (a later
         // run for the same key must never be evicted by this one).
         if (this.inflightCommands.get(joinKey) === runPromise) this.inflightCommands.delete(joinKey);
+        if (opSlot && this.inflightOps.get(opSlot) === joinKey) this.inflightOps.delete(opSlot);
       }
     }
     return runPromise;

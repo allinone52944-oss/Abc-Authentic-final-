@@ -172,7 +172,7 @@ function frontend(over = {}) {
   };
   vm.createContext(c);
   vm.runInContext([extractFn('note'), extractFn('sanitizeCls'), extractFn('noteOff'),
-    extractFn('busy'), extractFn('readyIsSameSession'),
+    extractFn('busy'), extractFn('opLockActive'), extractFn('armBusyWatchdog'), extractFn('readyIsSameSession'),
     `function readyBranch(d){ const st = d.status;\n${readyBranchSrc()}\n}`].join('\n'), c);
   return { c, calls, noteEl };
 }
