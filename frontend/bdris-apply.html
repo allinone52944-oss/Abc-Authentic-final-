@@ -797,6 +797,75 @@ function loadGeoData() {
 // so the cascade still fills — the first address-step open waits for
 // the one cached fetch instead of every page visit paying for it.
 // (The old preload comment lived here; the call itself is gone.)
+/* EXACT geo matcher (audit item 1, 2026-12-18) — byte-identical copy of
+   engines/bdris-apply/v2/http/geoMatch.js exactGeoMatchIndex (test-locked).
+   Digits exactly equal, text exact/core-equal, ambiguous = no match.
+   Substring matching seated ward ১ for ward ১২; never bring it back. */
+function exactGeoMatchIndex(names, want) {
+  const BN = '০১২৩৪৫৬৭৮৯';
+  const norm = (t) => String(t || '')
+    .replace(/\u09DC/g, '\u09A1\u09BC')
+    .replace(/\u09DD/g, '\u09A2\u09BC')
+    .replace(/\u09DF/g, '\u09AF\u09BC')
+    .replace(/[\u0981\u200C\u200D]/g, '')
+    .replace(/[০-৯]/g, (d) => String(BN.indexOf(d)))
+    .toLowerCase()
+    .replace(/\s+/g, ' ').trim();
+  const compact = (t) => norm(t).replace(/[\s.\-\u2010-\u2015,\u0964:ঃ/()]/g, '');
+  const digitsOf = (t) => (norm(t).match(/\d+/g) || [])
+    .map((n) => n.replace(/^0+(?=\d)/, '')).join('-');
+  const WARD = norm('ওয়ার্ড');
+  const ZONE = norm('অঞ্চল');
+  const SYN = { ward: WARD, zone: ZONE };
+  SYN[norm('জোন')] = ZONE;
+  const GENERIC = new Set(['বিভাগ', 'জেলা', 'উপজেলা', 'ইউনিয়ন', 'পরিষদ', 'পৌরসভা',
+    'সিটি', 'কর্পোরেশন', 'থানা', 'নং', 'নম্বর', 'division', 'district', 'upazila',
+    'union', 'parishad', 'paurasava', 'pourashava', 'municipality', 'city',
+    'corporation', 'no', 'number'].map(norm));
+  // Core = name tokens minus digits and generic admin words;
+  // generic kept apart so পৌরসভা vs ইউনিয়ন can never merge.
+  const parts = (t) => {
+    const core = []; const generic = new Set();
+    for (const raw of norm(t).split(/[^\p{L}\p{M}\p{N}]+/u)) {
+      const tok0 = raw.replace(/\d+/g, '');
+      if (!tok0) continue;
+      const tok = SYN[tok0] || tok0;
+      if (GENERIC.has(tok)) generic.add(tok); else core.push(tok);
+    }
+    return { core: core.sort().join(' '), generic };
+  };
+  const subset = (a, b) => [...a].every((x) => b.has(x));
+  const w = norm(want);
+  if (!w) return -1;
+  const wDigits = digitsOf(want);
+  const wCompact = compact(want);
+  const wParts = parts(want);
+  const list = (names || []).map((n, i) => ({ n: String(n || ''), i }))
+    .filter((o) => norm(o.n) && digitsOf(o.n) === wDigits);
+  const tiers = [
+    (o) => norm(o.n) === w,
+    (o) => !!wCompact && compact(o.n) === wCompact,
+    (o) => {
+      const p = parts(o.n);
+      return !!wParts.core && p.core === wParts.core
+        && (subset(wParts.generic, p.generic) || subset(p.generic, wParts.generic));
+    },
+    // Bare number <-> ward/zone label with that exact number only.
+    (o) => {
+      if (!wDigits) return false;
+      const p = parts(o.n);
+      const bare = (x) => !x.core;
+      const wardZone = (x) => x.core === WARD || x.core === ZONE;
+      return (bare(wParts) && wardZone(p)) || (wardZone(wParts) && bare(p));
+    },
+  ];
+  for (const tier of tiers) {
+    const hits = list.filter(tier);
+    if (hits.length === 1) return hits[0].i;
+    if (hits.length > 1) return -1; // ambiguous — never guess
+  }
+  return -1;
+}
 function geoNorm(s) {
   return String(s || '')
     .replace(/।/g, '').replace(/[‌‍]/g, '')
@@ -807,10 +876,9 @@ function geoNorm(s) {
 function geoFindKey(obj, want) {
   if (!obj || !want) return null;
   if (obj[want] !== undefined) return want;
-  const wN = geoNorm(want);
-  const hit = Object.keys(obj).find(k => geoNorm(k) === wN);
-  if (hit) return hit;
-  return Object.keys(obj).find(k => { const kN = geoNorm(k); return kN.includes(wN) || wN.includes(kN); }) || null;
+  const keys = Object.keys(obj);
+  const i = exactGeoMatchIndex(keys, want);
+  return i >= 0 ? keys[i] : null;
 }
 /* k-লেভেলের অপশন static data থেকে দাও; না থাকলে null (engine fallback)।
    data-তে parent লেভেলগুলোর বাংলা লেবেল থাকে (geoChanged/data[k] = label)। */
@@ -3374,46 +3442,22 @@ function fillSelOpts(id, opts, wantText) {
 function setSelByText(id, text) {
   const node = $(id); if (!node || node.tagName !== 'SELECT') return false;
   const want = String(text || '').trim(); if (!want) return false;
-  // Normalizer: geoNorm (page-এ confirmed) → bnNormJs (fallback) → identity
-  // আশুলিয়া issue: bd-geo.json-এ য় decomposed (U+09AF+U+09BC), typed-এ precomposed (U+09DF)
-  const norm = typeof geoNorm === 'function' ? geoNorm :
-    (typeof bnNormJs === 'function' ? bnNormJs : (s => String(s || '').trim()));
-  const wN = norm(want);
-  const compact = (s) => norm(s).replace(/[\s.,।\u2010-\u2015-]/g, '');
-  const compactWant = compact(want);
-  // 2026-11-13: partial-name matches are accepted only when exactly one
-  // real option matches; an ambiguous name (e.g. "ঢাকা" vs North/South
-  // city corporation) is left unselected for the user instead of guessed.
-  const options = Array.from(node.options).filter(o => !o.dataset?.savedAddress);
-  const uniqueOpt = (fn) => { const m = options.filter(o => o.value && fn(o)); return m.length === 1 ? m[0] : null; };
-  const opt = options.find(o => o.text.trim() === want) ||
-    options.find(o => norm(o.text) === wN) ||
-    (compactWant && uniqueOpt(o => compact(o.text) === compactWant)) ||
-    uniqueOpt(o => o.text.trim() && (norm(o.text).includes(wN) || wN.includes(norm(o.text.trim())))) ||
-    uniqueOpt(o => o.text.trim() && (o.text.includes(want) || want.includes(o.text.trim())));
-  if (opt) { node.value = opt.value; return true; }
-  // FINAL-SOLUTION (#12): zone/ward digit match. Saved labels
-  // ('Zone-8', 'Ward-68') and live options ('অঞ্চল - ৮',
-  // 'ওয়ার্ড - ৬৮') share nothing but the number — exact and
-  // substring matching both fail, and addrWarm used to break the
-  // whole cascade there, losing zone AND ward (3x live). Match
-  // on the digit sequence ONLY when both sides name a zone/ward
-  // (অঞ্চল/zone/ওয়ার্ড/ward) — division/district/upazila names
-  // never carry those words, so no false match there. Within one
-  // zone/ward list the number is unique.
-  const bnDigits = (s) => String(s || '').replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
-  const digitsOf = (s) => { const m = bnDigits(s).match(/\d+/g); return m ? m.map(n => n.replace(/^0+(?=\d)/, '')).join('-') : ''; };
-  const zoneWard = (s) => /অঞ্চল|zone|ওযার্ড|ward/i.test(s.replace(/[\u09BC]/g, '').replace(/য়/g, 'য'));
-  const numericWard = /(?:^|_)ward$/i.test(id) && /^\d+$/.test(bnDigits(want));
-  if (zoneWard(want) || numericWard) {
-    const wD = digitsOf(want);
-    if (wD) {
-      const opt2 = uniqueOpt(o => (zoneWard(o.text) || (numericWard && /^\d+$/.test(bnDigits(o.text.trim())))) &&
-        digitsOf(o.text) === wD);
-      if (opt2) { node.value = opt2.value; return true; }
-    }
-  }
-  return false;
+  // EXACT matcher + read-back (audit item 1): ward ১২ with ১-৯ listed
+  // used to seat ward ১ through the substring layer, bare ১ could
+  // seat ১০, and a long union matched a short different one. Now
+  // digits must be exactly equal, text exact/core-equal, ambiguous
+  // = left unselected for the user (saved value stays in the draft),
+  // and success needs the select to actually hold the chosen option.
+  // Zone-8 = অঞ্চল - ৮, Ward-68 = ওয়ার্ড - ৬৮, bare ১২ = ওয়ার্ড - ১২
+  // still bridge inside the shared matcher.
+  const options = Array.from(node.options).filter(o => o.value && !o.dataset?.savedAddress);
+  const i = exactGeoMatchIndex(options.map(o => o.text), want);
+  if (i < 0) return false;
+  const opt = options[i];
+  node.value = opt.value;
+  if (String(node.value) !== String(opt.value)) return false;
+  const cur = node.selectedOptions && node.selectedOptions[0];
+  return !cur || String(cur.value) === String(opt.value);
 }
 function degradeToText(id, label, value) {
   const node = $(id); if (!node || node.tagName === 'INPUT') return;
@@ -3755,6 +3799,20 @@ async function warmFromData() {
       });
       const bn = $('sysBanner');
       const sessionMsg = bn && /সেশন শেষ/.test(bn.textContent || '');
+      // Exact-matcher miss (audit item 1): list present, saved value
+      // not in it (e.g. ward ১২, site lists ১-৯). Never a silent
+      // blank and never a near value — name it, dropdown itself is
+      // the correction path, draft value stays untouched.
+      const mismatched = GEO_LEVELS.filter(L => {
+        const want = String((data && data[L.k]) || '').trim();
+        if (!want) return false;
+        const n = $(L.ui);
+        return n && n.tagName === 'SELECT' && n.options.length > 1 && !n.value;
+      });
+      if (current() && mismatched.length && !unfilled.length && !sessionMsg) {
+        showBanner('err', mismatched.map(L => L.lbl + ': "' + String(data[L.k]).trim() + '"').join(', ')
+          + ' — তালিকায় ঠিকমতো মেলেনি, কাছাকাছি মান বসানো হয়নি। তালিকা থেকে সঠিকটা বাছুন — সংরক্ষিত তথ্য অপরিবর্তিত আছে।');
+      }
       if (current() && unfilled.length && !sessionMsg) {
         showBanner('err', 'ঠিকানার তালিকা আসেনি: ' + unfilled.map(L => L.lbl).join(', ') + ' — সংরক্ষিত মান বসানো যায়নি', () => { hideBanner(); warmFromData().catch(warmFailNote); }, 'আবার চেষ্টা করুন');
       }

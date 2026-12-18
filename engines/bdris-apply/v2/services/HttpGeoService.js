@@ -51,7 +51,7 @@
 const { BdrisHttpClient } = require('../http/client');
 // Shared matcher (2026-10-27): the working path and the probe chain
 // must match geo names identically — see v2/http/geoMatch.js.
-const { normalizeBn, findGeoEntry: findByName } = require('../http/geoMatch');
+const { normalizeBn, findGeoEntry: findByName, exactGeoMatchIndex } = require('../http/geoMatch');
 
 const GEO_GROUP_BY_FORM = {
   birth: 'birthPlace',
@@ -388,27 +388,13 @@ class HttpGeoService {
       throw e;
     }
     const { options: zoneOptions, zoneTargetOrder, isCityCorp } = await this.getZoneOptions(parents, form);
-    const zoneEntry = zoneOptions.find((o) => normalizeBn(o.name) === normalizeBn(zoneName))
-      || zoneOptions.find((o) => {
-        const n = normalizeBn(o.name);
-        const w = normalizeBn(zoneName);
-        return n && (n.includes(w) || w.includes(n));
-      })
-      // 2026-10-27 follow-up: this lookup did NOT use findByName, so
-      // it missed the dot-match loose layer entirely. Same loose key
-      // here (dots, dashes, commas, danda, spaces stripped), so the
-      // HTTP ward path matches spelling variants like the Playwright
-      // path does. Note: for Cox's Bazar Sadar the HTTP path still
-      // fails earlier (getZoneOptions returns empty), so this alone
-      // does not fix that chain — the Playwright path must match.
-      || zoneOptions.find((o) => {
-        const loose = (t) => normalizeBn(t).replace(/[\.\-\u2010-\u2015,\u0964]/g, '').replace(/\s+/g, '');
-        const n = loose(o.name);
-        const w = loose(zoneName);
-        return n && w && (n === w || n.includes(w) || w.includes(n));
-      });
+    // EXACT matcher (audit item 1, 2026-12-18): this lookup had its
+    // own substring/loose copy, so অঞ্চল ১২ could walk অঞ্চল ১'s
+    // ward list. Same shared matcher as every other geo path now.
+    const zoneIdx = exactGeoMatchIndex(zoneOptions.map((o) => o.name), zoneName);
+    const zoneEntry = zoneIdx >= 0 ? zoneOptions[zoneIdx] : null;
     if (!zoneEntry) {
-      throw Object.assign(new Error(`HttpGeo: zone not found: ${zoneName}`), { code: 'GEO_NOT_FOUND' });
+      throw Object.assign(new Error(`HttpGeo: zone not found: ${zoneName} — সাইটে আছে: ${zoneOptions.slice(0, 20).map((o) => o.name).join(', ')}`), { code: 'GEO_NOT_FOUND' });
     }
     // CityCorp branch, mock-verified pattern first: parent=zone,
     // order 5, type 6, ward=true. Then the zone list's own target
