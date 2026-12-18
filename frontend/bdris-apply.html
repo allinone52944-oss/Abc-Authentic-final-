@@ -1093,6 +1093,63 @@ function handleParentSyncPrepFailure(d, failed, retryFn) {
     ' পূর্ণ খসড়া এখানেই আছে, কোনো কোড পাঠানো বা জমা হয়নি।', () => { hideBanner(); retryFn(); }, 'আবার sync চেষ্টা করুন');
   return true;
 }
+/* Documents-step Next blocked on BDRIS (DOCS_NEXT_BLOCKED, after the
+   engine's one bounded recovery) is not our site blocked and never a
+   sent code: the complete filing stays here, an honest documents-
+   pending state rides the draft, the real BDRIS reason is shown, and
+   the one retry resends the saved exact documents (chaining to the
+   code send only on a real documents ack). docsSync is separate from
+   bdrisSync on purpose — parent pending and documents pending can
+   coexist, neither clobbers the other. No fake upload, no fake OTP. */
+function docsSyncPending() {
+  const x = S.d && S.d.docsSync;
+  return x && x.documents === 'pending' ? x : null;
+}
+function docsNextBlockedItem(failed) {
+  return (failed || []).find(x => x && x.code === 'DOCS_NEXT_BLOCKED') || null;
+}
+function docsReasonText(d, failed) {
+  const item = docsNextBlockedItem(failed);
+  const raw = (item && item.reason) || (failed || []).map(x => x && x.reason).filter(Boolean).join(' | ')
+    || (d && (d.reason || d.message)) || 'BDRIS কাগজপত্রের ধাপ থেকে এগোতে দিচ্ছে না';
+  // Engine reason arrives scrubbed; scrub again here so no long
+  // number and no engine-side-step wording can reach the customer.
+  const t = String(raw).replace(/❌/g, '').replace(/[0-9০-৯]{10,}/g, '••••').replace(/ক্যাপচা|captcha/gi, '');
+  return san(t.trim() ? t : 'BDRIS কাগজপত্রের ধাপ থেকে এগোতে দিচ্ছে না').slice(0, 500);
+}
+function markDocsSyncBlocked(d, failed) {
+  if (!docsNextBlockedItem(failed)) return false;
+  S.d.docsSync = { documents: 'pending', reason: docsReasonText(d, failed), code: 'DOCS_NEXT_BLOCKED', at: new Date().toISOString() };
+  S.d.docsDone = false;
+  if (S._passedOps) delete S._passedOps.SUBMIT_S3_DOCS;
+  return true;
+}
+function clearDocsSyncPending() {
+  if (S.d && S.d.docsSync) delete S.d.docsSync;
+  paintDocsSyncPending();
+}
+function docsSyncPendingLine() {
+  const x = docsSyncPending();
+  if (!x) return '';
+  return '<p class="hint" id="docsSyncPending">ℹ️ <b>কাগজপত্র BDRIS-এ বাকি</b> — ' + esc(x.reason || 'কাগজপত্রের ধাপ BDRIS-এ এখনো এগোয়নি') +
+    ' আপনার তথ্য ও কাগজ অপরিবর্তিত আছে; কোড পাঠানো হয়নি।</p>';
+}
+function docsSyncPendingHtml() {
+  return '<div id="docsSyncPendingWrap">' + docsSyncPendingLine() + '</div>';
+}
+/* The preview is already on screen when the documents ack lands
+   (the UI advanced instantly) — paint the line in place instead of
+   re-rendering away what the user typed. */
+function paintDocsSyncPending() {
+  const w = $('docsSyncPendingWrap');
+  if (w) w.innerHTML = docsSyncPendingLine();
+}
+function showDocsBlockedBanner() {
+  const x = docsSyncPending();
+  if (!x) return;
+  showBanner('warn', '⚠️ ' + esc(x.reason) + ' — কাগজপত্র BDRIS-এ এখনো এগোয়নি, তাই কোড পাঠানো হয়নি। আপনার পূর্ণ তথ্য ও কাগজ এখানেই অপরিবর্তিত আছে।',
+    documentsReturnAction, docsReadyForResend() ? '📎 কাগজ আবার পাঠান' : '📎 কাগজপত্রে ফিরুন');
+}
 function s2InFlight() {
   return S._waitingAck === 'SUBMIT_S2' || (S._opQ || []).some(j => j.op === 'SUBMIT_S2');
 }
@@ -2302,7 +2359,8 @@ async function openDraft(draftId) {
     docs: savedDocs.filter(x => x && x.base64).map(x => ({ ...x, docType: String(x.docType ?? '') })),
     docsSaved: savedDocs.filter(Boolean).length,
     email: dr.email || '', phone: dr.phone || '',
-    bdrisSync: dr.bdrisSync && dr.bdrisSync.parents === 'pending' ? dr.bdrisSync : undefined
+    bdrisSync: dr.bdrisSync && dr.bdrisSync.parents === 'pending' ? dr.bdrisSync : undefined,
+    docsSync: dr.docsSync && dr.docsSync.documents === 'pending' ? dr.docsSync : undefined
   };
   draftWriteScope().version = Number.isSafeInteger(dr.writeVersion) ? dr.writeVersion : 0;
   resetSent(); // খসড়া চালু মানে চেইন শুরু থেকেই যাবে — ধাপ-রেকর্ড নতুন
@@ -2583,7 +2641,7 @@ function draftPayload(uiStep) {
     mode: S.mode, uiStep: uiStep != null ? uiStep : (S.d.uiStep || 0),
     s0: S.d.s0 || {}, s1: S.d.s1 || {}, s2: S.d.s2 || {}, s2b: S.d.s2b || {},
     relation: S.d.relation || '', other: S.d.other || {}, docs: docsMetaOf(S.d.docs),
-    email: S.d.email || '', phone: S.d.phone || '', bdrisSync: S.d.bdrisSync || undefined
+    email: S.d.email || '', phone: S.d.phone || '', bdrisSync: S.d.bdrisSync || undefined, docsSync: S.d.docsSync || undefined
   };
 }
 const draftWrites = new WeakMap();
@@ -2755,8 +2813,17 @@ function docsReadyForResend() {
 }
 function documentsReturnAction() {
   hideBanner();
+  // A documents retry chains into the code send on success, so the
+  // contact typed on the preview must be collected first — never
+  // send the chained prep to an empty or stale number. Only when
+  // the inputs are on screen: elsewhere S.d already holds them.
+  if ($('c_phone')) collectStep6();
   if (docsReadyForResend()) {
     dropSent('SUBMIT_S3_DOCS'); dropSent('SUBMIT_S4_PREP');
+    // A deliberate new documents attempt voids the old pass record:
+    // otherwise a DOCS_NEXT_BLOCKED ack for THIS attempt would be
+    // suppressed as a stale failure of an op that once passed.
+    if (S._passedOps) { delete S._passedOps.SUBMIT_S3_DOCS; delete S._passedOps.SUBMIT_S4_PREP; }
     S.d.docsDone = false; S._docsReturnPending = true;
     note('⏳ থাকা কাগজ আবার সাইটে পাঠানো হচ্ছে…', 'info');
     emitStep('SUBMIT_S3_DOCS', payloadFor('SUBMIT_S3_DOCS'));
@@ -3011,7 +3078,10 @@ function advanceAndSend(n, op, payload) {
   // engine sync background queue-তে (pumpOpQ) sequential চলে। guardOpBusy-র
   // "এক মুহূর্ত পরে আবার চাপুন" block সরানো হলো।
   S.d.uiStep = n;
-  if (op === 'SUBMIT_S3_DOCS') S.d.docsDone = true;
+  // Documents are done only on the engine's successful S3 ack,
+  // never on our own navigation: the preview still opens instantly,
+  // we just do not claim an upload BDRIS has not accepted yet.
+  if (op === 'SUBMIT_S3_DOCS') S.d.docsDone = false;
   // SUBMIT-SAFETY (2026-10-30, forward-Next auto-save): the old
   // `if (S.draftId) saveDraft(n)` never saved a FRESH filing — no
   // draftId exists until an explicit save or step-6 auto-save, so
@@ -4219,7 +4289,7 @@ function renderStep6() {
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">৬</span> আবেদন প্রিভিউ — জমার আগেই সব দেখে নিন</div>' +
     '<p class="hint">এটাই আপনার পূর্ণ আবেদন — কাগজপত্রসহ সব তথ্য এখান থেকেই মূল সাইটে যাবে। কোনো অংশে ভুল দেখলে সেই অংশের পাশের “✏️ ঠিক করুন” চাপলেই সরাসরি সেই ধাপে গিয়ে ঠিক করতে পারবেন। সব ঠিক থাকলে নিচের নম্বর মিলিয়ে “📲 কোড পাঠান” চাপুন — মোবাইলে আসা কোডটিই শেষ ধাপ।</p></div>' +
-    parentSyncPendingHtml() +
+    parentSyncPendingHtml() + docsSyncPendingHtml() +
     pvSheetHtml(true, { contactInputsBelow: true }) +
     '<div class="sec"><div class="sub-h"><span class="snum">📞</span> যোগাযোগ — এই নম্বরেই কোড আসবে</div>' +
     '<p class="hint">নম্বরটি হাতে রাখুন — কোড এসে গেলে নিচের ঘরে বসাতে পারবেন। চাইলে এখান থেকেই খসড়ায় রেখে পরে ফিরে আসতে পারবেন।</p></div>' +
@@ -4879,6 +4949,11 @@ function sendOtp() {
   // (phased: send now, submit after the OTP) instead of bot
   // SUBMIT_S4_PREP. The direct path never renders 'sending'
   // before server proof (see directSend).
+  // Documents still blocked on BDRIS: a code press is the documents
+  // retry (saved exact docs, code send chained only on a real S3
+  // ack) — never a direct/prep bypass that would fail generically
+  // or claim a code the documents step cannot reach yet.
+  if (docsSyncPending()) { documentsReturnAction(); return; }
   if (!parentSyncPending() && directHttpEnabled()) { directSend(); return; }
   // ALL-BUGS (a): NO OTP view before server proof — not even a
   // 'sending' view. The old code rendered the OTP view here and
@@ -5088,7 +5163,7 @@ function renderPreview(backFn, editable, { addressReview = false } = {}) {
       : editable
       ? '<p class="hint">তথ্য মিলিয়ে নিন। সব ঠিক থাকলে “কোড পাঠান” চাপুন। কোডটি এই পেজেই বসাতে পারবেন।</p></div>'
       : '<p class="hint">নিচের তথ্যগুলোই মূল জন্ম নিবন্ধন সাইটে যাবে। কিছু ভুল থাকলে “← তথ্য মিলিয়ে ফিরে যান” চেপে ঠিক করে আবার আসুন।</p></div>') +
-    (addressReview ? '' : parentSyncPendingHtml()) +
+    (addressReview ? '' : parentSyncPendingHtml() + docsSyncPendingHtml()) +
     pvSheetHtml(!!editable) +
     (editable ? '<div id="pvOtpSec"></div>' : '')
   );
@@ -6015,6 +6090,16 @@ function chainAck(d) {
       renderPreview(() => renderAuto(), true);
       return;
     }
+    if (o.op === 'SUBMIT_S3_DOCS' && markDocsSyncBlocked(d, failed)) {
+      // Same no-stop shape as parents: preview with the honest
+      // pending line, real reason, one documents retry. The chain
+      // never continues to the code send on blocked documents.
+      dropSent(o.op); S.chain = null; busy(false);
+      S.d.uiStep = 6; autoSaveDraft(6);
+      renderPreview(() => renderAuto(), true);
+      showDocsBlockedBanner();
+      return;
+    }
     const p = $('pr' + c.k); if (p) p.className = 'prow err';
     if (o.op) dropSent(o.op); // ব্যর্থ ধাপ সাইটে যাওয়া গণ্য নয় — রিট্রাই আবার পাঠাবে
     showFail(failed.map(f => (f.field ? f.field + ' — ' : '') + (f.reason || 'সমস্যা হয়েছে')));
@@ -6027,6 +6112,7 @@ function chainAck(d) {
   }
   hideFail();
   if (['SUBMIT_S2', 'SUBMIT_S2B', 'SUBMIT_S3_DOCS'].includes(o.op)) clearParentSyncPending();
+  if (o.op === 'SUBMIT_S3_DOCS') { S.d.docsDone = true; clearDocsSyncPending(); } // only a real S3 ack proves the documents
   // Debug-2 (2026-10-26): uiStep is a SCREEN number (advanceAndSend
   // and manualStepAck both use the OPS step: S0 done -> screen 2,
   // S1 done -> screen 3), but the engine returns SITE-step numbers
@@ -6121,6 +6207,17 @@ function otpPrepAck(d) {
       renderAuto();
       $('a_phone')?.focus();
     }, 'নম্বর বদলান');
+    return;
+  }
+  if ((d.blocked || failed.length) && markDocsSyncBlocked(d, failed)) {
+    // The prep replay reached the documents step and BDRIS Next
+    // still refused it: no code was sent, so no generic prep retry
+    // loop — preview, real reason, one documents retry.
+    dropSent('SUBMIT_S3_DOCS'); dropSent('SUBMIT_S4_PREP');
+    S._heldPrep = null; busy(false); hideFail();
+    S.d.uiStep = 6; autoSaveDraft(6);
+    renderPreview(() => renderAuto(), true);
+    showDocsBlockedBanner();
     return;
   }
   if (d.blocked || failed.length) {
@@ -6329,7 +6426,12 @@ function manualStepAck(d) {
     // that have NOT passed keep their failure display.
     if (op && S._passedOps && S._passedOps[op]) { opAbort(); busy(false); return; }
     if (staleAck) { if (op) dropSent(op); return; } // পুরনো ধাপের ব্যর্থতা — মেরামত চলছে, নীরব থাকি
-    if (op === 'SUBMIT_S4_PREP' && handleParentSyncPrepFailure(d, failed, () => sendOtp())) return;
+    // Documents Next still blocked (the S3 op itself, or the prep
+    // replay reaching it): handled below after the queue rescue, so
+    // a queued code send is dropped instead of repumped, and the
+    // parent-pending prep handler never swallows the real blocker.
+    const _docsBlocked = (op === 'SUBMIT_S3_DOCS' || op === 'SUBMIT_S4_PREP') && !!docsNextBlockedItem(failed);
+    if (!_docsBlocked && op === 'SUBMIT_S4_PREP' && handleParentSyncPrepFailure(d, failed, () => sendOtp())) return;
     if (op === 'SUBMIT_S2' && S.cur === 3 && $('father_brn')) {
       collectStep3();
       if (continueOwnFlowAfterParentBlock(d, failed)) return;
@@ -6371,7 +6473,12 @@ function manualStepAck(d) {
     const _failHeldOtp = (_failSavedOtp && op !== 'SUBMIT_S4_OTP') ? _failSavedOtp : null;
     if (_failHeldOtp) S._pendingSubmit = _failHeldOtp;
     const _failDropped = (S._opQ || []).map(j => j.op);
-    const _failWillRepump = !!(_failSavedPrep && op !== 'SUBMIT_S4_PREP' && S.ready && socket.connected);
+    // Never repump a queued code send while the documents are still
+    // blocked: BDRIS is not on the contact step, the prep could only
+    // fail generically, and no code may be claimed. The user's one
+    // documents retry below is the path; on its real S3 ack the
+    // existing _docsReturnPending chain sends the code.
+    const _failWillRepump = !!(_failSavedPrep && !_docsBlocked && op !== 'SUBMIT_S4_PREP' && S.ready && socket.connected);
     traceQ('FAILQ', op, { saved: !!_failSavedPrep, repump: _failWillRepump, ready: !!S.ready, conn: !!(typeof socket !== 'undefined' && socket && socket.connected), dropped: _failDropped });
     // Demo-proven (2026-10-26): UI advances instantly (advanceAndSend
     // calls goStep before the engine ack), so a failed ack for an
@@ -6397,12 +6504,25 @@ function manualStepAck(d) {
       autoSaveDraft(3);
       _failLines.push('আপনার তথ্য হারায়নি — এই পর্দাতেই আছে। মিলিয়ে দেখে আবার “পরবর্তী” চাপুন।');
     }
-    if (_failLines.length) showFail(_failLines);
-    note('⚠️ ' + san(d.message || 'কিছু মিলছে না — ঠিক করে আবার চেষ্টা করুন'), 'warn');
+    if (_docsBlocked) hideFail(); // nothing for the user to fix — the banner below carries the real reason calmly
+    else if (_failLines.length) showFail(_failLines);
+    if (!_docsBlocked) note('⚠️ ' + san(d.message || 'কিছু মিলছে না — ঠিক করে আবার চেষ্টা করুন'), 'warn');
     if (op) dropSent(op); // ব্যর্থ ধাপ সাইটে যাওয়া গণ্য নয় — রিট্রাই আবার পাঠাবে
     opAbort();
     busy(false); // আটকে গেলে বাটন আবার চালু — নইলে রিট্রাই/খসড়া কিছুই চাপা যায় না
     if (_failWillRepump) { (S._opQ = S._opQ || []).push(_failSavedPrep); pumpOpQ(); }
+    if (_docsBlocked && markDocsSyncBlocked(d, failed)) {
+      // Honest pending on the complete filing, saved with the draft;
+      // any held code send dies here too, so no fresh-session
+      // recovery can resurrect it beside blocked documents.
+      dropSent('SUBMIT_S3_DOCS'); dropSent('SUBMIT_S4_PREP');
+      S._heldPrep = null;
+      S.d.uiStep = Math.max(S.d.uiStep || 0, 6);
+      autoSaveDraft(6);
+      paintDocsSyncPending();
+      showDocsBlockedBanner();
+      return;
+    }
     // সাইট যোগাযোগ ধাপে নেই — branch on the machine-readable code
     // the engine returns, NEVER on the Bengali reason text (the old
     // regex broke whenever the reason wording changed). Retrying
@@ -6518,6 +6638,7 @@ function manualStepAck(d) {
   }
   if (op && !staleAck) { (S._passedOps = S._passedOps || {})[op] = true; }
   if (['SUBMIT_S2', 'SUBMIT_S2B', 'SUBMIT_S3_DOCS'].includes(op) || (op === 'SUBMIT_S4_PREP' && d.otpSent === true)) clearParentSyncPending();
+  if (op === 'SUBMIT_S3_DOCS' && !staleAck) { S.d.docsDone = true; clearDocsSyncPending(); } // only a real S3 ack proves the documents; a queued prep then continues on opFinish's pump
   // সফল ack → এই ধাপ সাইটে বসে গেছে: uiStep এগোই। ফলে পেছনে গিয়ে তথ্য না বদলে
   // “পরবর্তী” চাপলে সাইটে আবার পাঠানো হয় না — শুধু UI এগোয় (ডুপ্লিকেট নয়)।
   // (stale ack — নতুন সেশনের পুরনো উত্তর — গণনায় ধরা হয় না)

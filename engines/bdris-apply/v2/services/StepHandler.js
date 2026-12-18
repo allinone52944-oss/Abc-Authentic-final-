@@ -1789,6 +1789,300 @@ class StepHandler {
     return { ok: true };
   }
 
+  // ── DOCS-NEXT-REAL-REASON (2026-12-18) ──
+  // Live: both documents uploaded (row collapse), documents Next
+  // clicked, contact step never came, and the customer only got the
+  // generic "ক্লিকের পর পরের ধাপ আসেনি". Root causes, all here:
+  // _detectValidationBlock read only visible .text-danger /
+  // .invalid-feedback, ~15s after the click (BDRIS toasts are gone
+  // by then, and label.error was never read); the attachment type
+  // select was fire-and-forget (.catch(()=>{}), no read-back); the
+  // declaration tick was never read back; the uploaded list was
+  // never checked. The helpers below capture the site's OWN fresh
+  // words promptly, prove what can be proven, and allow exactly
+  // one bounded recovery. No document is invented or substituted,
+  // a proven upload is never duplicated, and a genuine BDRIS block
+  // is reported with its real (number-scrubbed) reason, not forced.
+
+  // Site error text can carry a BRN / phone / application number.
+  // Any run of 6+ digits (ASCII or Bengali, separators included)
+  // is masked before the text is logged or shown; short numbers
+  // that ARE the reason (type 40/41, 2MB, 180 days) survive.
+  _scrubSiteReason(text) {
+    return String(text || '')
+      .replace(/[0-9০-৯]+(?:[ \-][0-9০-৯]+)*/g, (m) => (
+        (m.match(/[0-9০-৯]/g) || []).length >= 6 ? '•••' : m
+      ))
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 300);
+  }
+
+  // One snapshot of every error surface BDRIS is known to use:
+  // toasts (.jq-toast-single, success toasts excluded), jQuery-
+  // validate label.error, .text-danger / .invalid-feedback, and a
+  // visible modal/dialog. Hidden errors contribute their FIELD
+  // NAME only — hidden text/values never leave the page.
+  async _snapshotSiteErrors() {
+    return this.page.evaluate(() => {
+      const visible = [];
+      const hiddenFields = [];
+      const isVis = (e) => {
+        try {
+          if (!(e.getClientRects && e.getClientRects().length) && e.offsetParent === null) return false;
+          if (typeof getComputedStyle === 'function') {
+            const cs = getComputedStyle(e);
+            if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+          }
+          return true;
+        } catch { return false; }
+      };
+      const fieldOf = (e) => {
+        try {
+          const forId = e.htmlFor || (e.getAttribute && e.getAttribute('for')) || '';
+          if (forId) return String(forId);
+          if (e.id && /-error$/i.test(e.id)) return String(e.id).replace(/-error$/i, '');
+          let p = e.parentElement;
+          for (let i = 0; i < 4 && p; i++, p = p.parentElement) {
+            const inp = p.querySelector && p.querySelector('input:not([type=hidden]), select, textarea');
+            if (inp && (inp.name || inp.id)) return String(inp.name || inp.id);
+          }
+        } catch { /* field is diagnostic only */ }
+        return '';
+      };
+      const collect = (sel, kind) => {
+        let els = [];
+        try { els = Array.from(document.querySelectorAll(sel) || []); } catch { els = []; }
+        for (const e of els) {
+          if (kind === 'toast' && /jq-icon-success/.test(String(e.className || ''))) continue;
+          const t = String(e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
+          // A bare required asterisk is decoration, not a reason.
+          if (t.length < 3 || /^[\*\s:।.]+$/.test(t)) continue;
+          if (isVis(e)) visible.push({ kind, text: t.slice(0, 300), field: fieldOf(e) });
+          else if (kind !== 'toast' && kind !== 'modal') {
+            const f = fieldOf(e);
+            if (f && !hiddenFields.includes(f)) hiddenFields.push(f);
+          }
+        }
+      };
+      collect('.jq-toast-single', 'toast');
+      collect('label.error', 'label');
+      collect('.text-danger, .invalid-feedback', 'inline');
+      collect('.modal.show, .modal.in, .swal2-popup, [role="dialog"]', 'modal');
+      return { visible, hiddenFields };
+    }).catch(() => ({ visible: [], hiddenFields: [] }));
+  }
+
+  // Errors present in `after` that were NOT already on screen in
+  // `before` — a stale toast or a static inline note can never be
+  // presented as this click's reason.
+  _freshSiteErrors(before, after) {
+    const key = (e) => `${e.kind}|${e.text}|${e.field || ''}`;
+    const seen = new Set(((before && before.visible) || []).map(key));
+    const visible = [];
+    for (const e of ((after && after.visible) || [])) {
+      if (seen.has(key(e)) || visible.some((v) => key(v) === key(e))) continue;
+      visible.push(e);
+    }
+    const hiddenBefore = new Set((before && before.hiddenFields) || []);
+    const hiddenFields = (((after && after.hiddenFields) || [])).filter((f) => !hiddenBefore.has(f));
+    return { visible, hiddenFields };
+  }
+
+  // The site's own validateForm() probe, extracted from S4Prep
+  // (same shape it always consumed, plus per-field errors so the
+  // documents step can keep only docs-relevant lines — a whole-form
+  // probe on the docs step may also flag the not-yet-reached phone).
+  async _validateFormProbe() {
+    return this.page.evaluate(() => {
+      try {
+        const ok = (typeof validateForm === 'function') ? validateForm() : null;
+        const errs = [];
+        const fieldErrs = [];
+        document.querySelectorAll('.form-to-be-validated label.error, .form-to-be-validated .text-danger, .form-to-be-validated .invalid-feedback').forEach((e) => {
+          if (e.offsetParent === null) return;
+          const t = (e.innerText || '').trim();
+          if (!t) return;
+          if (!errs.includes(t)) errs.push(t.slice(0, 100));
+          let field = String(e.htmlFor || (e.getAttribute && e.getAttribute('for')) || '');
+          if (!field && e.id && /-error$/i.test(e.id)) field = String(e.id).replace(/-error$/i, '');
+          if (!field) {
+            let p = e.parentElement;
+            for (let i = 0; i < 4 && p && !field; i++, p = p.parentElement) {
+              const inp = p.querySelector && p.querySelector('input:not([type=hidden]), select, textarea');
+              if (inp) field = String(inp.name || inp.id || '');
+            }
+          }
+          if (!fieldErrs.some((x) => x.text === t.slice(0, 300) && x.field === field)) {
+            fieldErrs.push({ text: t.slice(0, 300), field });
+          }
+        });
+        const g = (s) => { const el = document.querySelector(s); return el ? String(el.value || '').slice(0, 30) : ''; };
+        return { valid: ok, errs: errs.slice(0, 5), fieldErrs: fieldErrs.slice(0, 8), phone: g('#phone'), email: g('#email') };
+      } catch (e) { return { valid: null, errs: [], fieldErrs: [], phone: '', email: '' }; }
+    }).catch(() => ({ valid: null, errs: [], fieldErrs: [], phone: '', email: '' }));
+  }
+
+  // Declaration + relation + applicantName: tick/refill exactly
+  // what is missing, then READ BACK. Both declaration selectors
+  // (input[name="declaration"] here, #declaration in S4's autofix)
+  // are honoured. A visible checked relation is never overridden;
+  // a missing one is re-picked exactly as submitS3 picked it (the
+  // wanted value, OTHER/OTHERS interchangeable, and — only for a
+  // non-other relation — the same SELF/FATHER fallback). With no
+  // wanted relation known, none is invented. Returns proof state,
+  // never a claim: declaration null = no checkbox on the page.
+  async _ensureDocsAttestation({ wantRelation = null, otherRelation = false, applicantNameFallback = '' } = {}) {
+    return this.page.evaluate(({ want, other, nmFb }) => {
+      const out = { declaration: null, relation: null, relationVisible: false, nameFilled: false, namePresent: false };
+      const isVis = (e) => !!(e && e.offsetParent !== null && e.getClientRects && e.getClientRects().length);
+      // Relation first: picking it may auto-fill #applicantName.
+      let radios = [];
+      try { radios = Array.from(document.querySelectorAll('input[name="relationWithApplicant"]') || []); } catch { radios = []; }
+      if (radios.length) {
+        let checked = radios.find((r) => r.checked && isVis(r));
+        if (!checked && want) {
+          const vis = radios.filter(isVis);
+          let t = vis.find((r) => r.value === want);
+          if (!t && ['OTHER', 'OTHERS'].includes(want)) t = vis.find((r) => ['OTHER', 'OTHERS'].includes(r.value));
+          if (!t && !other) t = vis.find((r) => r.value === 'SELF') || vis.find((r) => r.value === 'FATHER') || vis[0];
+          if (t) { try { t.click(); } catch { /* read-back decides */ } }
+          checked = radios.find((r) => r.checked && isVis(r));
+        }
+        const any = checked || radios.find((r) => r.checked);
+        out.relation = any ? String(any.value || '') : null;
+        out.relationVisible = !!checked;
+      }
+      const boxes = [];
+      for (const sel of ['input[name="declaration"]', '#declaration']) {
+        try {
+          const e = document.querySelector(sel);
+          if (e && !boxes.includes(e)) boxes.push(e);
+        } catch { /* next selector */ }
+      }
+      if (boxes.length) {
+        for (const d of boxes) {
+          if (d.checked) continue;
+          try { d.click(); } catch { /* read-back decides */ }
+          if (!d.checked && !d.disabled) {
+            d.checked = true;
+            try {
+              d.dispatchEvent(new Event('input', { bubbles: true }));
+              d.dispatchEvent(new Event('change', { bubbles: true }));
+            } catch { /* read-back decides */ }
+          }
+        }
+        out.declaration = boxes.every((d) => !!d.checked);
+      }
+      const nm = document.querySelector('#applicantName');
+      if (nm) {
+        out.namePresent = true;
+        if (String(nm.value || '').trim().length < 2 && nmFb) {
+          if (nm.removeAttribute) nm.removeAttribute('readonly');
+          nm.value = nmFb;
+          try {
+            nm.dispatchEvent(new Event('input', { bubbles: true }));
+            nm.dispatchEvent(new Event('change', { bubbles: true }));
+          } catch { /* value is set either way */ }
+          out.nameFilled = String(nm.value || '').trim().length >= 2;
+        }
+      }
+      return out;
+    }, { want: wantRelation, other: !!otherRelation, nmFb: applicantNameFallback || '' })
+      .catch(() => ({ declaration: null, relation: null, relationVisible: false, nameFilled: false, namePresent: false }));
+  }
+
+  // Best-effort read of the site's uploaded-attachment list.
+  // LIMIT (honest): BDRIS may not expose a recognisable list at
+  // all, or may label rows in words not known here — then this
+  // returns exposed:false and the proof stays row-collapse + type
+  // read-back; absence of a list never fails a good upload and is
+  // never presented as proof either way. A pending row (still
+  // holding the type select / file input) is excluded: its option
+  // list mentions every type. A type counts only from a structured
+  // value (data-*, hidden input), an exact type cell, or a known
+  // type label — never from digits inside a file name.
+  async _uploadedDocTypes() {
+    return this.page.evaluate(() => {
+      const sels = [
+        '.uploaded-files tr', '.uploaded-files li', '#uploadedFiles tr', '#uploadedFiles li',
+        '.attachment-list tr', '.attachment-list li', '#attachmentList tr', '#attachmentList li',
+        '[class*="uploaded"] tr', '[class*="uploaded"] li', 'table.files tr', '.files tr',
+        '.fileupload .files tr', '[class*="attachment"] tbody tr',
+      ];
+      const rows = [];
+      for (const sel of sels) {
+        try {
+          for (const e of Array.from(document.querySelectorAll(sel) || [])) {
+            if (!rows.includes(e)) rows.push(e);
+          }
+        } catch { /* next selector */ }
+      }
+      const usable = rows.filter((r) => {
+        try {
+          if (r.querySelector && r.querySelector('select.attchment-type-upload, select.attachment-type-upload, input[type="file"]')) return false;
+        } catch { /* keep the row */ }
+        return String(r.innerText || r.textContent || '').trim().length > 0;
+      });
+      const types = [];
+      const add = (t) => { if (t && !types.includes(t)) types.push(t); };
+      for (const r of usable) {
+        const structured = [];
+        try {
+          for (const a of ['data-type', 'data-attachment-type', 'data-file-type', 'data-value']) {
+            const v = r.getAttribute && r.getAttribute(a);
+            if (v) structured.push(String(v).trim());
+          }
+          if (r.querySelectorAll) {
+            for (const h of Array.from(r.querySelectorAll('input[type="hidden"], select') || [])) {
+              structured.push(String(h.value || '').trim());
+            }
+          }
+        } catch { /* labels below still apply */ }
+        for (const v of structured) if (v === '40' || v === '41') add(v);
+        let cells = [];
+        try { cells = r.querySelectorAll ? Array.from(r.querySelectorAll('td, span') || []) : []; } catch { cells = []; }
+        for (const c of cells) {
+          const t = String(c.innerText || c.textContent || '').trim();
+          if (t === '40' || t === '৪০') add('40');
+          if (t === '41' || t === '৪১') add('41');
+        }
+        const text = String(r.innerText || r.textContent || '');
+        if (/ডাক্তার|চিকিৎসা|শিক্ষা|medical|education/i.test(text)) add('40');
+        if (/ঠিকানার প্রমাণ|ঠিকানা প্রমাণ|address proof|proof of address/i.test(text)) add('41');
+      }
+      return { exposed: usable.length > 0 && types.length > 0, types, rowCount: usable.length };
+    }).catch(() => ({ exposed: false, types: [], rowCount: 0 }));
+  }
+
+  async _attemptDocsNext(label, contactAnchors) {
+    const before = await this._snapshotSiteErrors();
+    const nxt = await this._clickNextAndWait(label, { skipPostClickWaits: true });
+    if (!nxt.ok) {
+      return {
+        advanced: false, clickReason: nxt.reason || `"${label}" ক্লিক করা যায়নি`,
+        fresh: { visible: [], hiddenFields: [] }, current: await this._snapshotSiteErrors(),
+      };
+    }
+    const freshVisible = [];
+    const freshHidden = [];
+    let current = before;
+    for (let i = 0; i < 14; i++) {
+      current = await this._snapshotSiteErrors();
+      const f = this._freshSiteErrors(before, current);
+      for (const e of f.visible) {
+        if (!freshVisible.some((v) => v.kind === e.kind && v.text === e.text && v.field === e.field)) freshVisible.push(e);
+      }
+      for (const h of f.hiddenFields) if (!freshHidden.includes(h)) freshHidden.push(h);
+      if (await this._waitVisible(contactAnchors, 200)) return { advanced: true };
+      // A duplicate warning can hold the advance until OK — the
+      // old flow dismissed it before waiting; keep that, once.
+      if (i === 2) await this._dismissNotices().catch(() => false);
+      await this.page.waitForTimeout(150);
+    }
+    return { advanced: false, fresh: { visible: freshVisible, hiddenFields: freshHidden }, current };
+  }
+
   async submitS3(data = {}) {
     const failed = [];
     this.progress('🔄 ধাপ ৪: প্রত্যয়ন ও কাগজপত্র...');
@@ -1860,6 +2154,8 @@ class StepHandler {
     // রেডিওর মধ্যেই বাছাই; UI-এর পছন্দ না মিললে নিজ(SELF) → পিতা(FATHER) fallback।
     let relBn = '';
     const REL_BN = { OTHER: 'অন্যান্য', FATHER: 'পিতা', MOTHER: 'মাতা', SELF: 'নিজ', GRANDFATHER: 'পিতামহ', GRANDMOTHER: 'পিতামহী', MATERNALGRANDFATHER: 'মাতামহ', MATERNALGRANDMOTHER: 'মাতামহী', GUARDIAN: 'অভিভাবক', OTHERS: 'অন্যান্য' };
+    let docsWantRelation = null;
+    let docsOtherRelation = false;
     if (data.relation) {
       const REL_VALUE = { 'পিতা': 'FATHER', 'মাতা': 'MOTHER', 'নিজ': 'SELF', 'পিতামহ': 'GRANDFATHER', 'পিতামহী': 'GRANDMOTHER', 'মাতামহ': 'MATERNALGRANDFATHER', 'মাতামহী': 'MATERNALGRANDMOTHER', 'অভিভাবক': 'GUARDIAN', 'অন্যান্য': 'OTHERS' };
       const requested = REL_VALUE[data.relation] || String(data.relation).toUpperCase();
@@ -1886,6 +2182,8 @@ class StepHandler {
       const dobYear = parseInt(String(dobIso || '').slice(0, 4), 10);
       const pre2013 = isFinite(dobYear) && dobYear > 1900 && dobYear < 2013;
       const wantVal = pre2013 && !otherRelation ? 'SELF' : requested;
+      docsWantRelation = wantVal;
+      docsOtherRelation = otherRelation;
       let pick = await pickRel(wantVal);
       await this.page.waitForTimeout(700);
       let state = await readRelState();
@@ -1942,8 +2240,30 @@ class StepHandler {
       }
     }
     // ঘোষণা checkbox
-    const decl = await this.page.$('input[name="declaration"]');
-    if (decl) { await decl.check().catch(async () => { await decl.click(); }); }
+    // DOCS-NEXT-REAL-REASON: the old tick was never read back and a
+    // missing checkbox was silently skipped. Now declaration (both
+    // selectors), relation and applicantName are ticked/refilled
+    // exactly and read back; the proof state is kept for the blocked
+    // reason, never pushed as a failure before the site has spoken.
+    const docsNameFallback = () => {
+      const s1 = data.s1 || {};
+      const fullEn = [s1.firstNameEn, s1.lastNameEn].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
+      return docsOtherRelation ? transitName(data.other?.en) : (fullEn.length >= 2 ? fullEn : 'Applicant');
+    };
+    const ensureAttestation = async () => {
+      const state = await this._ensureDocsAttestation({
+        wantRelation: docsWantRelation,
+        otherRelation: docsOtherRelation,
+        applicantNameFallback: docsNameFallback(),
+      });
+      if (state.relationVisible) {
+        // Proven now: an earlier transient relation miss is stale.
+        const i = failed.findIndex((f) => f.field === 'আবেদনকারী' && /রেডিও নির্বাচন হয়নি/.test(f.reason || ''));
+        if (i >= 0) failed.splice(i, 1);
+      }
+      return state;
+    };
+    let attestation = await ensureAttestation();
 
     // ডকুমেন্ট — শুধু image (jpg/jpeg/png), প্রতিটি ≤2MB, কমপক্ষে ১টি বাধ্যতামূলক
     const docs = (Array.isArray(data.docs) ? data.docs : []).filter(d => typeof d?.base64 === 'string' && d.base64.length);
@@ -1963,6 +2283,15 @@ class StepHandler {
       return { ok: false, step: 4, message: '❌ ডকুমেন্ট বাধ্যতামূলক', failed, blocked: true };
     }
     const anyInput = await this.page.$('input[type="file"]');
+    let attemptUpload = null;
+    const uploadedTypes = new Set();
+    const reasonOf = (code, wantType) => code === 'no-input' ? 'আপলোড ঘর পাওয়া যায়নি'
+      : code === 'no-row' ? 'File Type row আসেনি'
+      : code === 'type-wrong' ? `কাগজের ধরন ${wantType || ''} সাইটে ঠিকমতো বসেনি — ভুল ধরনে আপলোড করা হয়নি, আবার চেষ্টা করুন`
+      : code === 'no-start' ? 'Start বাটন পাওয়া যায়নি'
+      : code === 'start-failed' ? 'Start চাপা যায়নি'
+      : code === 'not-confirmed' ? 'আপলোড শেষ হয়েছে কিনা নিশ্চিত হওয়া যায়নি — আবার চেষ্টা করুন'
+      : 'আপলোড করা যায়নি';
     if (!anyInput) {
       failed.push({ field: 'ডকুমেন্ট', reason: 'ফাইল ইনপুট পাওয়া যায়নি' });
     } else {
@@ -1970,9 +2299,8 @@ class StepHandler {
       // GATE: 40 ও 41 দুটোই না হলে BDRIS "পরবর্তী" আটকায় (live-mapped 2026-10-09)
       // 2026-10-11: প্রতিটি আপলোডের পর Angular input নোড নতুন করে বানায় — তাই
       // প্রতি ফাইলে ফ্রেশ হ্যান্ডেল নিতে হয়, নাহলে ২য় ফাইলে row-ই আসে না (stale node)।
-      const uploadedTypes = new Set();
       const typeSel = 'select.attchment-type-upload, select.attachment-type-upload';
-      const attemptUpload = async (d, wantType) => {
+      attemptUpload = async (d, wantType) => {
         const fi = await this.page.$('input[type="file"][name="files"], input[type="file"]');
         if (!fi) return 'no-input';
         await fi.setInputFiles([{
@@ -1982,7 +2310,35 @@ class StepHandler {
         }]);
         const sel = await this.page.waitForSelector(typeSel, { state: 'visible', timeout: 12000 }).catch(() => null);
         if (!sel) return 'no-row';
-        await sel.selectOption(wantType).catch(() => {});
+        // DOCS-NEXT-REAL-REASON: the type select used to be
+        // fire-and-forget (.catch(()=>{}), no read-back), so a row
+        // could upload with an empty/wrong type and the documents
+        // Next then blocked for no visible reason. A real Playwright
+        // handle always has evaluate; without proof the upload does
+        // not count and Start is never clicked under a wrong type.
+        const readType = async () => (typeof sel.evaluate === 'function'
+          ? sel.evaluate((e) => String(e.value || '')).catch(() => null)
+          : null);
+        const selected = await sel.selectOption(wantType).then(() => true).catch(() => false);
+        if (!selected) console.log('S3-TYPE: selectOption failed, want=' + wantType);
+        let typeNow = await readType();
+        if (typeNow !== wantType && typeof sel.evaluate === 'function') {
+          // One exact correction, only if the site really offers the
+          // wanted option; change events fired the site's own way.
+          typeNow = await sel.evaluate((e, v) => {
+            const opts = Array.from(e.options || []);
+            if (!opts.some((o) => String(o.value) === v)) return String(e.value || '');
+            e.value = v;
+            try {
+              e.dispatchEvent(new Event('input', { bubbles: true }));
+              e.dispatchEvent(new Event('change', { bubbles: true }));
+              if (typeof jQuery !== 'undefined') jQuery(e).trigger('change');
+            } catch { /* read-back below decides */ }
+            return String(e.value || '');
+          }, wantType).catch(() => null);
+          if (typeNow === wantType) console.log('S3-TYPE: corrected to ' + wantType);
+        }
+        if (typeNow !== wantType) return 'type-wrong';
         await this.page.waitForTimeout(500);
         const startBtn = await this.page.locator('button:has-text("Start")').first().elementHandle().catch(() => null);
         if (!startBtn) return 'no-start';
@@ -2005,12 +2361,6 @@ class StepHandler {
         await this.page.waitForTimeout(800);
         return 'ok';
       };
-      const reasonOf = (code) => code === 'no-input' ? 'আপলোড ঘর পাওয়া যায়নি'
-        : code === 'no-row' ? 'File Type row আসেনি'
-        : code === 'no-start' ? 'Start বাটন পাওয়া যায়নি'
-        : code === 'start-failed' ? 'Start চাপা যায়নি'
-        : code === 'not-confirmed' ? 'আপলোড শেষ হয়েছে কিনা নিশ্চিত হওয়া যায়নি — আবার চেষ্টা করুন'
-        : 'আপলোড করা যায়নি';
       for (const d of good) {
         const wantType = d.docType === '41' ? '41' : '40';
         try {
@@ -2023,7 +2373,7 @@ class StepHandler {
             uploadedTypes.add(wantType);
             this.progress(`✔ ডকুমেন্ট: ${d.name} (ধরন ${wantType})`);
           } else {
-            failed.push({ field: 'ডকুমেন্ট', reason: `${d.name} — ${reasonOf(r)}` });
+            failed.push({ field: 'ডকুমেন্ট', reason: `${d.name} — ${reasonOf(r, wantType)}` });
           }
         } catch (e) {
           failed.push({ field: 'ডকুমেন্ট', reason: `${d.name}: আপলোড করা যায়নি — আবার চেষ্টা করুন` });
@@ -2036,20 +2386,105 @@ class StepHandler {
       }
     }
     const contactAnchors = ['#email', 'input[name="email"]', '#phone', 'input[name="phone"]'];
-    const nxt = await this._clickNextAndWait('পরবর্তী (ধাপ ৪)');
-    if (!nxt.ok) failed.push({ field: nxt.field, reason: nxt.reason });
-    else {
-      await this._dismissNotices();
-      // সত্যিই যোগাযোগ-ধাপে গেল কি না — নাহলে চুপচাপ আটকে থাকা UI-তে ধরা পড়বে না
-      if (!(await this._waitVisible(contactAnchors, 5000))) {
-        const b = await this._detectValidationBlock(contactAnchors);
-        console.log('S3-BLOCK:', b.reason);
-        failed.push({ field: 'ডকুমেন্ট ধাপ', reason: (b.blocked && b.reason) || 'সাইট পরের ধাপে যায়নি — কাগজপত্র মিলিয়ে দেখুন' });
+    // Uploaded-list proof, recorded before Next (best effort; an
+    // unexposed list changes nothing — see _uploadedDocTypes).
+    const listBeforeNext = await this._uploadedDocTypes();
+    console.log('S3-UPLOADED-LIST:', JSON.stringify(listBeforeNext));
+    // DOCS-NEXT-REAL-REASON: snapshot BEFORE the click, click with
+    // the post-click waits skipped, then poll the site's error
+    // surfaces and the contact anchors together while a toast is
+    // still on screen. Fresh errors (not on screen before) are this
+    // click's reason; errors still present at the end are the
+    // fallback (a toast that outlived the first attempt is not
+    // "fresh" again on the retry).
+    const attemptDocsNext = (label) => this._attemptDocsNext(label, contactAnchors);
+    // The real reason, in evidence order: fresh site words, site
+    // words still on screen, hidden field names only, the click's
+    // own failure, docs-relevant validateForm() lines, a provably
+    // unticked declaration — else null (the site said nothing).
+    const blockReason = async (attempt) => {
+      const line = (e) => this._scrubSiteReason(e.text) + (e.field ? ` [${e.field}]` : '');
+      const visible = attempt.fresh.visible.length ? attempt.fresh.visible : (attempt.current.visible || []);
+      if (visible.length) {
+        const lines = [...new Set(visible.map(line))].slice(0, 3);
+        return { text: `BDRIS এগোতে দিচ্ছে না — ${lines.join(' | ')}`, fresh: !!attempt.fresh.visible.length };
+      }
+      const hidden = attempt.fresh.hiddenFields.length ? attempt.fresh.hiddenFields : (attempt.current.hiddenFields || []);
+      if (hidden.length) return { text: `BDRIS এগোতে দিচ্ছে না — লুকানো ঘরে ভুল আছে: ${hidden.slice(0, 5).join(', ')}`, fresh: !!attempt.fresh.hiddenFields.length };
+      if (attempt.clickReason) return { text: this._scrubSiteReason(attempt.clickReason), fresh: true };
+      const p = await this._validateFormProbe();
+      const relevant = (p.fieldErrs || []).filter((e) => /declaration|applicant|relation|files|attachment|ঘোষণা|প্রত্যয়ন|আবেদনকারী|সম্পর্ক|কাগজ|ডকুমেন্ট|ফাইল|সংযুক্ত/i.test(`${e.field || ''} ${e.text || ''}`));
+      if (relevant.length) {
+        return { text: `BDRIS এগোতে দিচ্ছে না — ${[...new Set(relevant.map(line))].slice(0, 3).join(' | ')}` };
+      }
+      if (attestation.declaration === false) {
+        return { text: 'ঘোষণা ঘরে টিক বসানো যায়নি — সাইট ঘরটি বন্ধ রেখেছে। একটু পরে আবার চেষ্টা করুন।' };
+      }
+      return { text: null };
+    };
+    let docsBlockedReason = null;
+    let attempt = await attemptDocsNext('পরবর্তী (ধাপ ৪)');
+    if (!attempt.advanced) {
+      const block = await blockReason(attempt);
+      console.log('S3-BLOCK:', this._scrubSiteReason(block.text || 'সাইট কোনো ভুল-বার্তা দেখায়নি'));
+      // ── Exactly ONE bounded recovery, then Next once more. No
+      // loops, no invented document, no duplicate of a proven
+      // upload, and a genuine BDRIS block is reported, not forced.
+      const text = block.text || '';
+      const attachmentBlock = /attachment|attach|document|file|upload|files|কাগজ|ডকুমেন্ট|ফাইল|আপলোড|সংযুক্ত|সনদ|প্রমাণ/i.test(text);
+      let advanced = false;
+      if (!block.text) {
+        // The site said nothing: it may simply be slow. One longer
+        // wait for the contact step before any second click.
+        advanced = !!(await this._waitVisible(contactAnchors, 10000));
+      }
+      if (!advanced) {
+        this.progress('🔄 কাগজপত্রের ধাপ আটকেছে — কারণ মিলিয়ে একবার আবার চেষ্টা হচ্ছে…');
+        if (attachmentBlock && attemptUpload) {
+          const list = await this._uploadedDocTypes();
+          const explicitMissing = /required|missing|please upload|upload (a|the|your)|no file|at least|আপলোড করুন|আপলোড করা|দিতে হবে|নেই|বাদ পড়|অবশ্যই|আবশ্যক|কমপক্ষে|খালি/i.test(text);
+          // List exposed: only the unproven types. List unexposed:
+          // only an explicit "attachment missing" from the site
+          // justifies one re-upload of the exact required files —
+          // a vague or rejecting message (size/format) never does.
+          const missing = list.exposed
+            ? ['40', '41'].filter((t) => !list.types.includes(t))
+            : (explicitMissing ? ['40', '41'] : []);
+          console.log('S3-RECOVERY:', JSON.stringify({ exposed: list.exposed, types: list.types, missing }));
+          for (const t of missing) {
+            const d = good.find((x) => (x.docType === '41' ? '41' : '40') === t);
+            if (!d) continue;
+            try {
+              let r = await attemptUpload(d, t);
+              if (r === 'no-row') { await this.page.waitForTimeout(1200); r = await attemptUpload(d, t); }
+              if (r === 'ok') { uploadedTypes.add(t); this.progress(`✔ ডকুমেন্ট আবার আপলোড হয়েছে: ${d.name} (ধরন ${t})`); }
+              else console.log('S3-RECOVERY-UPLOAD:', t, r);
+            } catch { console.log('S3-RECOVERY-UPLOAD:', t, 'threw'); }
+          }
+        }
+        // Declaration / relation / applicantName are re-proven on
+        // every recovery: exact, cheap, and the named fix when the
+        // reason points at them.
+        attestation = await ensureAttestation();
+        attempt = await attemptDocsNext('পরবর্তী (ধাপ ৪ — পুনঃচেষ্টা)');
+        advanced = attempt.advanced;
+        if (!advanced) {
+          const again = await blockReason(attempt);
+          // A retry with no FRESH words must not let stale on-screen
+          // text replace the first click's proven fresh reason.
+          docsBlockedReason = (again.fresh ? again.text : null) || block.text || again.text
+            || 'BDRIS পরের ধাপে যায়নি এবং সাইট কোনো ভুল-বার্তাও দেখায়নি — কাগজপত্র ও ঘোষণা মিলিয়ে আবার চেষ্টা করুন।';
+        }
+      }
+      if (docsBlockedReason) {
+        console.log('S3-BLOCK:', this._scrubSiteReason(docsBlockedReason));
+        failed.push({ field: 'ডকুমেন্ট ধাপ', reason: docsBlockedReason, code: 'DOCS_NEXT_BLOCKED' });
       }
     }
     return {
       ok: failed.length === 0,
       step: 6, blocked: failed.length > 0,
+      code: docsBlockedReason ? 'DOCS_NEXT_BLOCKED' : undefined,
       message: failed.length ? `⚠️ ধাপ ৪ শেষ — ${failed.length}টি সমস্যা।` : `✅ প্রত্যয়ন ও ডকুমেন্ট সম্পন্ন (${good.length}টি)!`,
       failed,
       relationBn: relBn || undefined,
@@ -2179,8 +2614,28 @@ class StepHandler {
     }
     if (siteStep === 5) {
       this.progress('🔄 কাগজপত্রের ধাপে আছে — পরবর্তী চেপে যোগাযোগে যাওয়া হচ্ছে (কাগজ আবার আপলোড নয়)…');
-      const nxt = await this._clickNextAndWait('পরবর্তী (ধাপ ৪)');
-      if (!nxt.ok) return { ok: false, reason: nxt.reason || 'পরবর্তী বাটন পাওয়া যায়নি' };
+      // DOCS-NEXT-REAL-REASON: same prompt error capture as S3 —
+      // this code-send replay used to claim ok on a blocked Next
+      // and the toast was gone by the caller's anchor wait. The
+      // declaration is re-ticked (no relation/name invented, no
+      // document re-uploaded); fresh site words fail honestly with
+      // the real scrubbed reason, while silence still lets the
+      // caller's longer contact wait decide.
+      await this._ensureDocsAttestation();
+      const attempt = await this._attemptDocsNext('পরবর্তী (ধাপ ৪)',
+        ['#email', 'input[name="email"]', '#phone', 'input[name="phone"]']);
+      if (attempt.clickReason) return { ok: false, reason: this._scrubSiteReason(attempt.clickReason) };
+      if (!attempt.advanced && attempt.fresh.visible.length) {
+        const reason = 'BDRIS এগোতে দিচ্ছে না — ' + [...new Set(attempt.fresh.visible.map(
+          (e) => this._scrubSiteReason(e.text) + (e.field ? ` [${e.field}]` : '')))].slice(0, 3).join(' | ');
+        console.log('S3-BLOCK:', this._scrubSiteReason(reason));
+        return { ok: false, reason, code: 'DOCS_NEXT_BLOCKED' };
+      }
+      if (!attempt.advanced && attempt.fresh.hiddenFields.length) {
+        const reason = `BDRIS এগোতে দিচ্ছে না — লুকানো ঘরে ভুল আছে: ${attempt.fresh.hiddenFields.slice(0, 5).join(', ')}`;
+        console.log('S3-BLOCK:', this._scrubSiteReason(reason));
+        return { ok: false, reason, code: 'DOCS_NEXT_BLOCKED' };
+      }
       return { ok: true, replayed: 'docs-next' };
     }
     const plan = {
@@ -2217,6 +2672,8 @@ class StepHandler {
             continue;
           }
         }
+        const docsItem = r && (r.failed || []).find((x) => x && x.code === 'DOCS_NEXT_BLOCKED');
+        if (docsItem) return { ok: false, reason: docsItem.reason, code: 'DOCS_NEXT_BLOCKED', failed: r.failed };
         return { ok: false, reason: (r && r.message) || `${method} ব্যর্থ`, failed: r && r.failed };
       }
     }
@@ -2283,7 +2740,7 @@ class StepHandler {
       console.log('S4PREP-REPLAY: start step=' + det.step);
       const replay = await this._replayToContact(det.step, data);
       console.log('S4PREP-REPLAY:', replay.ok ? 'ok ' + (replay.replayed || '') : 'fail ' + (replay.reason || ''));
-      s4prepReplay = { siteStep: det.step, ok: replay.ok, replayed: replay.replayed || null, reason: replay.reason || null };
+      s4prepReplay = { siteStep: det.step, ok: replay.ok, replayed: replay.replayed || null, reason: replay.reason || null, code: replay.code || null };
       if (replay.ok) {
         anchor = await this._waitVisible(CONTACT_ANCHORS, 12000);
       } else {
@@ -2316,7 +2773,8 @@ class StepHandler {
         : probe.form ? 'ফরম আছে কিন্তু যোগাযোগের ঘর দেখা যাচ্ছে না' : 'কোনো ধাপের ঘরই দেখা যাচ্ছে না');
       failed.push({ field: 'যোগাযোগ ধাপ', reason: `পেজ পাওয়া যায়নি (${where})`, code: 'CONTACT_ANCHORS_MISSING' });
       if (s4prepReplay && !s4prepReplay.ok && s4prepReplay.reason) {
-        failed.push({ field: 'পুনঃচেষ্টা', reason: s4prepReplay.reason, code: 'S4PREP_REPLAY_FAILED' });
+        // DOCS_NEXT_BLOCKED must survive replay so the frontend shows the real documents reason + retry, not a generic replay failure.
+        failed.push({ field: s4prepReplay.code === 'DOCS_NEXT_BLOCKED' ? 'ডকুমেন্ট ধাপ' : 'পুনঃচেষ্টা', reason: s4prepReplay.reason, code: s4prepReplay.code === 'DOCS_NEXT_BLOCKED' ? 'DOCS_NEXT_BLOCKED' : 'S4PREP_REPLAY_FAILED' });
       }
     }
     if (anchor && data.email) {
@@ -2362,19 +2820,7 @@ class StepHandler {
     // ── সাবমিট-পূর্ব যাচাই (probe) + অটো-ফিক্স — সাইটের validateForm() কখনো
     // চুপচাপ আটকায় (না toast, না SMS); এখানেই ধরব ও নিজেরাই সারাব।
     if (anchor) {
-      const probe = () => this.page.evaluate(() => {
-        try {
-          const ok = (typeof validateForm === 'function') ? validateForm() : null;
-          const errs = [];
-          document.querySelectorAll('.form-to-be-validated label.error, .form-to-be-validated .text-danger, .form-to-be-validated .invalid-feedback').forEach((e) => {
-            if (e.offsetParent === null) return;
-            const t = (e.innerText || '').trim();
-            if (t && !errs.includes(t)) errs.push(t.slice(0, 100));
-          });
-          const g = (s) => { const el = document.querySelector(s); return el ? String(el.value || '').slice(0, 30) : ''; };
-          return { valid: ok, errs: errs.slice(0, 5), phone: g('#phone'), email: g('#email') };
-        } catch (e) { return { valid: null, errs: [], phone: '', email: '' }; }
-      }).catch(() => ({ valid: null, errs: [], phone: '', email: '' }));
+      const probe = () => this._validateFormProbe();
       if (fd.singleName) await relaxEmptyLast(this.page, fd.singleName).catch(() => {});
       let p = await probe();
       console.log('S4-PRE-PROBE:', JSON.stringify(p).slice(0, 300));
@@ -3907,10 +4353,17 @@ class StepHandler {
     }
     this.progress(`✔ "${label}" ক্লিক করা হয়েছে`);
     // এগোনোর লক্ষণ: URL বদল / বাটন লুকানো / পরের ধাপের anchor
-    try {
-      await this.page.waitForFunction(([u]) => location.href !== u, [beforeUrl], { timeout: 3000 }).catch(() => {});
-      await el.waitFor({ state: 'hidden', timeout: 6000 }).catch(() => {});
-    } catch { /* advance evidence is the anchor check below */ }
+    // DOCS-NEXT-REAL-REASON: opts.skipPostClickWaits (documents step
+    // only) returns right after the performed click so the caller can
+    // poll the site's toast/label errors while they are still on
+    // screen — the default 3s+6s+0.9s waits outlived the toast.
+    // Every other caller keeps the exact waits below.
+    if (!opts.skipPostClickWaits) {
+      try {
+        await this.page.waitForFunction(([u]) => location.href !== u, [beforeUrl], { timeout: 3000 }).catch(() => {});
+        await el.waitFor({ state: 'hidden', timeout: 6000 }).catch(() => {});
+      } catch { /* advance evidence is the anchor check below */ }
+    }
     if (opts.nextAnchor) {
       const anchor = await this._waitVisible(opts.nextAnchor, 8000);
       if (!anchor) {
@@ -3919,7 +4372,7 @@ class StepHandler {
         return { ok: false, field: label, reason };
       }
     }
-    await this.page.waitForTimeout(900);
+    if (!opts.skipPostClickWaits) await this.page.waitForTimeout(900);
     return { ok: true };
   }
 
