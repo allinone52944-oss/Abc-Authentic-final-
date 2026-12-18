@@ -875,7 +875,7 @@ class StepHandler {
   async selectDropdown(selector, label, valueLabel) {
     const done = await this.navigator.selectOption(selector, valueLabel);
     if (!done) {
-      return { ok: false, field: label, reason: `Option "${valueLabel}" not found` };
+      return { ok: false, field: label, reason: await this._optionMissReason(selector, label, valueLabel) };
     }
     // Wait for dependent fields to update
     await this.page.waitForTimeout(800);
@@ -4578,6 +4578,24 @@ class StepHandler {
     return { ok: false, field: label, reason: `${label} ঘরে সঠিক মান বসেনি` };
   }
 
+  // Honest no-match reason (audit item 1, 2026-12-18): the exact
+  // matcher never seats a near ward/zone/union, so a miss must say
+  // what was wanted, what the site really lists, and how to correct
+  // it — the draft keeps the user's value, nothing is overwritten.
+  async _optionMissReason(selector, label, want) {
+    let present = [];
+    try {
+      if (this.navigator && typeof this.navigator.getOptions === 'function') {
+        present = await this.navigator.getOptions(
+          Array.isArray(selector) ? selector.join(', ') : selector) || [];
+      }
+    } catch { present = []; }
+    const names = present.slice(0, 20).map((o) => o.name).filter(Boolean);
+    return `${label}: "${want}" সাইটের তালিকায় ঠিকমতো মেলেনি — কাছাকাছি মান বসানো হয়নি।`
+      + (names.length ? ` সাইটে আছে: ${names.join(', ')}${present.length > names.length ? ` (মোট ${present.length}টি)` : ''}।` : ' সাইটের তালিকা খালি এসেছে।')
+      + ` ঠিকানার ধাপে গিয়ে সঠিক ${label} বাছুন — ড্রাফটের বাকি তথ্য অপরিবর্তিত আছে।`;
+  }
+
   // v1 selectByLabel-এর candidate-loop সেমান্টিক্স: candidates ক্রমানুসারে চেষ্টা,
   // প্রথম মিললেই থামো। সফল হলে 1100ms অপেক্ষা (cascade timing)।
   async _selectFirstMatch(selector, candidates, label, value) {
@@ -4610,7 +4628,7 @@ class StepHandler {
         return { ok: true };
       }
     }
-    const reason = `"${label}" অপশনের মান পাওয়া যায়নি`;
+    const reason = await this._optionMissReason(selector, label, cands[0]);
     this.progress(`⚠ ${reason}`);
     return { ok: false, field: label, reason };
   }

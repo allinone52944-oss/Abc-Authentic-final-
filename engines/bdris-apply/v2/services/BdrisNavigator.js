@@ -9,6 +9,10 @@
  */
 
 const BDRIS_BASE = 'https://bdris.gov.bd';
+// ONE exact geo matcher for HTTP, navigator and frontend (audit
+// item 1, 2026-12-18) — see v2/http/geoMatch.js. Self-contained,
+// so its source runs unchanged inside page.evaluate.
+const { exactGeoMatchIndex } = require('../http/geoMatch');
 
 // Centralized selectors for all forms
 const SELECTORS = {
@@ -501,60 +505,43 @@ class BdrisNavigator {
     // stubbed selectOption, so the suite never caught it. Join here.
     const selArg = Array.isArray(selector) ? selector.join(', ') : selector;
     const value = opts && opts.value != null && String(opts.value) !== '' ? String(opts.value) : null;
-    const normalized = BdrisNavigator.normalize(label);
-    return await this.page.evaluate(({ sel, want, val }) => {
-      const norm = (t) => String(t || '')
-        .replace(/[\u09DC]/g, '\u09A1\u09BC')
-        .replace(/[\u09DD]/g, '\u09A2\u09BC')
-        .replace(/[\u09DF]/g, '\u09AF\u09BC')
-        .replace(/[\u0981\u200C\u200D]/g, '')
-        .replace(/\s+/g, ' ').trim();
+    return await this.page.evaluate(({ sel, want, val, matcherSrc }) => {
+      // EXACT matcher only (audit item 1): digit groups must be
+      // exactly equal, text exact/core-equal, ambiguous = no match.
+      // The old substring layers seated ward ১ for ward ১২.
+      const matchIndex = new Function('return (' + matcherSrc + ')')();
+      // Read-back before any ✔: the select must actually hold the
+      // chosen option after input/change (a site handler that
+      // resets the field is a failure, never a silent success).
+      const seat = (node, opt) => {
+        node.value = opt.value;
+        node.dispatchEvent(new Event('input', { bubbles: true }));
+        node.dispatchEvent(new Event('change', { bubbles: true }));
+        if (String(node.value) !== String(opt.value)) return false;
+        const cur = node.options && node.selectedIndex >= 0
+          ? node.options[node.selectedIndex] : null;
+        return !cur || String(cur.value) === String(opt.value);
+      };
       const selectors = sel.split(',').map(s => s.trim());
       for (const s of selectors) {
         const node = document.querySelector(s);
-        if (!node) continue;
+        if (!node || !node.options) continue;
         // Phase 1 (2026-10-27): value-first — site option values are
         // BDRIS geo ids, immune to spelling variants (jha vs ja).
         // A given value wins or fails honestly; label logic below
         // runs ONLY when no value was given.
         if (val != null) {
           const byVal = Array.from(node.options).find(o => o.value === val);
-          if (byVal) {
-            node.value = byVal.value;
-            node.dispatchEvent(new Event('input', { bubbles: true }));
-            node.dispatchEvent(new Event('change', { bubbles: true }));
-            return true;
-          }
+          if (byVal) return seat(node, byVal);
           continue;
         }
-        const w = norm(want);
-        const opt = Array.from(node.options).find(o => norm(o.text) === w) ||
-          Array.from(node.options).find(o => {
-            const t = norm(o.text);
-            return t && (t.includes(w) || w.includes(t));
-          }) ||
-          // Live-proven 2026-10-26 (Cox's Bazar): the site lists a zone
-          // as "P.M. Khali" (dots + space) while the frontend list
-          // offers "PMKhali" — exact and includes matching both fail
-          // because dots/spaces are kept by norm(). Compare a loose
-          // key with dots, dashes and spaces stripped, so such
-          // spelling variants match. This only ADDS matches after
-          // the stricter checks fail; it never overrides them.
-          Array.from(node.options).find(o => {
-            const loose = (t) => norm(t).replace(/[\.\-\u2010-\u2015,\u0964]/g, '').replace(/\s+/g, '');
-            const t = loose(o.text);
-            const wl = loose(want);
-            return t && wl && (t === wl || t.includes(wl) || wl.includes(t));
-          });
-        if (opt) {
-          node.value = opt.value;
-          node.dispatchEvent(new Event('input', { bubbles: true }));
-          node.dispatchEvent(new Event('change', { bubbles: true }));
-          return true;
-        }
+        const real = Array.from(node.options)
+          .filter(o => String(o.value || '').trim() && String(o.value) !== '-1');
+        const i = matchIndex(real.map(o => o.text), want);
+        if (i >= 0) return seat(node, real[i]);
       }
       return false;
-    }, { sel: selArg, want: label, val: value });
+    }, { sel: selArg, want: label, val: value, matcherSrc: exactGeoMatchIndex.toString() });
   }
 
   // Value-only selection (mirror path + _selectFirstMatch value attempt).
