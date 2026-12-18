@@ -1080,7 +1080,10 @@ function advanceLocalIfParentPending(n) {
 function handleParentSyncPrepFailure(d, failed, retryFn) {
   if (!parentSyncPending()) return false;
   const reasons = (failed || []).map(x => x.reason || '').join(' ');
-  if (/মেয়াদ শেষ হয়নি|not expired/i.test(reasons) || isOtpCapReason(reasons)) {
+  if (/মেয়াদ শেষ হয়নি|not expired/i.test(reasons) || isOtpCapReason(reasons)
+      || (typeof otpSendFailItem === 'function' && otpSendFailItem(failed))) {
+    // An OTP/contact verdict proves BDRIS reached the contact step:
+    // it is an OTP error, never a parent-sync error.
     clearParentSyncPending(); // contact was reached; existing OTP rules decide
     return false;
   }
@@ -2719,6 +2722,7 @@ function deleteDraftReliable(draftId, cb) {
   } else viaHttp(true, cb);
 }
 function saveDraft(uiStep, cb, automatic = false) {
+  if (typeof syncContactFromDom === 'function') syncContactFromDom(); // visible field wins in the draft too
   const form = S.d;
   const scope = draftWriteScope();
   const draft = draftPayload(uiStep);
@@ -2977,6 +2981,55 @@ function recordOtpProof(phone) {
 function inFlightPrepPhone() {
   return (S._inFlight && S._inFlight.op === 'SUBMIT_S4_PREP' && S._inFlight.payload)
     ? String(S._inFlight.payload.phone || '') : '';
+}
+
+/* CORRECT-ERROR + CLICK-TIME PHONE (2026-12-18): the number in the
+   VISIBLE field at click time wins everywhere — payload, draft,
+   preview header — and an OTP failure names the tail of the number
+   that attempt actually carried, BDRIS's exact reason, and ONE
+   next action. Before: the header was render-time HTML (stale after
+   an edit), the preview-OTP phone field synced nowhere, save/retry
+   buttons relied on oninput having fired, the cap banner could
+   quote failed[0] (a pre-click complaint, not the cap), and the
+   note was a generic count. Tail only, never the full number. */
+function phoneTailOf(v) {
+  const d = String(v || '').replace(/[০-৯]/g, c => '০১২৩৪৫৬৭৮৯'.indexOf(c)).replace(/\D/g, '');
+  return d.length >= 4 ? d.slice(-4) : '';
+}
+function paintContactPhone() {
+  const ph = S.d.phone || '';
+  const h = $('pvHeadPhone'); if (h) h.textContent = ph ? ' • ' + ph : '';
+  const c = $('pvContactPhone'); if (c) c.textContent = ph || '—';
+}
+function syncContactFromDom() {
+  const digits = v => String(v || '').replace(/[০-৯]/g, c => '০১২৩৪৫৬৭৮৯'.indexOf(c)).replace(/\D/g, '');
+  const cp = $('c_phone'), ap = $('a_phone'), pv = $('pvPhInp'), pvRow = $('pvPhRow');
+  if (cp) { S.d.phone = digits(cp.value); const e = $('c_email'); if (e) S.d.email = String(e.value || '').trim(); }
+  else if (ap) { S.d.phone = digits(ap.value); const e = $('a_email'); if (e) S.d.email = String(e.value || '').trim(); }
+  else if (pv && pvRow && pvRow.style.display !== 'none') S.d.phone = digits(pv.value);
+  paintContactPhone();
+  return S.d.phone;
+}
+function otpSendFailItem(failed) {
+  const list = (failed || []).filter(Boolean);
+  return list.find(x => isOtpCapReason(x.reason || ''))
+    || list.find(x => /^(OTP_SEND_|PHONE_)/.test(x.code || ''))
+    || list.find(x => /মেয়াদ শেষ হয়নি|not expired/i.test(x.reason || ''))
+    || null;
+}
+function otpErrorText(phoneOrTail, failed) {
+  const item = otpSendFailItem(failed) || (failed || [])[0] || {};
+  const reason = san(item.reason || 'কোড পাঠানো যায়নি');
+  const tail = /^\d{4}$/.test(String(phoneOrTail || '')) ? String(phoneOrTail) : phoneTailOf(phoneOrTail);
+  const action = isOtpCapReason(reason)
+    ? 'অন্য fresh নম্বর দিন — এই নম্বরে আর কোড আসবে না, অন্য নম্বর ব্যবহার করুন।'
+    : item.code === 'OTP_SEND_DISABLED'
+    ? 'সাইটের অপেক্ষা শেষ হলে আবার কোড পাঠান।'
+    : /মেয়াদ শেষ হয়নি|not expired/i.test(reason)
+    ? 'নতুন কোড আসবে না — আগের কোডটাই বসান, নয়তো অন্য নম্বর দিন।'
+    : 'নম্বর মিলিয়ে আবার কোড পাঠান।';
+  return (tail ? tail + '-এ শেষ হওয়া নম্বরে কোড পাঠানোর চেষ্টা হয়েছে। ' : '')
+    + 'BDRIS বলছে: ' + reason + ' পরের কাজ: ' + action;
 }
 /* The site's "previous code not expired" is proof ONLY for the
    number we already hold proof for, sent in THIS payload, still
@@ -4379,7 +4432,7 @@ function renderStep6() {
   // মুছে দিত, আর "কোড পাঠান" খালি ঘরে ফেল করতো। ইনপুটের লেখা বদলানো হয় না
   // (কার্সর সমস্যা এড়াতে) — শুধু S.d আপডেট হয়, sendOtp-এর যাচাই আগের মতোই।
   const cp = $('c_phone');
-  if (cp) cp.oninput = () => { S.d.phone = bnDigits(cp.value || '').replace(/\D/g, '');
+  if (cp) cp.oninput = () => { S.d.phone = bnDigits(cp.value || '').replace(/\D/g, ''); paintContactPhone();
     // CHANGED-PHONE: the old proof is KEPT, not nulled. Nulling
     // defeated the stale return button's mismatch guard (the
     // button stayed in the DOM and renderOtpCode(true) then
@@ -5151,7 +5204,7 @@ function pvSheetHtml(editable, { contactInputsBelow = false } = {}) {
     ((editable && step) ? '<button class="btn ghost pvedit" data-step="' + step + '">✏️ ঠিক করুন</button>' : '') + '</div>';
   const pvBody =
       '<div class="pvhead"><div class="pvt">জন্ম নিবন্ধন আবেদন</div>' +
-      '<div class="pvs">' + esc(nmBn) + (S.d.phone ? ' • ' + esc(S.d.phone) : '') + '</div></div>' +
+      '<div class="pvs">' + esc(nmBn) + '<span id="pvHeadPhone">' + (S.d.phone ? ' • ' + esc(S.d.phone) : '') + '</span></div></div>' +
       sec('১। আবেদনের ধরন', 1) +
       r('ভিত্তি', s0.addressType === 'PERMANENT' ? 'স্থায়ী ঠিকানা' : 'জন্মস্থান') +
       r('দূতাবাস', s0.embassy ? 'হ্যাঁ (দূতাবাস/কনস্যুলেট)' : 'না') +
@@ -5195,7 +5248,7 @@ function pvSheetHtml(editable, { contactInputsBelow = false } = {}) {
             : '')
         : r('কাগজপত্র', S.d.docsSaved ? S.d.docsSaved + 'টি কাগজ আগেই মূল সাইটে দেওয়া হয়ে গেছে (ছবি খসড়ায় সংরক্ষিত থাকে না)' : '')) +
       (contactInputsBelow ? '' : sec('৮। যোগাযোগ', 8) +
-        r('মোবাইল নম্বর', S.d.phone || '') +
+        '<div class="pvrow"><div class="pvl">মোবাইল নম্বর</div><div class="pvv" id="pvContactPhone">' + esc(S.d.phone || '—') + '</div></div>' +
         r('ইমেইল', S.d.email || ''));
   // পাশাপাশি ২-কলাম (computer-এ): প্রতিটি সেকশন এক কলামে — scroll প্রায় অর্ধেক
   const pvParts = pvBody.split(/(?=<div class="pvsec">)/);
@@ -5279,6 +5332,7 @@ function showPvOtp(previousCode) {
     '<div class="mt8"><button class="btn" id="pvOtpGo">✅ নিশ্চিত করুন — জমা দিন</button> ' +
     '<button class="btn ghost" id="pvOtpRe">📲 আবার কোড পাঠান</button></div></div>';
   $('pvPhEdit').onclick = () => { const r = $('pvPhRow'); r.style.display = r.style.display === 'none' ? '' : 'none'; };
+  if ($('pvPhInp')) $('pvPhInp').oninput = () => syncContactFromDom();
   $('pvPhGo').onclick = () => {
     if (S.otpStage !== 'code') return;
     const np = bnDigits($('pvPhInp').value).replace(/\D/g, '');
@@ -5323,6 +5377,8 @@ function showPvOtp(previousCode) {
   };
   function resend(message) {
     if (S.otpStage !== 'code') return;
+    syncContactFromDom();
+    if (!/^01\d{9}$/.test(S.d.phone || '')) { note('⚠️ সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (01XXXXXXXXX) — কোড পাঠানো হয়নি', 'warn'); return; }
     if (S._passedOps) delete S._passedOps.SUBMIT_S4_PREP;
     hideFail(); hideBanner();
     busy(true, message);
@@ -6101,6 +6157,7 @@ function payloadFor(op) {
   // without it the replay's catch-up submitS3 got relation:
   // undefined and skipped the relation radio entirely. Same source
   // as the S3 payload above, so the two can never disagree.
+  if (op === 'SUBMIT_S4_PREP' && typeof syncContactFromDom === 'function') syncContactFromDom();
   if (op === 'SUBMIT_S4_PREP') return { email: S.d.email || '', phone: S.d.phone || '', docs: S.d.docs || [], relation: S.d.relation || defaultRelation(), other: S.d.other || {} };
   return {};
 }
@@ -6267,8 +6324,7 @@ function otpPrepAck(d) {
   // never a resend (resending a capped number can never work).
   if (failed.some(x => isOtpCapReason(x.reason || ''))) {
     hideFail();
-    const _capReason = (failed.find(x => isOtpCapReason(x.reason || '')) || {}).reason || 'এই নম্বরে সর্বোচ্চ বার কোড পাঠানো হয়ে গেছে';
-    showBanner('warn', '⚠️ ' + san(_capReason) + ' — এই নম্বরে আর কোড আসবে না, অন্য নম্বর ব্যবহার করুন।', () => {
+    showBanner('warn', '⚠️ ' + esc(otpErrorText(d.phoneTail || _prepPhone, failed)), () => {
       renderAuto();
       $('a_phone')?.focus();
     }, 'নম্বর বদলান');
@@ -6289,7 +6345,7 @@ function otpPrepAck(d) {
     if (failed.length) showFail(failed.map(x => (x.field ? x.field + ' — ' : '') + (x.reason || 'সমস্যা হয়েছে')));
     // ALL-BUGS (b): the note carries the first real reason, not
     // a generic sentence — the cause must be visible at a glance.
-    note('⚠️ ' + san(failed[0] ? (failed[0].reason || 'কোড পাঠানো যায়নি') : 'কোড পাঠানো যায়নি') + ' — “আবার চেষ্টা করুন” চাপুন', 'warn');
+    note('⚠️ ' + (otpSendFailItem(failed) ? otpErrorText(d.phoneTail || _prepPhone, failed) : san(failed[0] ? (failed[0].reason || 'কোড পাঠানো যায়নি') : 'কোড পাঠানো যায়নি') + ' — “আবার চেষ্টা করুন” চাপুন'), 'warn');
     setBtns([
       { html: '🔁 আবার চেষ্টা করুন', fn: () => { hideFail(); note('⏳ আবার চেষ্টা করা হচ্ছে…', 'info'); autoPrep(); } },
       { html: '⏸️ খসড়ায় রেখে বেরোন', cls: 'ghost', fn: () => abortChain() }
@@ -6582,7 +6638,7 @@ function manualStepAck(d) {
     }
     if (_docsBlocked) hideFail(); // nothing for the user to fix — the banner below carries the real reason calmly
     else if (_failLines.length) showFail(_failLines);
-    if (!_docsBlocked) note('⚠️ ' + san(d.message || 'কিছু মিলছে না — ঠিক করে আবার চেষ্টা করুন'), 'warn');
+    if (!_docsBlocked) note('⚠️ ' + (op === 'SUBMIT_S4_PREP' && otpSendFailItem(failed) ? otpErrorText(d.phoneTail || _prepPhone, failed) : san(d.message || 'কিছু মিলছে না — ঠিক করে আবার চেষ্টা করুন')), 'warn');
     if (op) dropSent(op); // ব্যর্থ ধাপ সাইটে যাওয়া গণ্য নয় — রিট্রাই আবার পাঠাবে
     opAbort();
     busy(false); // আটকে গেলে বাটন আবার চালু — নইলে রিট্রাই/খসড়া কিছুই চাপা যায় না
@@ -6635,7 +6691,7 @@ function manualStepAck(d) {
     // the true recovery (change the number) is the banner.
     // (Shared classifier — see otpPrepAck.)
     if (op === 'SUBMIT_S4_PREP' && isOtpCapReason(_allReasons)) {
-      showBanner('warn', '⚠️ ' + san(_firstReason) + ' — এই নম্বরে আর কোড আসবে না, অন্য নম্বর ব্যবহার করুন।', () => {
+      showBanner('warn', '⚠️ ' + esc(otpErrorText(d.phoneTail || _prepPhone, failed)), () => {
         hideBanner(); hideFail();
         if (S.mode === 'auto') {
           renderAuto();
@@ -6664,7 +6720,7 @@ function manualStepAck(d) {
     // পরের ধাপ ইউজার নিজে চাপলে ব্যাকএন্ডের ensureAligned সাইটকে মেরামত করে নেবে —
     // এখানে কেবল একটি ভদ্র রিট্রাই-ব্যানার দিই (বট নিজে কিছু পাঠায় না)
     if (op && op !== 'SUBMIT_S4_OTP') {
-      showBanner('warn', '⚠️ ' + san(_firstReason || 'একটি ধাপে সমস্যা হয়েছে') + ' — ঠিক করে আবার চেষ্টা করুন।', () => {
+      showBanner('warn', '⚠️ ' + (op === 'SUBMIT_S4_PREP' && otpSendFailItem(failed) ? esc(otpErrorText(d.phoneTail || _prepPhone, failed)) : san(_firstReason || 'একটি ধাপে সমস্যা হয়েছে') + ' — ঠিক করে আবার চেষ্টা করুন।'), () => {
         hideBanner(); hideFail();
         // NO-STOP: a Step-3 retry goes through submitStep3, so it
         // sends the CURRENT typed data with the same one-click lock

@@ -561,7 +561,10 @@ describe('ALL-BUGS cycle (2026-10-30): OTP view, real errors, PDF path, step-1, 
 
   test('(b) retry banner carries the first real failure reason, not a generic sentence', () => {
     expect(html).toMatch(/const _firstReason = \(failed\[0\] && \(failed\[0\]\.reason \|\| ''\)\) \|\| ''/);
-    expect(html).toMatch(/showBanner\('warn', '⚠️ ' \+ san\(_firstReason\)/);
+    // OTP prep: the coded OTP item + submitted tail (never failed[0]
+    // noise); other ops keep the first real reason.
+    expect(html).toMatch(/otpErrorText\(d\.phoneTail \|\| _prepPhone, failed\)/);
+    expect(html).toMatch(/san\(_firstReason \|\| 'একটি ধাপে সমস্যা হয়েছে'\)/);
   });
 
   test('(b) S4_PREP 400-cap shows the real reason + number-change recovery, never a resend trap', () => {

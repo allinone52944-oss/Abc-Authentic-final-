@@ -51,6 +51,9 @@ function toStepAck(result) {
     verifyState: r.verifyState,
     verifyReason: r.verifyReason,
     brnNote: r.brnNote,
+    // Last 4 of the number the attempt carried, so the banner names
+    // the submitted number even if the field changed mid-op.
+    phoneTail: /^\d{4}$/.test(String(r.phoneTail || '')) ? String(r.phoneTail) : undefined,
   };
 }
 

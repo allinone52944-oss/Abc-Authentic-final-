@@ -64,7 +64,7 @@ function load(opts = {}) {
      'clearDocsSyncPending', 'docsSyncPendingLine', 'docsSyncPendingHtml', 'paintDocsSyncPending',
      'showDocsBlockedBanner', 's2InFlight', 'docsPartialHash', 'docsMetaSig', 'docsReadyForResend',
      'documentsReturnAction', 'sigOf', 'dropSent', 'takeQueuedPrep', 'takeQueuedOtp', 'opLabel',
-     'otpProofPhone', 'recordOtpProof', 'inFlightPrepPhone', 'unexpiredIsOurProof', 'otpReturnAction',
+     'otpProofPhone', 'recordOtpProof', 'inFlightPrepPhone', 'phoneTailOf', 'paintContactPhone', 'syncContactFromDom', 'otpSendFailItem', 'otpErrorText', 'unexpiredIsOurProof', 'otpReturnAction',
      'emitStep', 'pumpOpQ', 'opFinish', 'opAbort', 'payloadFor', 'collectStep6',
      'sendOtp', 'renderOtpCode', 'showPvOtp', 'showAutoOtpOnPreview', 'otpPrepAck', 'manualStepAck']
     .map(extractFn).join('\n'), ctx);
