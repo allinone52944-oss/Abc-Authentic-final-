@@ -140,7 +140,9 @@ function makeConfirmPage(opts = {}) {
     querySelectorAll: () => [], querySelector: () => null,
     offsetParent: {}, getClientRects: () => [{}],
   }));
-  const otpEl = { innerText: '', children: [], parentElement: bodyEl };
+  // Stubbed typing: the code field holds the fixture code for
+  // the exact read-back before the submit click (2026-12-18).
+  const otpEl = { innerText: '', value: '123456', children: [], parentElement: bodyEl };
 
   const allEls = [warningEl, dialogEl, ...dialogButtons, ...globalButtons, successEl, ...errorEls];
   const doc = {

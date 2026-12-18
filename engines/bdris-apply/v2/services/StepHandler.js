@@ -160,7 +160,11 @@ function thChildSite(v) {
 // sits in the lower panel, not in the success banner).
 function extractAckNumber(bodyText) {
   const body = String(bodyText || '');
-  let m = body.match(/আবেদন(?:পত্র)?\s*নম্বর\s*[:：]?\s*([\d\u09E6-\u09EF]{4,20})/);
+  // Labelled only, in every label shape the site uses: আবেদন
+  // নম্বর / আবেদনপত্র নম্বর / আবেদন নং / Application No. /
+  // Application Number. An unlabelled number is still never proof
+  // (except the pre-existing bare 17-digit rule below).
+  let m = body.match(/(?:আবেদন(?:পত্র)?\s*(?:নম্বর|নং\.?)|Application\s*(?:No\.?|Number))\s*[:：#-]?\s*([\d\u09E6-\u09EF]{4,20})/i);
   if (m) return m[1];
   m = body.match(/\b\d{17}\b/);
   return m ? m[0] : '';
@@ -3198,39 +3202,73 @@ class StepHandler {
     // recorded, and a non-2xx send, or no send request at all, is surfaced
     // in the failure reason.
     if (anchor) {
-      const sendBtn = await this._waitVisible(['button:has-text("ওটিপি পাঠান")'], 10000);
-      if (!sendBtn) {
-        failed.push({ field: 'ওটিপি পাঠান', reason: 'বাটন পাওয়া যায়নি' });
+      // No phone in the payload = no click, ever: the page may
+      // still hold a stale number from an earlier draft, and a
+      // code to that number is a code to a stranger.
+      const phoneDigits = bnToArab(String(data.phone || '')).replace(/\D/g, '');
+      const exact = phoneDigits ? await this._ensureExactPhone(data.phone) : null;
+      if (!phoneDigits) {
+        failed.push({ field: 'মোবাইল নম্বর', reason: 'মোবাইল নম্বর পাওয়া যায়নি — পেজে থাকা পুরনো নম্বরে কোড পাঠানো হয়নি', code: 'PHONE_MISSING' });
+      } else if (!exact.ok) {
+        failed.push({ field: 'মোবাইল নম্বর', reason: exact.reason, code: 'PHONE_READBACK_MISMATCH' });
       } else {
-        const net = this._tapOtpSendNet();
-        // FINAL-SOLUTION (2026-10-30, problem-map #3): snapshot
-        // the pre-click evidence state FIRST. The old wait
-        // accepted ANY visible countdown or success toast — so a
-        // STALE countdown left over from a previous send passed
-        // as fresh proof, and a 302/empty-network send still
-        // showed "sent" (live 2026-10-30: 19:03 302s, 19:10
-        // empty-NET). Fresh evidence must be NEW: a countdown
-        // whose text changed, or a success toast that was not
-        // already on screen before this click.
-        const beforeEv = await this._snapshotOtpEvidence();
-        const clickedOk = await this._robustClick(sendBtn, 'ওটিপি পাঠান', 8000);
-        console.log('S4-SENDOTP-CLICK:', clickedOk ? 'ok' : 'fail');
-        let ev;
-        try {
-          ev = await this._waitOtpEvidence(30000, beforeEv);
-        } finally {
-          net.detach();
-        }
-        console.log('OTP-SEND-NET:', JSON.stringify(net.seen).slice(0, 400));
-        if (ev.ok) {
-          otpSent = true;
-          // সাইট কী বলল (মোবাইল/ইমেইল কোথায় পাঠাল) — operator log-এর জন্য
-          if (ev.note) console.log('OTP-SITE-MSG:', ev.note);
-          this.progress('📲 কোড পাঠানো হয়েছে — হাতে আসা কোড নিচে বসান');
+        // #sendOtp first (the site's own id), visible text only as
+        // the fallback — text alone can match a resend/secondary
+        // control. _waitVisible tries selectors in order.
+        const sendBtn = await this._waitVisible(['#sendOtp', 'button:has-text("ওটিপি পাঠান")'], 10000);
+        if (!sendBtn) {
+          failed.push({ field: 'ওটিপি পাঠান', reason: 'বাটন পাওয়া যায়নি' });
         } else {
-          failed.push({ field: 'ওটিপি পাঠান', reason: this._otpSendFailReason(net.seen, ev.reason) });
+          // FINAL-SOLUTION (2026-10-30, problem-map #3): snapshot
+          // the pre-click evidence state FIRST, so only FRESH
+          // evidence can prove this click (see _waitOtpEvidence).
+          const beforeEv = await this._snapshotOtpEvidence();
+          const countdown = (beforeEv.interval && beforeEv.intervalText)
+            ? ` — কাউন্টডাউন চলছে (${beforeEv.intervalText})` : '';
+          const btnState = await this._buttonState(sendBtn);
+          if (btnState.disabled) {
+            // A disabled DOM click is a silent no-op, never a
+            // send: fail fast with the countdown, no 30s wait.
+            console.log('S4-SENDOTP-DISABLED');
+            failed.push({ field: 'ওটিপি পাঠান', reason: `কোড পাঠানোর বাটন এখন নিষ্ক্রিয়${countdown} — কিছুক্ষণ পরে আবার চেষ্টা করুন`, code: 'OTP_SEND_DISABLED' });
+          } else {
+            const net = this._tapOtpSendNet();
+            const clickedOk = await this._robustClick(sendBtn, 'ওটিপি পাঠান', 8000);
+            console.log('S4-SENDOTP-CLICK:', clickedOk ? 'ok' : 'fail');
+            if (!clickedOk) {
+              net.detach();
+              failed.push({ field: 'ওটিপি পাঠান', reason: `কোড পাঠানোর বাটনে ক্লিক হয়নি${countdown} — আবার চেষ্টা করুন`, code: 'OTP_SEND_CLICK_FAILED' });
+            } else {
+              let ev;
+              try {
+                ev = await this._waitOtpEvidence(30000, beforeEv);
+              } finally {
+                net.detach();
+              }
+              console.log('OTP-SEND-NET:', JSON.stringify(net.seen).slice(0, 400));
+              if (ev.ok) {
+                otpSent = true;
+                // সাইট কী বলল (মোবাইল/ইমেইল কোথায় পাঠাল) — operator log-এর জন্য
+                if (ev.note) console.log('OTP-SITE-MSG:', ev.note);
+                this.progress('📲 কোড পাঠানো হয়েছে — হাতে আসা কোড নিচে বসান');
+              } else {
+                failed.push({ field: 'ওটিপি পাঠান', reason: this._otpSendFailReason(net.seen, ev.reason) });
+              }
+            }
+          }
         }
       }
+    }
+    // A PROVEN send wins (2026-12-18): the site accepted the
+    // send and the code is on its way, so a pre-click complaint
+    // (validateForm() false, an email fill that flaked) must not
+    // keep the OTP view shut — the user would hold a live code
+    // with nowhere to type it. Those become warnings (field names
+    // logged, never values); the result is a clean success, which
+    // is all the frontend needs to open the code view.
+    const warnings = otpSent ? failed.splice(0, failed.length) : [];
+    if (warnings.length) {
+      console.log('S4PREP-SENT-WITH-WARNINGS:', JSON.stringify(warnings.map((f) => f.field)));
     }
     await this._dismissNotices();
     // FINAL-SOLUTION (2026-10-30, problem-map #4): capture the
@@ -3254,6 +3292,7 @@ class StepHandler {
       message: otpSent ? '📲 ওটিপি পাঠানো হয়েছে! কোডটি বসিয়ে জমা দিন।'
         : `⚠️ ওটিপি পাঠানো যায়নি — ${failed.length}টি কারণে।`,
       failed,
+      warnings,
       blocked: failed.length > 0,
     };
   }
@@ -3343,6 +3382,160 @@ class StepHandler {
     return evReason;
   }
 
+  // ── OTP/SUBMIT NO-BLIND-SPOTS (2026-12-18) ──
+  // Exact read-backs and one shared submit probe. Two DOM facts
+  // drive all of it, both proven in this file already: jq-toast
+  // puts .jq-icon-success/.jq-icon-error ON .jq-toast-single
+  // itself (see _snapshotSiteErrors and the parent-verify toast
+  // selector), never only on a descendant; and a position:fixed
+  // toast has offsetParent === null while fully visible, so
+  // visibility is getClientRects(), not offsetParent.
+
+  // Same-number canonical form for the phone read-back: Bengali
+  // digits folded, punctuation dropped, and a +880 rendering of
+  // the SAME Bangladeshi number folded to its local 0… form.
+  // Nothing else is normalised — a different number stays different.
+  _phoneCanon(v) {
+    const d = bnToArab(String(v || '')).replace(/\D/g, '');
+    if (/^8800\d{10}$/.test(d)) return d.slice(3);
+    if (/^880\d{10}$/.test(d)) return '0' + d.slice(3);
+    if (/^1\d{9}$/.test(d)) return '0' + d; // intl widget may drop the trunk 0
+    return d;
+  }
+
+  async _readPhoneValue() {
+    return this.page.evaluate(() => {
+      const el = document.querySelector('#phone, input[name="phone"], input[type="tel"]');
+      return el ? String(el.value == null ? '' : el.value) : null;
+    }).catch(() => null);
+  }
+
+  // The digits ON THE PAGE must be the intended number before any
+  // send click — intl-tel-input can truncate/reformat a fill, and
+  // a code sent to a truncated number is lost. One char-by-char
+  // retype of the exact same digits, then read back again; still
+  // wrong = no click, honest reason (digit count only, never the
+  // number itself in a log or reason).
+  async _ensureExactPhone(phone) {
+    const want = this._phoneCanon(phone);
+    let onPage = await this._readPhoneValue();
+    if (onPage === null) {
+      return { ok: false, reason: 'মোবাইল নম্বরের ঘর পাওয়া যায়নি — কোড পাঠানো হয়নি' };
+    }
+    if (this._phoneCanon(onPage) === want) return { ok: true };
+    await this._typeInto(['#phone', 'input[name="phone"]'], bnToArab(phone).replace(/\D/g, ''),
+      'মোবাইল নম্বর (হুবহু পুনঃলিখন)', { typeCharByChar: true });
+    onPage = await this._readPhoneValue();
+    if (onPage !== null && this._phoneCanon(onPage) === want) return { ok: true };
+    const got = onPage === null ? 0 : bnToArab(String(onPage)).replace(/\D/g, '').length;
+    return {
+      ok: false,
+      reason: `মোবাইল নম্বর সাইটের ঘরে হুবহু বসেনি (ঘরে ${got} ডিজিট আছে) — ভুল নম্বরে কোড পাঠানো হয়নি; আবার চেষ্টা করুন`,
+    };
+  }
+
+  async _readOtpValue() {
+    return this.page.evaluate(() => {
+      const el = document.querySelector('#otp, input[name="otp"], input[placeholder="OTP"]');
+      return el ? String(el.value == null ? '' : el.value) : null;
+    }).catch(() => null);
+  }
+
+  // Same discipline for the code: a masked field can eat a digit,
+  // and submitting a code the user never typed burns the attempt
+  // on a guessed "code does not match". Exact digits or no click,
+  // after one bounded retype of the exact same code.
+  async _ensureExactOtp(otp, otpSels) {
+    const digits = (v) => bnToArab(String(v == null ? '' : v)).replace(/\D/g, '');
+    let onPage = await this._readOtpValue();
+    if (onPage === null) return { ok: false, reason: 'কোডের ঘর পাওয়া যায়নি — জমা দেওয়া হয়নি' };
+    if (digits(onPage) === otp) return { ok: true };
+    await this._typeInto(otpSels, otp, 'OTP কোড (হুবহু পুনঃলিখন)', { required: true, typeCharByChar: true });
+    onPage = await this._readOtpValue();
+    if (onPage !== null && digits(onPage) === otp) return { ok: true };
+    return {
+      ok: false,
+      reason: 'কোডটি সাইটের ঘরে হুবহু বসেনি — ভুল কোডে জমা দেওয়া হয়নি; কোডটি আবার বসান',
+    };
+  }
+
+  // A disabled button's DOM click is a silent no-op that
+  // _robustClick would report as success, so disabled state is
+  // read BEFORE clicking. Unknown (no locator evaluate) is not
+  // treated as disabled — the click result still decides.
+  async _buttonState(target) {
+    if (!target || typeof target.evaluate !== 'function') return { disabled: false, unknown: true };
+    try {
+      const s = await target.evaluate((el) => ({
+        disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
+        text: String(el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+      }));
+      return { disabled: !!(s && s.disabled), text: (s && s.text) || '' };
+    } catch { return { disabled: false, unknown: true }; }
+  }
+
+  // One submit-outcome probe, shared by the click, the outcome
+  // poll and the final failure: visible success, visible inline
+  // errors, visible ERROR toasts (fixed-position safe, icon class
+  // on the toast element itself or a descendant), and whether the
+  // page is still visibly on the OTP step.
+  async _probeSubmitPost() {
+    const st = await this.page.evaluate(() => {
+      const vis = (el) => {
+        if (!el) return false;
+        try { if (el.getClientRects) return el.getClientRects().length > 0; } catch (_) { /* below */ }
+        return el.offsetParent !== null;
+      };
+      let succ = false;
+      document.querySelectorAll('.alert-success, .success-message, [id*="trackingId"], #applicationId, [id*="ack"], [class*="success"]').forEach((el) => {
+        if (!succ && vis(el)) succ = true;
+      });
+      const errs = [];
+      const push = (t) => { const x = String(t || '').trim().replace(/\s+/g, ' ').slice(0, 160); if (x && !errs.includes(x)) errs.push(x); };
+      document.querySelectorAll('.text-danger, .invalid-feedback').forEach((e) => {
+        if (vis(e)) push(e.innerText || '');
+      });
+      document.querySelectorAll('.jq-toast-single').forEach((t) => {
+        if (!vis(t)) return;
+        const isErr = /jq-icon-error/.test(String(t.className || ''))
+          || !!(t.querySelector && t.querySelector('.jq-icon-error, .jq-icon-error-circle'));
+        if (isErr) push(t.innerText || '');
+      });
+      const otpEl = document.querySelector('#otp, input[name="otp"]');
+      return { succ, errs: errs.slice(0, 5), hasOtp: !!otpEl, otpVisible: vis(otpEl) };
+    }).catch(() => ({ succ: false, errs: [], hasOtp: false, otpVisible: false }));
+    return {
+      succ: !!(st && st.succ),
+      errs: (st && Array.isArray(st.errs)) ? st.errs : [],
+      hasOtp: !!(st && st.hasOtp),
+      otpVisible: !!(st && st.otpVisible),
+    };
+  }
+
+  // An automatic submit re-click is allowed ONLY when the page is
+  // still visibly on the OTP step, THIS click produced a fresh
+  // validation error (not one already on screen), and the button
+  // is enabled. Anything else could double-submit an accepted
+  // filing or loop on a stale message. The cinno / single-name /
+  // parent-BRN logics themselves are untouched — this only gates
+  // when they may re-click.
+  async _canRetrySubmit(post, btn) {
+    if (!post || post.succ || !post.otpVisible) return false;
+    if (!Array.isArray(post.freshErrs) || post.freshErrs.length === 0) return false;
+    return !(await this._buttonState(btn)).disabled;
+  }
+
+  // Labelled application number anywhere in the page text, every
+  // label shape (see extractAckNumber). Whole-page text requires
+  // the label because it can also contain BRNs and phone numbers.
+  async _readLabelledAck() {
+    return this.page.evaluate(() => {
+      const body = document.body ? (document.body.innerText || '') : '';
+      const m = body.match(/(?:আবেদন(?:পত্র)?\s*(?:নম্বর|নং\.?)|Application\s*(?:No\.?|Number))\s*[:：#-]?\s*([\d\u09E6-\u09EF]{4,20})/i);
+      return m ? m[1] : '';
+    }).catch(() => '');
+  }
+
   /**
    * OTP পাঠানোর সত্যিকারের প্রমাণ — toast / #otpIntervalText পর্যবেক্ষণ।
    * v1 waitOtpEvidence(ms) থেকে faithful port (this.page ব্যবহার)।
@@ -3352,17 +3545,22 @@ class StepHandler {
   // the wait below can require FRESH evidence.
   async _snapshotOtpEvidence() {
     return this.page.evaluate(() => {
+      const vis = (el) => {
+        if (!el) return false;
+        try { if (el.getClientRects) return el.getClientRects().length > 0; } catch (_) { /* below */ }
+        return el.offsetParent !== null;
+      };
       const toasts = [];
       document.querySelectorAll('.jq-toast-single').forEach((t) => {
-        if (t.offsetParent === null) return;
+        if (!vis(t)) return;
         const txt = (t.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 160);
         if (txt) toasts.push(txt);
       });
       const it = document.querySelector('#otpIntervalText');
       return {
         toasts,
-        interval: !!(it && it.offsetParent !== null),
-        intervalText: it ? (it.innerText || '').trim().slice(0, 32) : '',
+        interval: vis(it),
+        intervalText: it ? (it.innerText || '').trim().slice(0, 48) : '',
       };
     }).catch(() => ({ toasts: [], interval: false, intervalText: '' }));
   }
@@ -3370,69 +3568,86 @@ class StepHandler {
   async _waitOtpEvidence(ms, before = null) {
     const deadline = Date.now() + ms;
     let last = { toasts: [], interval: false };
-    // Freshness rule (FINAL-SOLUTION #3): without a snapshot,
-    // any visible interval/success toast counts (old behaviour,
-    // kept for callers that cannot snapshot). WITH a snapshot,
-    // only NEW evidence counts. NOTE the trap: a stale countdown
-    // TICKS, so its text changes every second — text-change
-    // alone would still pass as "fresh". The real fresh signal
-    // for a countdown is a RESET: absent before, or jumped UP to
-    // a larger remaining time (a new send restarts the window;
-    // ticking only ever goes down). Toasts count only when their
-    // text was not already visible before the click.
+    // Freshness, split per signal (2026-12-18). The old single
+    // isFresh() returned true when ANY fresh toast existed, so a
+    // fresh ERROR toast plus a STALE countdown passed as "sent".
+    // Success is now only a fresh countdown (absent -> present, or
+    // a RESET to a larger remaining time — ticking only goes down)
+    // or a fresh SUCCESS toast. An unparsable countdown whose text
+    // merely changed proves nothing. Without a snapshot, any
+    // visible interval/success toast still counts (callers that
+    // cannot snapshot). Fresh toasts accumulate across polls, so a
+    // toast that fades before the window ends keeps its reason.
     const toSec = (t) => {
-      const m = String(t || '').replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d))).match(/(\d+):(\d+)/);
-      return m ? (+m[1]) * 60 + (+m[2]) : null;
+      const s = String(t || '').replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+      const m = s.match(/(\d+):(\d+)/);
+      if (m) return (+m[1]) * 60 + (+m[2]);
+      // Bare seconds: "45", "৪৫ সেকেন্ড", "আবার পাঠানো যাবে 45" —
+      // the interval element carries one number and it is the
+      // remaining time. Two or more numbers is not a shape we
+      // guess at.
+      const nums = s.match(/\d+/g) || [];
+      return nums.length === 1 ? +nums[0] : null;
     };
-    const isFresh = (st) => {
-      if (!before) return true;
-      const beforeToasts = before.toasts || [];
-      if (st.interval) {
-        if (!before.interval) return true;
-        const now = toSec(st.intervalText);
-        const was = toSec(before.intervalText);
-        if (now !== null && was !== null && now > was) return true;
-        if (now !== null && was === null) return true;
-        if (now === null && was === null && st.intervalText !== (before.intervalText || '')) return true;
-      }
-      if (st.toasts.some((t) => (t.ok || t.err) && !beforeToasts.includes(t.txt))) return true;
-      return false;
+    const beforeToasts = (before && before.toasts) || [];
+    const freshToasts = [];
+    const freshInterval = (st) => {
+      if (!st.interval) return false;
+      if (!before || !before.interval) return true;
+      const now = toSec(st.intervalText);
+      const was = toSec(before.intervalText);
+      return now !== null && was !== null && now > was;
     };
-    while (Date.now() < deadline) {
+    // Poll count is bounded as well as the clock, so an instant
+    // waitForTimeout can never spin the window.
+    let polls = 0;
+    const maxPolls = Math.ceil(ms / 600) + 2;
+    while (Date.now() < deadline && polls++ < maxPolls) {
       const st = await this.page.evaluate(() => {
+        const vis = (el) => {
+          if (!el) return false;
+          try { if (el.getClientRects) return el.getClientRects().length > 0; } catch (_) { /* below */ }
+          return el.offsetParent !== null;
+        };
         const toasts = [];
         document.querySelectorAll('.jq-toast-single').forEach((t) => {
-          if (t.offsetParent === null) return;
+          if (!vis(t)) return;
           const txt = (t.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 160);
           if (!txt) return;
+          const cls = String(t.className || '');
           toasts.push({
             txt,
-            err: !!t.querySelector('.jq-icon-error, .jq-icon-error-circle'),
-            ok: !!t.querySelector('.jq-icon-success, .jq-icon-success-circle'),
+            err: /jq-icon-error/.test(cls) || !!(t.querySelector && t.querySelector('.jq-icon-error, .jq-icon-error-circle')),
+            ok: /jq-icon-success/.test(cls) || !!(t.querySelector && t.querySelector('.jq-icon-success, .jq-icon-success-circle')),
           });
         });
         const it = document.querySelector('#otpIntervalText');
         const sb = document.querySelector('#sendOtp');
         return {
           toasts: toasts.slice(-3),
-          interval: !!(it && it.offsetParent !== null),
-          intervalText: it ? (it.innerText || '').trim().slice(0, 32) : '',
-          sendHidden: !!(sb && sb.offsetParent === null),
+          interval: vis(it),
+          intervalText: it ? (it.innerText || '').trim().slice(0, 48) : '',
+          sendHidden: !!(sb && !vis(sb)),
         };
       }).catch(() => ({ toasts: [], interval: false, intervalText: '', sendHidden: false }));
       last = st;
-      if (isFresh(st) && (st.interval || st.toasts.some((t) => t.ok))) {
-        const good = st.toasts.find((t) => t.ok);
+      for (const t of (st.toasts || [])) {
+        if (before && beforeToasts.includes(t.txt)) continue;
+        if (!freshToasts.some((x) => x.txt === t.txt)) freshToasts.push(t);
+      }
+      const good = freshToasts.find((t) => t.ok);
+      if (freshInterval(st) || good) {
         return { ok: true, note: good ? good.txt : '' };
       }
-      const bad = st.toasts.find((t) => t.err);
-      if (bad && (!before || !(before.toasts || []).includes(bad.txt))) return { ok: false, reason: `সাইটের বার্তা: ${bad.txt}` };
+      const bad = freshToasts.find((t) => t.err);
+      if (bad) return { ok: false, reason: `সাইটের বার্তা: ${bad.txt}` };
       await this.page.waitForTimeout(600);
     }
     console.log('OTP-EVIDENCE-TIMEOUT:', JSON.stringify(last).slice(0, 400));
+    const kept = freshToasts[0] || (last.toasts || [])[0];
     return {
       ok: false,
-      reason: last.toasts[0] ? `সাইটের বার্তা: ${last.toasts[0].txt}` : 'সাইট কোড পাঠানোর নিশ্চিত প্রমাণ দেয়নি — নম্বর দেখে আবার চেষ্টা করুন',
+      reason: kept ? `সাইটের বার্তা: ${kept.txt}` : 'সাইট কোড পাঠানোর নিশ্চিত প্রমাণ দেয়নি — নম্বর দেখে আবার চেষ্টা করুন',
     };
   }
 
@@ -3512,6 +3727,14 @@ class StepHandler {
       this.progress('❌ কোডের ঘর পাওয়া যায়নি — আবার চেষ্টা করুন।');
       return { ok: false, message: '❌ কোডের ঘর পাওয়া যায়নি — আবার চেষ্টা করুন।' };
     }
+    // Exact read-back before any submit click: a mask that ate a
+    // digit must fail here, named — never as the site blaming the
+    // user's code. One bounded retype inside the helper.
+    const otpExact = await this._ensureExactOtp(otp, otpSels);
+    if (!otpExact.ok) {
+      this.progress('❌ ' + otpExact.reason);
+      return { ok: false, code: 'OTP_READBACK_MISMATCH', message: '❌ ' + otpExact.reason, failed: [{ field: 'OTP কোড', reason: otpExact.reason }] };
+    }
     const btn = await this._waitVisible([
       'button:has-text("সাবমিট")', 'button[type="submit"]',
     ], 12000);
@@ -3532,56 +3755,73 @@ class StepHandler {
     // the final failure path can name it instead of guessing an
     // OTP error. Never a success signal on its own.
     let confirmSeen = false;
+    // At most ONE confirm click in this whole submit, however late
+    // the modal arrives; a modal with no button yet may be retried
+    // on a later poll (nothing was clicked), a clicked one never is.
+    let confirmClicked = false;
+    let confirmNoteShown = false;
+    let confirmMissShown = false;
+    let submitBlockReason = '';
+    // Errors that were NOT on screen before the first click,
+    // accumulated across every probe — an error toast that fades
+    // during the outcome wait keeps its real text for the failure.
+    let baselineErrs = null;
+    const freshAccumulated = [];
+    const cleanPost = (post, preErrs) => {
+      // SUBMIT-CONFIRM: the warning is never a validation error
+      // and never feeds a retry branch.
+      post.errs = (post.errs || []).filter((t) => !isSubmitConfirmWarning(t));
+      post.freshErrs = post.errs.filter((t) => !(preErrs || []).includes(t));
+      for (const t of post.errs) {
+        if (baselineErrs && !baselineErrs.includes(t) && !freshAccumulated.includes(t)) freshAccumulated.push(t);
+      }
+      return post;
+    };
+    // Complete THIS submit through the site's own confirm control
+    // if the warning is up — called after the click AND on every
+    // outcome poll, so a modal that arrives late (slow server) is
+    // still confirmed, once. Never the submit button again.
+    const maybeConfirm = async (post, preErrs, waitAfterMs) => {
+      if (post.succ || confirmClicked) return post;
+      const warn = await this._detectSubmitConfirm();
+      if (!warn) return post;
+      confirmSeen = true;
+      if (!confirmNoteShown) {
+        confirmNoteShown = true;
+        this.progress('⚠ সাবমিটের আগে নিশ্চিতকরণ চাইছে — সাইটের নিশ্চিত বাটনে চাপ দেওয়া হচ্ছে…');
+      }
+      const confirmed = await this._confirmSubmitDialog();
+      if (!confirmed) {
+        if (!confirmMissShown) {
+          confirmMissShown = true;
+          this.progress('⚠ নিশ্চিতকরণ বার্তা এসেছে কিন্তু নিশ্চিত বাটন পাওয়া যায়নি — আসল কারণসহ জানানো হবে');
+        }
+        return post;
+      }
+      confirmClicked = true;
+      if (waitAfterMs) await this.page.waitForTimeout(waitAfterMs);
+      const after = cleanPost(await this._probeSubmitPost(), preErrs);
+      if (after.succ) this.progress('✔ নিশ্চিতকরণের পর সাবমিট গৃহীত হয়েছে');
+      return after;
+    };
+    // A re-click needs the exact code back on the page first (the
+    // site often clears it); a mismatch blocks the re-click and
+    // names itself in the final failure.
+    const otpStillExact = async () => {
+      const e = await this._ensureExactOtp(otp, otpSels);
+      if (!e.ok) submitBlockReason = e.reason;
+      return e.ok;
+    };
     const clickSubmit = async (withCinno) => {
       const n = await applyCinnosLocal(withCinno);
       if (cinnos.length) console.log('CINNO-SNEAK: applied ' + n + '/' + cinnos.length + (withCinno ? ' (cinno-সহ)' : ' (cinno-বাদ)'));
+      // What was already on screen BEFORE this click can never be
+      // this click's fresh error (see _canRetrySubmit).
+      const preErrs = ((await this._probeSubmitPost()).errs || []).filter((t) => !isSubmitConfirmWarning(t));
+      if (baselineErrs === null) baselineErrs = preErrs;
       await this._robustClick(btn, withCinno ? 'চূড়ান্ত সাবমিট' : 'চূড়ান্ত সাবমিট (cinno-বাদ)', 8000);
       await this.page.waitForTimeout(2400);
-      const probePost = async () => this.page.evaluate(() => {
-        // দৃশ্যমান success-প্রমাণই গ্রহণযোগ্য — hidden template-এ ভুয়া সাফল্য নয়
-        const vis = (el) => !!(el && (el.offsetParent !== null || el.getClientRects().length));
-        let succ = false;
-        document.querySelectorAll('.alert-success, .success-message, [id*="trackingId"], #applicationId, [class*="success"]').forEach((el) => {
-          if (!succ && vis(el)) succ = true;
-        });
-        const errs = [];
-        document.querySelectorAll('.text-danger, .invalid-feedback').forEach(e => {
-          if (e.offsetParent === null) return;
-          const t = (e.innerText || '').trim();
-          if (t) errs.push(t.slice(0, 90));
-        });
-        // toast-ভুলও ধরো — সাবমিট আটকালে এখানেই ধরা পড়বে
-        document.querySelectorAll('.jq-toast-single').forEach((t) => {
-          if (t.offsetParent === null) return;
-          if (!t.querySelector('.jq-icon-error, .jq-icon-error-circle')) return;
-          const txt = (t.innerText || '').trim();
-          if (txt) errs.push(txt.slice(0, 90));
-        });
-        return { succ, errs: errs.slice(0, 3) };
-      }).catch(() => ({ succ: false, errs: [] }));
-      let post = await probePost();
-      // SUBMIT-CONFIRM: the warning is never a validation error
-      // and never feeds a retry branch — strip it from errs, then
-      // complete THIS submit through the site's own confirm
-      // control (one click, never the submit button again).
-      post.errs = (post.errs || []).filter((t) => !isSubmitConfirmWarning(t));
-      if (!post.succ) {
-        const warn = await this._detectSubmitConfirm();
-        if (warn) {
-          confirmSeen = true;
-          this.progress('⚠ সাবমিটের আগে নিশ্চিতকরণ চাইছে — সাইটের নিশ্চিত বাটনে চাপ দেওয়া হচ্ছে…');
-          const confirmed = await this._confirmSubmitDialog();
-          if (confirmed) {
-            await this.page.waitForTimeout(2400);
-            post = await probePost();
-            post.errs = (post.errs || []).filter((t) => !isSubmitConfirmWarning(t));
-            if (post.succ) this.progress('✔ নিশ্চিতকরণের পর সাবমিট গৃহীত হয়েছে');
-          } else {
-            this.progress('⚠ নিশ্চিতকরণ বার্তা এসেছে কিন্তু নিশ্চিত বাটন পাওয়া যায়নি — আসল কারণসহ জানানো হবে');
-          }
-        }
-      }
-      return post;
+      return maybeConfirm(cleanPost(await this._probeSubmitPost(), preErrs), preErrs, 2400);
     };
     // ১-নাম স্থায়ী নিয়ম: সাবমিটের ঠিক আগে শেষ-নামের ঘর খালি + রুল শিথিল —
     // join-নামও ইতিমধ্যেই এক-নাম রূপে বসানো (buildCinnos)। সাইট তবু আটকালে
@@ -3595,38 +3835,32 @@ class StepHandler {
     let post = await clickSubmit(true);
     if (post.succ) {
       this.progress('✔ চূড়ান্ত সাবমিট গৃহীত হয়েছে');
-    } else if (post.errs.some(t => /অক্ষর/.test(t)) && cinnos.length) {
-      // সাইট cinno নামে নিচ্ছে না — নাগরিক আটকাবে না: cinno বাদ দিয়ে সাথে সাথে আবার
-      this.progress('🔁 নামের dot/cinno সাইট নিচ্ছে না — চিহ্ন ছাড়া রূপে আবার পাঠানো হচ্ছে, খসড়ায় আসল নাম অপরিবর্তিত…');
-      const otpNow = await this.page.evaluate(() => {
-        const el = document.querySelector('#otp, input[name="otp"]');
-        return el ? el.value : '';
-      }).catch(() => '');
-      if (!String(otpNow || '').replace(/\D/g, '')) {
-        await this._typeInto(otpSels, otp, 'OTP কোড', { required: true, typeCharByChar: true });
+    } else if ((post.freshErrs || []).some(t => /অক্ষর/.test(t)) && cinnos.length
+        && await this._canRetrySubmit(post, btn)) {
+      // সাইট cinno নামে নিচ্ছে না — নাগরিক আটকাবে না: cinno বাদ দিয়ে সাথে সাথে আবার।
+      // Guarded re-click only: still on the OTP step, this click's
+      // FRESH error, button enabled, exact code back on the page.
+      if (await otpStillExact()) {
+        this.progress('🔁 নামের dot/cinno সাইট নিচ্ছে না — চিহ্ন ছাড়া রূপে আবার পাঠানো হচ্ছে, খসড়ায় আসল নাম অপরিবর্তিত…');
+        post = await clickSubmit(false);
+        this.progress(post.succ ? '✔ সাবমিট গৃহীত হয়েছে (নাম সাইট-নিয়মে)' : '⚠ সাইটের উত্তর এখনো আসেনি — অপেক্ষা করা হচ্ছে…');
       }
-      post = await clickSubmit(false);
-      this.progress(post.succ ? '✔ সাবমিট গৃহীত হয়েছে (নাম সাইট-নিয়মে)' : '⚠ সাইটের উত্তর এখনো আসেনি — অপেক্ষা করা হচ্ছে…');
     } else {
       this.progress('✔ চূড়ান্ত সাবমিট দেওয়া হয়েছে');
     }
     // ১-নাম restore-ফলব্যাক: খালি শেষ-নামে সাইট সাবমিট আটকালে — বাধ্য-পূরণ + আবার
     // সাবমিট (join-নাম trim থাকায় রেকর্ডে নাম একবারই থাকবে)
     if (!post.succ && !singleRestored && fd.singleName && !fd.gatePassedNames
-        && post.errs.some(t => /আবশ্য|পূরণ|নাম|required|last/i.test(t))) {
+        && (post.freshErrs || []).some(t => /আবশ্য|পূরণ|নাম|required|last/i.test(t))
+        && await this._canRetrySubmit(post, btn)) {
       singleRestored = true;
-      const otpNow2 = await this.page.evaluate(() => {
-        const el = document.querySelector('#otp, input[name="otp"]');
-        return el ? el.value : '';
-      }).catch(() => '');
-      if (!String(otpNow2 || '').replace(/\D/g, '')) {
-        await this._typeInto(otpSels, otp, 'OTP কোড', { required: true, typeCharByChar: true });
+      if (await otpStillExact()) {
+        await fillDoubledLast(this.page, fd.s1, fd.singleName);
+        await relaxEmptyLast(this.page, fd.singleName);
+        console.log('S4OTP-SINGLE-RESTORE-RETRY');
+        post = await clickSubmit(true);
+        this.progress(post.succ ? '✔ সাবমিট গৃহীত হয়েছে' : '⚠ সাইটের উত্তর এখনো আসেনি — অপেক্ষা করা হচ্ছে…');
       }
-      await fillDoubledLast(this.page, fd.s1, fd.singleName);
-      await relaxEmptyLast(this.page, fd.singleName);
-      console.log('S4OTP-SINGLE-RESTORE-RETRY');
-      post = await clickSubmit(true);
-      this.progress(post.succ ? '✔ সাবমিট গৃহীত হয়েছে' : '⚠ সাইটের উত্তর এখনো আসেনি — অপেক্ষা করা হচ্ছে…');
     }
     // Parent-BRN parallel branch (2026-10-29, point 8) — cinno /
     // single-name রিট্রাইগুলো ছোঁয়া হয়নি; এটা তার পাশে
@@ -3639,21 +3873,15 @@ class StepHandler {
     // নিচের ব্যর্থতায় ফিরবে। একই rejected সাবমিট জোর করে
     // আবার পাঠানো হয় না।
     let s4BrnNote = null;
-    const s4BrnAction = parentBrnSubmitAction(post.errs, fd.s1.dob || data.applicantDob || this.applicantDob);
-    if (!post.succ && s4BrnAction && s4BrnAction !== 'surface-only') {
+    const s4BrnAction = parentBrnSubmitAction(post.freshErrs || [], fd.s1.dob || data.applicantDob || this.applicantDob);
+    if (!post.succ && s4BrnAction && s4BrnAction !== 'surface-only'
+        && await this._canRetrySubmit(post, btn) && await otpStillExact()) {
       const landedF = await this._readParentLanded('father');
       const landedM = await this._readParentLanded('mother');
       console.log(`S4-PARENT-BRN-LANDED father-brn=${landedF.brn === null ? 'unknown' : (landedF.brn ? 'present' : 'empty')} mother-brn=${landedM.brn === null ? 'unknown' : (landedM.brn ? 'present' : 'empty')}`);
       const noteS4 = s4BrnAction === 'brn-exempt-names-only' ? (parentBrnExemptNote(fd.s1.dob || data.applicantDob || this.applicantDob) || PARENT_BRN_PRE2013_NOTE) : PARENT_BRN_FAMILY_NOTE;
       this.progress('🔁 পিতামাতার BRN-ভুলে সাইট-নিয়মের চেষ্টা — BRN ছাড়াই (নাম দিয়ে) আবার সাবমিট করা হচ্ছে…');
       await this._clearParentBrnFields();
-      const otpNow3 = await this.page.evaluate(() => {
-        const el = document.querySelector('#otp, input[name="otp"]');
-        return el ? el.value : '';
-      }).catch(() => '');
-      if (!String(otpNow3 || '').replace(/\D/g, '')) {
-        await this._typeInto(otpSels, otp, 'OTP কোড', { required: true, typeCharByChar: true });
-      }
       post = await clickSubmit(true);
       if (post.succ) {
         s4BrnNote = noteS4;
@@ -3664,14 +3892,40 @@ class StepHandler {
     }
     this.progress('⏳ সাইটের উত্তর আসার অপেক্ষায়...');
 
+    // Outcome window (2026-12-18): POLLED, not one blind
+    // waitForSelector. The old shape checked the confirmation
+    // modal only at click+2.4s and then waited 25s for a success
+    // banner the unconfirmed submit could never show; error
+    // toasts that faded inside the wait were lost and the failure
+    // blamed the code. Now every poll re-probes success/errors
+    // (fresh errors accumulate), confirms a late modal at most
+    // once, and accepts a labelled application number outside the
+    // banner. Same 25s window, bounded poll count as well.
     let ackText = '';
-    let sawSuccess = false;
-    try {
-      await this.page.waitForSelector(
-        '.alert-success, .success-message, [class*="success"], #applicationId, [id*="ack"], [id*="trackingId"]',
-        { state: 'visible', timeout: 25000 }
-      );
-      sawSuccess = true;
+    let sawSuccess = !!post.succ;
+    {
+      let deadline = Date.now() + 25000;
+      let polls = 0;
+      let maxPolls = 44;
+      let confirmExtended = false;
+      while (!sawSuccess && Date.now() < deadline && polls++ < maxPolls) {
+        await this.page.waitForTimeout(600);
+        post = cleanPost(await this._probeSubmitPost(), baselineErrs || []);
+        post = await maybeConfirm(post, baselineErrs || [], 0);
+        // A modal confirmed near the end of the window gets one
+        // bounded extension for the server's answer — otherwise a
+        // just-confirmed filing would be reported failed.
+        if (confirmClicked && !confirmExtended) {
+          confirmExtended = true;
+          deadline = Math.max(deadline, Date.now() + 15000);
+          maxPolls += 26;
+        }
+        if (post.succ) { sawSuccess = true; break; }
+        const labelled = await this._readLabelledAck();
+        if (labelled) { sawSuccess = true; ackText = 'আবেদন নম্বর: ' + labelled; }
+      }
+    }
+    if (sawSuccess && !ackText) {
       ackText = await this.page.evaluate(() => {
         const sels = ['.alert-success', '.success-message', '#applicationId', '[id*="trackingId"]', '[id*="ack"]', '[class*="success"]'];
         for (const sel of sels) {
@@ -3683,53 +3937,47 @@ class StepHandler {
           return value;
         }
         return '';
-      });
-    } catch {
-      // The acknowledgement label can be visible outside the success banner.
-      ackText = await this.page.evaluate(() => {
-        const body = document.body.innerText || '';
-        return body.match(/আবেদন(?:পত্র)?\s*নম্বর\s*[:：]?\s*[\d\u09E6-\u09EF]{4,20}/)?.[0] || '';
       }).catch(() => '');
-      if (ackText) sawSuccess = true;
     }
 
     // লাইভ 2026-10-11: সাফল্যের banner-এ নম্বর থাকে না — নম্বর থাকে নিচের প্যানেলে
     // ("আবেদনপত্র নম্বর : 265370215")। তাই পুরো পাতার টেক্সট থেকেও নম্বর খোঁজা হয় —
-    // Whole-page text requires the application label because it can also contain BRNs.
-    try {
-      const liveNum = await this.page.evaluate(() => {
-        const body = document.body.innerText || '';
-        return body.match(/আবেদন(?:পত্র)?\s*নম্বর\s*[:：]?\s*([\d\u09E6-\u09EF]{4,20})/)?.[1] || '';
-      }).catch(() => '');
-      if (liveNum) {
-        sawSuccess = true;
-        if (extractAckNumber(ackText) !== liveNum) {
-          ackText = (ackText ? ackText + ' — ' : '') + 'আবেদন নম্বর: ' + liveNum;
-        }
+    // whole-page text requires the application label because it can
+    // also contain BRNs. A banner whose number panel renders LATE
+    // gets one bounded extra poll (10s) for the labelled number —
+    // success is already proven by the banner, this only waits for
+    // its number, it never invents either.
+    if (sawSuccess && !extractAckNumber(ackText)) {
+      const deadline = Date.now() + 10000;
+      let polls = 0;
+      let liveNum = await this._readLabelledAck();
+      while (!liveNum && Date.now() < deadline && polls++ < 18) {
+        await this.page.waitForTimeout(600);
+        liveNum = await this._readLabelledAck();
       }
-    } catch { /* ঐচ্ছিক */ }
+      if (liveNum) {
+        ackText = (ackText ? ackText + ' — ' : '') + 'আবেদন নম্বর: ' + liveNum;
+      }
+    } else if (sawSuccess) {
+      const liveNum = await this._readLabelledAck();
+      if (liveNum && extractAckNumber(ackText) !== liveNum) {
+        ackText = (ackText ? ackText + ' — ' : '') + 'আবেদন নম্বর: ' + liveNum;
+      }
+    }
 
     // সাবমিট সত্যিই গৃহীত হয়েছে কি না — না হলে ভুয়া সাফল্য নয়, কারণ-সহ ERROR
     // (live 2026-10-11-এর ভুল-OTP পরিস্থিতি: সাইট জমা না নিয়ে চুপ থাকে)
     if (!sawSuccess && !/\d{4}/.test(String(ackText))) {
-      const perr = await this.page.evaluate(() => {
-        const msgs = [];
-        document.querySelectorAll('.text-danger, .invalid-feedback, .jq-toast-single').forEach(e => {
-          if (e.offsetParent === null) return;
-          const t = (e.innerText || '').trim().replace(/\s+/g, ' ');
-          if (t) msgs.push(t.slice(0, 110));
-        });
-        const hasOtp = !!(document.querySelector('#otp, input[name="otp"]'));
-        return { msgs: msgs.slice(0, 3), hasOtp };
-      }).catch(() => ({ msgs: [], hasOtp: false }));
+      const perr = cleanPost(await this._probeSubmitPost(), baselineErrs || []);
       // SUBMIT-CONFIRM: a confirmation warning is never the
-      // failure reason — strip it from the messages, and when
-      // this submit actually saw the warning, name the confirm
-      // state instead of guessing an OTP error (the code boxes
-      // are still filled precisely because the submit is waiting
-      // on confirmation, not because the code is wrong).
-      const realMsgs = (perr.msgs || []).filter((t) => !isSubmitConfirmWarning(t));
-      const why = (realMsgs[0])
+      // failure reason (cleanPost strips it), and when this submit
+      // actually saw the warning, name the confirm state instead
+      // of guessing an OTP error. The site's REAL fresh error —
+      // including a fixed toast that already faded — always wins
+      // over the generic code blame; a still-visible error is next.
+      const why = submitBlockReason
+        || freshAccumulated[0]
+        || (perr.errs || [])[0]
         || (confirmSeen
           ? 'সাবমিটের নিশ্চিতকরণ বার্তা এসেছে কিন্তু নিশ্চিত করা যায়নি — আবার চেষ্টা করুন'
           : (perr.hasOtp
@@ -3927,12 +4175,17 @@ class StepHandler {
         const CORE = 'আবেদনপত্রটি সাবমিট করার পূর্বে সকল তথ্য ঠিক আছে কিনা দেখে নিন';
         const vis = (el) => !!(el && (el.offsetParent !== null || el.getClientRects().length));
         const clean = (t) => norm(t).replace(/[![।.]+$/, '');
-        const isConfirm = (t) => {
+        // Inside the dialog, its own সাবমিট/জমা দিন IS the confirm
+        // control. OUTSIDE a dialog those labels are the form's
+        // submit button — a body-wide fallback that clicks them is
+        // a second submit, so the fallback accepts only explicit
+        // confirm labels and never a type=submit control.
+        const isExplicitConfirm = (t) => {
           const c = clean(t);
           return c === 'নিশ্চিত করুন' || c === 'ঠিক আছে' || c === 'OK' || c === 'Confirm'
-            || c === 'সাবমিট' || c === 'জমা দিন' || c === 'হ্যাঁ' || c === 'Yes'
-            || c.includes('নিশ্চিত');
+            || c === 'হ্যাঁ' || c === 'Yes' || c.includes('নিশ্চিত');
         };
+        const isConfirm = (t) => isExplicitConfirm(t) || clean(t) === 'সাবমিট' || clean(t) === 'জমা দিন';
         const isCancel = (t) => /(বাতিল|বন্ধ|Cancel|ফিরে যান|^না$|×)/.test(norm(t));
         // Deepest visible element holding the warning text.
         let holder = null;
@@ -3956,18 +4209,21 @@ class StepHandler {
           box = box.parentElement;
         }
         if (!box) box = holder;
-        const pick = (root) => {
+        const pick = (root, explicitOnly) => {
           const btns = root.querySelectorAll('button, input[type="button"], input[type="submit"], a');
           for (const b of btns) {
             if (!vis(b)) continue;
+            if (explicitOnly && (b.type === 'submit' || (b.getAttribute && b.getAttribute('type') === 'submit'))) continue;
             const t = b.innerText || b.value || '';
             if (!t || isCancel(t)) continue;
-            if (isConfirm(t)) { b.click(); return true; }
+            if (explicitOnly ? isExplicitConfirm(t) : isConfirm(t)) { b.click(); return true; }
           }
           return false;
         };
-        if (pick(box)) return true;
-        return pick(document.body);
+        // A walk that ended at <body> found no dialog: that search
+        // is the fallback, with the fallback's stricter labels.
+        if (box !== document.body && pick(box, false)) return true;
+        return pick(document.body, true);
       });
     } catch { return false; }
   }
