@@ -970,7 +970,7 @@ function san(s) {
   t = t.replace(/\s{2,}/g, ' ').trim();
   return t || 'প্রক্রিয়া চলছে…';
 }
-function note(msg, cls = '') {
+function note(msg, cls = '', fromBusy = false) {
   // নীরব মোড: চলমান-কাজের (info) বার্তা দেখানো হয় না — ক্লিকের সাথে সাথে পেছনে কাজ হয়ে
   // পরের পর্দা আসে, যেন একজনই কাজ করছে। শুধু সফলতা/সতর্কতা/ভুল দেখানো হয়।
   if (cls !== 'ok' && cls !== 'warn' && cls !== 'err') return;
@@ -978,9 +978,10 @@ function note(msg, cls = '') {
   if (!n) return;
   n.innerHTML = '<span>' + esc(san(msg)) + '</span>';
   n.className = 'livenote on ' + sanitizeCls(cls);
+  S._busyNoteOn = !!fromBusy; // only busy()'s own waiting note is busy()'s to clear
 }
 function sanitizeCls(c) { return ['ok', 'warn', 'err', 'info'].includes(c) ? c : ''; }
-function noteOff() { $('liveNote').className = 'livenote'; }
+function noteOff() { S._busyNoteOn = false; const n = $('liveNote'); if (n) n.className = 'livenote'; }
 function busy(on, msg, watchdogMs) {
   els('#btnRow .btn, #pvOtpGo, #pvOtpRe, #pvPhGo, #pvPhEdit').forEach(b => {
     if (on) { if (!b.disabled) { b.dataset.was = '1'; b.disabled = true; } }
@@ -1000,7 +1001,13 @@ function busy(on, msg, watchdogMs) {
   // send, submit…) — it must be VISIBLE, not dropped by note()'s info
   // filter. 'warn' (amber) is the waiting state; 'ok' would lie that the
   // work already succeeded. The watchdog's own late message is 'warn' too.
-  if (on && msg) note(msg, 'warn');
+  if (on && msg) note(msg, 'warn', true);
+  // SESSION-FRESH/draft banner (audit item 5): busy(false) never
+  // cleared its own waiting note, so 'খসড়া প্রস্তুত হচ্ছে…' stayed
+  // on screen for minutes after the draft was open and Continue
+  // worked. Clear ONLY a note busy() itself put up — a success /
+  // error note shown since is never erased here.
+  if (!on && S._busyNoteOn) noteOff();
 }
 /* ═══════════ PARENT-VERIFY NO-STOP (2026-12-18) ═══════════
    Users come to apply easily; our own flow must never trap them at
@@ -6544,7 +6551,9 @@ function ensureReady(cb) {
 function startSession() {
   S.starting = true;
   note('⏳ BDRIS ফর্ম লোড হচ্ছে… (কয়েক সেকেন্ড লাগতে পারে, একটু অপেক্ষা করুন)', 'warn');
-  socket.emit('START_BDRIS_SESSION');
+  // Name the session this tab was using (page memory only) so a
+  // reconnect gets exactly that verified session back, not another.
+  socket.emit('START_BDRIS_SESSION', { sessionId: S._botSessionId || null });
   // READY না এলে আটকে থাকবে না — timeout-এ flag ছেড়ে দিই, পরের ensureReady আবার চেষ্টা করবে
   clearTimeout(S._startT);
   S._startT = setTimeout(() => {
@@ -7060,6 +7069,17 @@ socket.on('STEP_CHANGE_ACK', (d) => {
   if (S._waitingAck === 'SUBMIT_S2') settlePendingVerify();
   opFinish();
 });
+/* SESSION-FRESH (audit item 5): a READY preserves this tab's
+   screen, step and live OTP state ONLY when the server says the
+   page is not new AND the session id is exactly the one this tab
+   was already using. A truly new page, a different session, an
+   unknown first session, or a READY with no id proves no
+   alignment between the bot page and this screen — those keep the
+   old honest fresh handling below (draft data always intact). */
+function readyIsSameSession(d) {
+  return !!(d && d.fresh !== true && d.sessionId && S._botSessionId &&
+    String(d.sessionId) === String(S._botSessionId));
+}
 /* OPQUEUE-LOST-SEND FIX (2026-10-28): fresh-READY রিসেটে সারি চুপচাপ
    মুছে যেত — সারিতে বসা SUBMIT_S4_PREP (যা কখনো সাইট ছোঁয়নি) হারিয়ে
    যেত, অথচ পর্দা 'sending' দেখাতো। এখন: S4_PREP বাঁচিয়ে রিসেটের পর
@@ -7214,8 +7234,13 @@ socket.on('BOT_STATUS', (d) => {
     // DIRECT-PATH WIRING (2026-10-28): learn the direct flag from
     // the server on every READY (env-gated, never a client guess).
     probeHttpPath();
-    if (!handleFreshReady(d)) {
-      note('✅ সংযোগ প্রস্তুত!', 'ok');
+    const sameSession = readyIsSameSession(d);
+    if (d.sessionId) S._botSessionId = d.sessionId;
+    // Same verified session: no reset, no replay, OTP screen and
+    // in-flight state untouched. Anything else is fresh FOR THIS
+    // TAB even if the server reused a page it cannot prove is ours.
+    if (sameSession || !handleFreshReady(Object.assign({}, d, { fresh: true }))) {
+      note(sameSession ? '✅ সংযোগ ফিরেছে — যেখানে ছিলেন সেখান থেকেই চলবে' : '✅ সংযোগ প্রস্তুত!', 'ok');
       // FAILQSAVE FIX: same held-prep recovery for a non-fresh READY
       // (session survived, but a foreign abort wiped the queue while
       // the socket was down). Strict guards: mid-flow view, idle
