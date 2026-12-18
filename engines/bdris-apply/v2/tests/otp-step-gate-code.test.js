@@ -38,7 +38,7 @@ test('OTP-step gate carries a machine-readable code', () => {
 test('submitS4 gate failure returns the code (not message-only)', () => {
   assert.match(
     SRC,
-    /return \{ ok: false, code: 'BOT_PAGE_NOT_ON_OTP_STEP', message: otpStep\.message, pageState: otpStep\.pageState \}/
+    /return definitiveSubmitFailure\(data\._chargeToken, this\.userId, \{ ok: false, code: 'BOT_PAGE_NOT_ON_OTP_STEP', message: otpStep\.message, pageState: otpStep\.pageState \}\)/
   );
 });
 

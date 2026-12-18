@@ -34,7 +34,7 @@ describe('#7 one payment cannot submit twice',()=>{
     assert.doesNotMatch(fe,/otpStage === 'submitting' && !\/OTP/);
     assert.match(be,/function failureMarker/); assert.match(be,/ON CONFLICT \(user_id, ack_no\) DO UPDATE SET failure_reason/);
     assert.match(be,/superseded/); assert.match(be,/'free-' \+ clientKey/);
-    assert.doesNotMatch(be,/refund\(|carryForward/i);
+    assert.match(be,/refundFailedFilingOrder/); // owner decided 2026-12-18: proven failure refunds (see failed-filing-refund tests)
   });
 });
 describe('#12 phone',()=>{

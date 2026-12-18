@@ -1740,7 +1740,7 @@ function reportAckToServer(a) {
       body: JSON.stringify({
         ack_no: canonicalAck(a.no), name: a.name || '',
         charge_key: a.chargeKey,
-        submission_proof: a.submissionProof
+        submission_proof: a.submissionProof, charge_ref: a.chargeRef || null
       })
     }).then(r => {
       if (r?.ok) { clearAckPending(a, pendingKey); return true; }
@@ -1783,17 +1783,58 @@ function reportOriginalAvailable(ackNo) {
     }).catch(() => {});
   } catch {}
 }
-function reportApplicationFailure(reason) {
+// FAILED-FILING REFUND (2026-12-18): a proven failure carries the
+// engine's signed proof + exact payment ref; the server returns the
+// charged amount to the wallet and says so here. The report is kept
+// pending (like a DONE ack) until the server accepts it, and the
+// charge wrapper flushes it before any new submit charge — a lost
+// fetch can never strand the refund or re-charge on the old payment.
+// The cached submit token dies with the proof: that payment is spent.
+function sendFailureReport(payload) {
+  return fetch('/api/bdris-apply/applications/failure', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
+    body: JSON.stringify(payload)
+  }).then(async r => (r && r.ok) ? r.json().catch(() => ({})) : null).catch(() => null);
+}
+function settleFailureReport(payload, d) {
+  if (!d) return null;
+  try {
+    const k = historyKey('bdris_failure_pending');
+    if (k && payload.failure_proof) localStorage.removeItem(k);
+  } catch {}
+  if (payload.failure_proof && d.message) note((d.refundAmount > 0 ? '💸 ' : '⚠️ ') + d.message, d.refundAmount > 0 ? 'ok' : 'warn');
+  return d;
+}
+function reportApplicationFailure(reason, src) {
   // চূড়ান্ত জমা ব্যর্থ হলে সার্ভারে রেকর্ড হয় + অ্যাডমিন push পান —
   // যাতে ব্যর্থ আবেদন কারো চোখের আড়ালে না থেকে যায়।
   try {
     const s1 = (S.d && S.d.s1) || {};
     const nm = [s1.firstNameBn, s1.lastNameBn].filter(Boolean).join(' ');
-    fetch('/api/bdris-apply/applications/failure', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
-      body: JSON.stringify({ name: nm, reason: String(reason || '').slice(0, 240), charge_key: submitChargeKeyForRecord() })
-    }).catch(() => {});
+    const payload = {
+      name: nm, reason: String(reason || '').slice(0, 240),
+      charge_key: submitChargeKeyForRecord(),
+      charge_ref: (src && src.chargeRef) || null,
+      failure_proof: (src && src.failureProof) || null
+    };
+    if (payload.failure_proof) {
+      S._submitTok = null; S._submitTokAt = 0; // spent payment, never replayed
+      try { const k = historyKey('bdris_failure_pending'); if (k) localStorage.setItem(k, JSON.stringify(payload)); } catch {}
+    }
+    S._failureReport = sendFailureReport(payload).then(d => settleFailureReport(payload, d));
+    return S._failureReport;
+  } catch { return Promise.resolve(null); }
+}
+async function flushPendingFailure() {
+  try {
+    if (S._failureReport) await S._failureReport.catch(() => null);
+    const k = historyKey('bdris_failure_pending');
+    if (!k) return;
+    const payload = JSON.parse(localStorage.getItem(k) || 'null');
+    if (!payload || !payload.failure_proof) return;
+    S._submitTok = null; S._submitTokAt = 0;
+    settleFailureReport(payload, await sendFailureReport(payload));
   } catch {}
 }
 function addAck(a) {
@@ -5187,7 +5228,7 @@ function directSubmitUnknown(msg) {
   busy(false);
   S._directOtp = false; S.otpStage = 'code';
   markSubmitUnknown(msg || 'সাবমিটের ফল জানা যায়নি — আবেদন হয়েছে কিনা যাচাই করে আবার চেষ্টা করুন');
-  showFail([san(msg || 'সাবমিটের ফল জানা যায়নি — আবেদন হয়েছে কিনা যাচাই করে আবার চেষ্টা করুন')]);
+  showFail([san(msg || 'সাবমিটের ফল জানা যায়নি — আবেদন হয়েছে কিনা যাচাই করে আবার চেষ্টা করুন'), 'কাটা টাকা এখনই ফেরত দেওয়া হয়নি, কারণ আবেদন জমা হয়ে থাকতেও পারে — জমা না হওয়া নিশ্চিত হলে টাকা ওয়ালেটে ফেরত যাবে।']);
   const code = S._lastDirectOtp || '';
   if (/^\d{6}$/.test(code)) {
     showBanner('info', 'আবেদন হয়েছে কিনা যাচাই করে নিন — নিশ্চিত হলে নতুন কোড ছাড়াই সরাসরি আবার চেষ্টা করতে পারেন।', () => {
@@ -5568,6 +5609,7 @@ function directSubmitAck(r, otp) {
   // the user the code itself is the problem. Checked BEFORE the
   // fallback branch below.
   if (r.otpVerifyFailed === true) {
+    if (r.failureProof && !S._failReported) { S._failReported = true; reportApplicationFailure('কোডের মেয়াদ শেষ হয়েছে বা কোডটি ভুল', r); }
     S._directOtp = false; S.otpStage = 'code';
     showFail(['কোডের মেয়াদ শেষ হয়েছে বা কোডটি ভুল — আবার কোড পাঠিয়ে নতুন কোড বসান।']);
     note('⚠️ কোডের মেয়াদ শেষ বা ভুল কোড — “আবার কোড পাঠান” চাপুন', 'warn');
@@ -5608,6 +5650,7 @@ function directSubmitAck(r, otp) {
       return;
     }
     // Fallback failed definitively — retry goes via bot.
+    if (r.failureProof && !S._failReported) { S._failReported = true; reportApplicationFailure(r.httpReason || r.message || 'জমা ব্যর্থ', r); }
     S._directOtp = false; S.otpStage = 'code';
     showFail([san(r.httpReason || ('Playwright fallback failed at ' + (r.failedStep || 'submit')))]);
     return;
@@ -5625,7 +5668,9 @@ function directSubmitAck(r, otp) {
     if (!finishDirectSubmission(r)) showUnconfirmedSocketSubmission();
     return;
   }
-  // Any other failure: truthful, buttons freed, OTP view kept.
+  // Any other failure: truthful, buttons freed, OTP view kept. A
+  // signed proof here is the terminal BRN-free rejection — refund it.
+  if (r.failureProof && !S._failReported) { S._failReported = true; reportApplicationFailure(r.httpReason || r.message || 'জমা ব্যর্থ', r); }
   S._directOtp = false; S.otpStage = 'code';
   showFail([san((r && (r.message || r.httpReason)) || 'জমা হয়নি — আবার চেষ্টা করুন')]);
 }
@@ -5635,7 +5680,7 @@ function finishDirectSubmission(result) {
   renderApplicationCompletion({
     ackId: result.ackId,
     ackNum: result.ackNum,
-    submissionProof: result.submissionProof,
+    submissionProof: result.submissionProof, chargeRef: result.chargeRef,
     screenshot: result.screenshot,
     pdf: result.pdf,
     original: result.originalRec || null,
@@ -6084,7 +6129,7 @@ function showDone(d, restore) {
   const rec = {
     id: 'ack-' + Date.now().toString(36), no: no, name: nm,
     at: new Date().toISOString(),
-    submissionProof: d.submissionProof || null, chargeKey: submitChargeKeyForRecord(),
+    submissionProof: d.submissionProof || null, chargeKey: submitChargeKeyForRecord(), chargeRef: d.chargeRef || null,
     pdfB64: (S.pdf && S.pdf.base64) || null, pdfName: (S.pdf && S.pdf.name) || null
   };
   if (!restore) {
@@ -7184,6 +7229,12 @@ function manualStepAck(d) {
     onSessionExpired('সেশন শেষ হয়ে গেছে — আবার লগইন করুন');
     return;
   }
+  // A signed definitive failure is refunded whatever the display
+  // routing below does (stale/passed suppression must never eat money).
+  if (op === 'SUBMIT_S4_OTP' && d.failureProof && !S._failReported) {
+    S._failReported = true;
+    reportApplicationFailure((failed[0] && failed[0].reason) || d.message || 'জমা ব্যর্থ', d);
+  }
   if (d.resumable) {
     if (staleAck) { opAbort(); return; } // পুরনো ধাপ — নতুন সেশনে আর দরকার নেই
     // লকস্টেপ: নতুন সেশন মানেই বট নিজে পুরো চেইন চালাবে না — ইউজারের সেই ক্লিকের ধাপটিই
@@ -7247,11 +7298,11 @@ function manualStepAck(d) {
     // per payment (the server dedups by charge key and a later success
     // supersedes it). Unknown outcome already returned above and is
     // NEVER recorded as failure; the charge gate itself charged
-    // nothing new. Record only — refund/carry-forward is undecided.
+    // nothing new. A signed definitive failure refunds server-side.
     if (op === 'SUBMIT_S4_OTP' && !S._failReported
         && !failed.some(x => x && x.field === 'পেমেন্ট')) {
       S._failReported = true;
-      reportApplicationFailure((failed[0] && failed[0].reason) || d.message || 'জমা ব্যর্থ');
+      reportApplicationFailure((failed[0] && failed[0].reason) || d.message || 'জমা ব্যর্থ', d);
     }
     // Documents Next still blocked (the S3 op itself, or the prep
     // replay reaching it): handled below after the queue rescue, so
@@ -7572,7 +7623,7 @@ function showUnconfirmedSocketSubmission(msg) {
     '<p>' + esc((kept && kept.reason) || 'আবেদনটি জমা হয়ে থাকতে পারে।') + '</p>' +
     '<p>খসড়া রাখা হয়েছে (মোছা হয়নি)। <b>অন্ধভাবে আবার জমা দেবেন না — ডুপ্লিকেট আবেদন হতে পারে।</b> ' +
     'আগে নিচের বোতামে BDRIS অ্যাকাউন্টে “আবেদনের অবস্থা” যাচাই করুন; আবেদন হয়ে থাকলে সেখানেই নম্বর পাবেন, ' +
-    'না হয়ে থাকলে তবেই ফর্মে ফিরে আবার জমা দিন।</p></div>');
+    'না হয়ে থাকলে তবেই ফর্মে ফিরে আবার জমা দিন।</p><p>কাটা টাকা এখনই ফেরত দেওয়া হয়নি, কারণ আবেদন জমা হয়ে থাকতেও পারে — জমা না হওয়া নিশ্চিত হলে টাকা ওয়ালেটে ফেরত যাবে।</p></div>');
   setBtns([
     { html: '📋 আবেদনের অবস্থা যাচাই করুন', fn: () => renderStatusLogin() },
     { html: 'যাচাই করেছি — আবেদন হয়নি, ফর্মে ফিরুন', cls: 'ghost', fn: () => { clearSubmitUnknown(); returnToSubmitReview(); } }
@@ -7732,6 +7783,7 @@ function renderApplicationCompletion(d) {
       pdf: d.pdf?.base64 ? d.pdf : previous.pdf || null,
       ackNum: d.ackNum || previous.ackNum,
       submissionProof: d.submissionProof || previous.submissionProof,
+      chargeRef: d.chargeRef || previous.chargeRef,
       original: d.original || previous.original,
       attachmentsPending: !!(previous.attachmentsPending && d.attachmentsPending),
     }), true);
@@ -8152,6 +8204,7 @@ $('logoutBtn').onclick = async () => {
     var orig = emitStep;
     window.emitStep = async function (op, payload, onAckExtra) {
       if (op === 'SUBMIT_S4_OTP') {
+        if (typeof flushPendingFailure === 'function') await flushPendingFailure(); // refund lands before a fresh charge
         var filing = S.d;
         var stage = S.otpStage;
         var view = S.view;
@@ -8208,6 +8261,7 @@ $('logoutBtn').onclick = async () => {
   // so the direct submit caller can attach _chargeToken to its
   // ENGINE_COMMAND params; the engine gate verifies it server-side.
   window.abcDirectSubmitToken = async function () {
+    if (typeof flushPendingFailure === 'function') await flushPendingFailure();
     var filing = S.d;
     var tok = cachedSubmitToken();
     if (tok) return tok;
