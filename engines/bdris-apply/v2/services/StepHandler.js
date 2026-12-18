@@ -2090,6 +2090,147 @@ class StepHandler {
       .catch(() => ({ declaration: null, relation: null, relationVisible: false, nameFilled: false, namePresent: false }));
   }
 
+
+  // ── DOCS-TYPE-SELECT (2026-12-18 live journal) ──
+  // "S3-TYPE: selectOption failed, want=40/41", each after
+  // Playwright's full 30s default, office basis proven BIRTHPLACE.
+  // The old code assumed the DOM option VALUE is literally
+  // "40"/"41" and called selectOption blind: a visible select
+  // whose options load late, carry a framework value
+  // ("number:40" — this form re-renders Angular-style), a
+  // different site id, or only the Bengali label all timed out
+  // identically, and the one correction re-checked the same
+  // literal value. 40/41 are proven as the upload API's
+  // attachmentType (http/client.js) and the live-mapped
+  // categories, NOT as DOM values. So: read the real options,
+  // poll bounded while they populate / the select enables,
+  // match by exact value, framework value token, structured
+  // attribute, type number in the label, or the known category
+  // label — never a guess between equals, never a wrong type —
+  // then select the site's OWN actual value and read it back.
+  _docTypeOptionMatch(options, wantType) {
+    const want = String(wantType);
+    const ascii = (x) => String(x || '').replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+    const ints = (x) => (ascii(x).match(/\d+/g) || []).map((n) => String(parseInt(n, 10)));
+    const KNOWN = {
+      40: ['চিকিৎসক কর্তৃক প্রত্যয়ন', 'শিক্ষা সনদ', 'ডাক্তারি সনদ', 'ডাক্তারি/শিক্ষা'],
+      41: ['ঠিকানার প্রমাণ', 'ঠিকানা প্রমাণ', 'কর রসিদ', 'proof of address', 'address proof', 'পিতা/মাতার nid', 'পিতা-মাতার nid'],
+    };
+    const WORDS = {
+      40: ['চিকিৎসক', 'ডাক্তার', 'চিকিৎসা', 'শিক্ষা', 'হাসপাতাল', 'টিকা', 'medical', 'doctor', 'education', 'hospital', 'vaccine'],
+      41: ['ঠিকানা', 'হোল্ডিং', 'জাতীয় পরিচয়', 'nid', 'পাসপোর্ট', 'দলিল', 'বিদ্যুৎ বিল', 'address', 'tax', 'passport', 'deed', 'utility'],
+    };
+    const scored = [];
+    (options || []).forEach((o, index) => {
+      const value = String((o && o.value) ?? '');
+      if (!value.trim() || (o && o.disabled)) return;
+      const label = String((o && o.label) || '');
+      const low = label.toLowerCase();
+      let score = 0;
+      if (value.trim() === want) score = 100;
+      else if (ints(value).length === 1 && ints(value)[0] === want) score = 90;
+      else if (Object.values((o && o.attrs) || {}).some((a) => String(a).trim() === want
+        || (ints(a).length === 1 && ints(a)[0] === want))) score = 85;
+      else if (ints(label).includes(want)) score = 80;
+      if ((KNOWN[want] || []).some((k) => low.includes(k))) score = Math.max(score, 70);
+      const hits = (WORDS[want] || []).filter((k) => low.includes(k)).length;
+      const other = want === '40' ? '41' : '40';
+      const otherHits = (WORDS[other] || []).filter((k) => low.includes(k)).length;
+      if (score < 70 && hits) score = Math.max(score, 20 + hits * 10 - otherHits * 10);
+      if (score > 0) scored.push({ index, value, label, score });
+    });
+    if (!scored.length) return null;
+    scored.sort((a, b) => b.score - a.score || a.index - b.index);
+    // Equals with different values are a guess, not a match.
+    if (scored[1] && scored[1].score === scored[0].score && scored[1].value !== scored[0].value) return null;
+    return scored[0];
+  }
+
+  async _inspectDocTypeSelect(sel, token) {
+    if (!sel || typeof sel.evaluate !== 'function') return null;
+    return sel.evaluate((e, tok) => {
+      try { if (e.dataset) e.dataset.abcDocToken = tok; } catch { /* diagnostic only */ }
+      const safe = (x) => (/^[A-Za-z][\w-]{0,60}$/.test(String(x || '')) ? String(x) : '');
+      return {
+        id: safe(e.id), name: safe(e.name),
+        className: String(e.className || '').slice(0, 120),
+        disabled: !!e.disabled,
+        hidden: e.getClientRects ? !(e.offsetParent !== null && e.getClientRects().length) : false,
+        value: String(e.value || ''),
+        selectedIndex: typeof e.selectedIndex === 'number' ? e.selectedIndex : -1,
+        options: Array.from(e.options || []).map((o) => {
+          const attrs = {};
+          try {
+            for (const a of ['data-id', 'data-type', 'data-attachment-type', 'data-file-type', 'data-value', 'ng-value']) {
+              const v = o.getAttribute && o.getAttribute(a);
+              if (v) attrs[a] = String(v);
+            }
+          } catch { /* value/label still apply */ }
+          return {
+            value: String(o.value ?? ''),
+            label: String(o.textContent || o.label || o.innerText || '').replace(/\s+/g, ' ').trim(),
+            disabled: !!o.disabled, selected: !!o.selected, attrs,
+          };
+        }),
+      };
+    }, token).catch(() => null);
+  }
+
+  async _selectDocType(sel, wantType, token) {
+    let state = null;
+    let match = null;
+    // Bounded: ~15s of polling replaces one blind 30s timeout.
+    for (let i = 0; i < 31; i++) {
+      state = await this._inspectDocTypeSelect(sel, token);
+      match = state ? this._docTypeOptionMatch(state.options, wantType) : null;
+      if (match && !state.disabled) break;
+      if (i === 0 || i === 10) {
+        // Some widgets populate on first focus; the site's own
+        // focus events only, no value is written here.
+        await sel.evaluate((e) => {
+          try {
+            if (e.focus) e.focus();
+            e.dispatchEvent(new Event('focus', { bubbles: true }));
+            e.dispatchEvent(new Event('focusin', { bubbles: true }));
+          } catch { /* polling continues */ }
+        }).catch(() => {});
+      }
+      if (i < 30) await this.page.waitForTimeout(500);
+    }
+    const logState = (st, ok) => console.log('S3-TYPE-OPTIONS:', JSON.stringify({
+      want: wantType, ok: !!ok,
+      id: (st && st.id) || '', name: (st && st.name) || '',
+      disabled: !!(st && st.disabled), hidden: !!(st && st.hidden),
+      className: (st && st.className) || '',
+      options: ((st && st.options) || []).slice(0, 20).map((o) => ({
+        v: this._scrubSiteReason(o.value), t: this._scrubSiteReason(o.label).slice(0, 80),
+        ...(o.disabled ? { disabled: true } : {}),
+      })),
+    }));
+    if (!state || !match || state.disabled) { logState(state, false); return null; }
+    const landed = (st) => !!(st && st.options[match.index]
+      && (st.value === match.value || st.selectedIndex === match.index || st.options[match.index].selected));
+    if (!state.hidden && typeof sel.selectOption === 'function') {
+      await sel.selectOption(match.value, { timeout: 3000 }).catch(() => {});
+      state = await this._inspectDocTypeSelect(sel, token);
+      if (landed(state)) { logState(state, true); return { ...match, hidden: false }; }
+    }
+    // Hidden (select2-style) or Playwright refused: set the
+    // site's own option and fire the site's own change events.
+    await sel.evaluate((e, m) => {
+      try { e.selectedIndex = m.index; } catch { /* value below */ }
+      e.value = m.value;
+      try {
+        e.dispatchEvent(new Event('input', { bubbles: true }));
+        e.dispatchEvent(new Event('change', { bubbles: true }));
+        if (typeof jQuery !== 'undefined') { jQuery(e).trigger('change'); jQuery(e).trigger('change.select2'); }
+      } catch { /* read-back decides */ }
+    }, match).catch(() => {});
+    state = await this._inspectDocTypeSelect(sel, token);
+    logState(state, landed(state));
+    return landed(state) ? { ...match, hidden: !!(state && state.hidden) } : null;
+  }
+
   // Best-effort read of the site's uploaded-attachment list.
   // LIMIT (honest): BDRIS may not expose a recognisable list at
   // all, or may label rows in words not known here — then this
@@ -2415,54 +2556,61 @@ class StepHandler {
           mimeType: d.mimeType || 'image/jpeg',
           buffer: Buffer.from(d.base64, 'base64'),
         }]);
-        const sel = await this.page.waitForSelector(typeSel, { state: 'visible', timeout: 12000 }).catch(() => null);
+        // Attached, not visible: a select2-style widget keeps the
+        // real select hidden. Among several rows the NEWEST is
+        // this file's — the old code took the first, so a row left
+        // by a failed attempt was re-driven for the next file.
+        let sel = await this.page.waitForSelector(typeSel, { state: 'visible', timeout: 12000 }).catch(() => null)
+          || await this.page.waitForSelector(typeSel, { state: 'attached', timeout: 2000 }).catch(() => null);
         if (!sel) return 'no-row';
-        // DOCS-NEXT-REAL-REASON: the type select used to be
-        // fire-and-forget (.catch(()=>{}), no read-back), so a row
-        // could upload with an empty/wrong type and the documents
-        // Next then blocked for no visible reason. A real Playwright
-        // handle always has evaluate; without proof the upload does
-        // not count and Start is never clicked under a wrong type.
-        const readType = async () => (typeof sel.evaluate === 'function'
-          ? sel.evaluate((e) => String(e.value || '')).catch(() => null)
-          : null);
-        const selected = await sel.selectOption(wantType).then(() => true).catch(() => false);
-        if (!selected) console.log('S3-TYPE: selectOption failed, want=' + wantType);
-        let typeNow = await readType();
-        if (typeNow !== wantType && typeof sel.evaluate === 'function') {
-          // One exact correction, only if the site really offers the
-          // wanted option; change events fired the site's own way.
-          typeNow = await sel.evaluate((e, v) => {
-            const opts = Array.from(e.options || []);
-            if (!opts.some((o) => String(o.value) === v)) return String(e.value || '');
-            e.value = v;
-            try {
-              e.dispatchEvent(new Event('input', { bubbles: true }));
-              e.dispatchEvent(new Event('change', { bubbles: true }));
-              if (typeof jQuery !== 'undefined') jQuery(e).trigger('change');
-            } catch { /* read-back below decides */ }
-            return String(e.value || '');
-          }, wantType).catch(() => null);
-          if (typeNow === wantType) console.log('S3-TYPE: corrected to ' + wantType);
+        const token = 'doc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+        if (typeof this.page.$$ === 'function') {
+          const all = await this.page.$$(typeSel).catch(() => []);
+          if (all && all.length > 1) {
+            let lastVisible = null;
+            for (const h of all) {
+              const st = await this._inspectDocTypeSelect(h, token + 'x');
+              if (st && !st.hidden) lastVisible = h;
+            }
+            sel = lastVisible || all[all.length - 1];
+          }
         }
-        if (typeNow !== wantType) return 'type-wrong';
+        // DOCS-TYPE-SELECT: real options, bounded poll, the site's
+        // own actual value, read back (see _selectDocType). Without
+        // proof Start is never clicked under a wrong type.
+        const picked = await this._selectDocType(sel, wantType, token);
+        if (!picked) return 'type-wrong';
         await this.page.waitForTimeout(500);
-        const startBtn = await this.page.locator('button:has-text("Start")').first().elementHandle().catch(() => null);
+        // Start in THIS row when the DOM shows it; the first Start
+        // on the page may belong to an older failed row.
+        let startBtn = null;
+        const marked = await sel.evaluate((e, tok) => {
+          let n = e;
+          for (let i = 0; i < 8 && n; i++) {
+            const btns = n.querySelectorAll ? Array.from(n.querySelectorAll('button, a, input[type="button"]')) : [];
+            const b = btns.find((x) => /start/i.test(String(x.innerText || x.textContent || x.value || '')));
+            if (b) { try { b.dataset.abcStartToken = tok; return true; } catch { return false; } }
+            n = n.parentElement;
+          }
+          return false;
+        }, token).catch(() => false);
+        if (marked) startBtn = await this.page.$(`[data-abc-start-token="${token}"]`).catch(() => null);
+        if (!startBtn) startBtn = await this.page.locator('button:has-text("Start")').first().elementHandle().catch(() => null);
         if (!startBtn) return 'no-start';
-        // STEP-PROOF (cycle 1, A4): the old code swallowed BOTH the
-        // Start click and the row-collapse wait and returned 'ok'
-        // unconditionally, so the 40+41 gate passed on uploads that
-        // never landed. Now each step's result is honored: a failed
-        // Start click and an unconfirmed upload are distinct
-        // failures, never 'ok'. The collapse wait (the site's own
-        // upload-complete signal — the type select leaves the DOM)
-        // is positive evidence: only its success counts as landed.
+        // STEP-PROOF (cycle 1, A4): a failed Start click and an
+        // unconfirmed upload are distinct failures, never 'ok'.
         const startClicked = await startBtn.click().then(() => true).catch(() => false);
         if (!startClicked) return 'start-failed';
-        // আপলোড শেষে row collapse হয় (select চলে যায়)
+        // THIS row collapses (an older failed row may stay, so the
+        // old "no type select anywhere" wait could never pass).
+        // A select that started hidden must actually leave.
         const collapsed = await this.page.waitForFunction(
-          (s) => !document.querySelector(s),
-          typeSel, { timeout: 20000 }
+          (a) => {
+            const e = document.querySelector(`[data-abc-doc-token="${a.token}"]`);
+            if (!e) return true;
+            return !a.requireAbsent && e.offsetParent === null;
+          },
+          { token, requireAbsent: !!picked.hidden }, { timeout: 20000 }
         ).then(() => true).catch(() => false);
         if (!collapsed) return 'not-confirmed';
         await this.page.waitForTimeout(800);
