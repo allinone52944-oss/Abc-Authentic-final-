@@ -616,7 +616,7 @@ const $ = (id) => document.getElementById(id);
 const el = (sel) => document.querySelector(sel);
 const els = (sel) => Array.from(document.querySelectorAll(sel));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const cleanName = (s) => String(s || '').replace(/\./g, '').trim();
+const cleanName = (s) => String(s || '').replace(/\s+/g, ' ').trim(); // dot/backtick নামের অংশ — নিজের site কখনো মুছবে না
 const hasLetters = (s) => /[A-Za-z\u0980-\u09FF]/.test(String(s || ''));
 
 /* ═══════════ সেশন জাগিয়ে রাখা — ট্যাব খোলা মানে বট প্রস্তুত ═══════════

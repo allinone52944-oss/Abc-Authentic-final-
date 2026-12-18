@@ -176,16 +176,21 @@ function hasLetters(s) {
 function cleanName(s) {
   // নিয়ম (user, 2026-10-13): নামের পাশে যে চিহ্নই থাকুক — ডট, কোলন,
   // ব্যাকটিক, *, / — কোনোটাতেই আবেদন আটকাবে না। অক্ষর (বাংলা/ইংরেজি),
-  // স্পেস আর ব্যাকটিক (cinno — শেষ ধাপের জন্য রাখা) ছাড়া বাকি সব চিহ্ন
-  // বাদ; চিহ্ন-শুধু থাকলে ফাঁকা (১-নামের লজিকে এগিয়ে যাবে)।
-  const t = String(s || '').replace(/[^A-Za-z\u0980-\u09FF\u200C\u200D` ]/g, '').replace(/\s+/g, ' ').trim();
+  // স্পেস, ব্যাকটিক আর ডট (cinno/dot — শেষ ধাপের জন্য হুবহু রাখা)
+  // ছাড়া বাকি সব চিহ্ন বাদ; চিহ্ন-শুধু থাকলে ফাঁকা (১-নামের লজিকে
+  // এগিয়ে যাবে, ভুয়া নাম বানানো নয়)। 2026-12-18: dot-ও নামের
+  // অক্ষর — "Mst. Fatema", "Rahim`.", এক-নামে dot, সবই আটকাবে না।
+  const t = String(s || '').replace(/[^A-Za-z\u0980-\u09FF\u200C\u200D`. ]/g, '').replace(/\s+/g, ' ').trim();
   return hasLetters(t) ? t : '';
 }
 // 2026-10-11 (live-verified): BDRIS নামে ` (cinno) একদমই নেয় না — সাইটে টাইপ হয়
-// cinno-ছাড়া রূপ (transitName)।
+// চিহ্ন-ছাড়া রূপ (transitName)। Dot-ও একই পথে: যাচাই/ধাপ-পার হওয়ার
+// সময় dot/backtick ছাড়া (verify BRN+DOB দিয়ে, নামের চিহ্ন gate নয়),
+// শেষ নাম-ধাপে cleanName-এর হুবহু রূপ ফেরে (buildCinnos)।
 function transitName(s) {
-  return cleanName(s).replace(/`/g, '').trim();
+  return cleanName(s).replace(/[`\.]/g, '').replace(/\s+/g, ' ').trim();
 }
+function hasNameMarks(s) { return /[`\.]/.test(String(s || '')); }
 function isoToBdFormat(iso) {
   if (!iso) return '';
   const [y, m, d] = iso.split('-');
@@ -376,7 +381,7 @@ function buildCinnos(fd) {
   const add = (sels, v) => {
     const tgt = cleanName(v);
     const clean = transitName(v);
-    if (String(tgt).includes('`') && tgt !== clean) cinnos.push([sels, tgt, clean]);
+    if (hasNameMarks(tgt) && tgt !== clean) cinnos.push([sels, tgt, clean]);
   };
   const A = (fd && fd.s1) || {};
   add(['#personFirstNameBn', 'input[name$="personFirstNameBn"]'], A.firstNameBn);
@@ -387,8 +392,8 @@ function buildCinnos(fd) {
   if (fd && fd.gatePassedNames && !hasLetters(transitName(A.lastNameBn))) {
     const tgtBn = cleanName(A.firstNameBn);
     const tgtEn = cleanName(A.firstNameEn);
-    if (String(tgtBn).includes('`')) cinnos.push([['#personLastNameBn', 'input[name$="personLastNameBn"]'], tgtBn, transitName(A.firstNameBn)]);
-    if (String(tgtEn).includes('`')) cinnos.push([['#personLastNameEn', 'input[name$="personLastNameEn"]'], tgtEn, transitName(A.firstNameEn)]);
+    if (hasNameMarks(tgtBn)) cinnos.push([['#personLastNameBn', 'input[name$="personLastNameBn"]'], tgtBn, transitName(A.firstNameBn)]);
+    if (hasNameMarks(tgtEn)) cinnos.push([['#personLastNameEn', 'input[name$="personLastNameEn"]'], tgtEn, transitName(A.firstNameEn)]);
   }
   {
     // সাইটের join-নিয়ম হুবহু: প্রথম + " " + শেষ (খালি হলেও হুবহু)।
@@ -406,14 +411,14 @@ function buildCinnos(fd) {
     } else {
       const tgtBn = cleanName(A.firstNameBn) + ' ' + cleanName(lastBn);
       const clnBn = transitName(A.firstNameBn) + ' ' + transitName(lastBn);
-      if (String(tgtBn).includes('`') && tgtBn !== clnBn) cinnos.push([joinBn, tgtBn, clnBn]);
+      if (hasNameMarks(tgtBn) && tgtBn !== clnBn) cinnos.push([joinBn, tgtBn, clnBn]);
     }
     if (singleEn && hasLetters(A.firstNameEn)) {
       cinnos.push([joinEn, cleanName(A.firstNameEn), transitName(A.firstNameEn)]);
     } else {
       const tgtEn = cleanName(A.firstNameEn) + ' ' + cleanName(lastEn);
       const clnEn = transitName(A.firstNameEn) + ' ' + transitName(lastEn);
-      if (String(tgtEn).includes('`') && tgtEn !== clnEn) cinnos.push([joinEn, tgtEn, clnEn]);
+      if (hasNameMarks(tgtEn) && tgtEn !== clnEn) cinnos.push([joinEn, tgtEn, clnEn]);
     }
   }
   const P = (fd && fd.s2) || {};
@@ -2808,7 +2813,7 @@ class StepHandler {
       this.progress('✔ চূড়ান্ত সাবমিট গৃহীত হয়েছে');
     } else if (post.errs.some(t => /অক্ষর/.test(t)) && cinnos.length) {
       // সাইট cinno নামে নিচ্ছে না — নাগরিক আটকাবে না: cinno বাদ দিয়ে সাথে সাথে আবার
-      this.progress('🔁 নামের cinno সাইট নিচ্ছে না — cinno ছাড়া আবার পাঠানো হচ্ছে…');
+      this.progress('🔁 নামের dot/cinno সাইট নিচ্ছে না — চিহ্ন ছাড়া রূপে আবার পাঠানো হচ্ছে, খসড়ায় আসল নাম অপরিবর্তিত…');
       const otpNow = await this.page.evaluate(() => {
         const el = document.querySelector('#otp, input[name="otp"]');
         return el ? el.value : '';
@@ -4176,4 +4181,4 @@ class StepHandler {
   }
 }
 
-module.exports = { StepHandler, verifyChargeToken, bnToArab, thChildSite, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, normalizeBrn, brnWarning, isFamilyErrorText, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };
+module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, normalizeBrn, brnWarning, isFamilyErrorText, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };
