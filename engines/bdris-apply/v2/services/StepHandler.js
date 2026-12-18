@@ -158,17 +158,26 @@ function thChildSite(v) {
 // failed submit as COMPLETED, so it is deliberately NOT here. The
 // labelled form is the live-verified shape (2026-10-11: the number
 // sits in the lower panel, not in the success banner).
-function extractAckNumber(bodyText) {
+function labelledAckNumber(bodyText) {
   const body = String(bodyText || '');
   // Labelled only, in every label shape the site uses: আবেদন
   // নম্বর / আবেদনপত্র নম্বর / আবেদন নং / Application No. /
   // Application Number. An unlabelled number is still never proof
   // (except the pre-existing bare 17-digit rule below).
-  let m = body.match(/(?:আবেদন(?:পত্র)?\s*(?:নম্বর|নং\.?)|Application\s*(?:No\.?|Number))\s*[:：#-]?\s*([\d\u09E6-\u09EF]{4,20})/i);
-  if (m) return m[1];
-  m = body.match(/\b\d{17}\b/);
+  const m = body.match(/(?:আবেদন(?:পত্র)?\s*(?:নম্বর|নং\.?)|Application\s*(?:No\.?|Number))\s*[:：#-]?\s*([\d\u09E6-\u09EF]{4,20})/i);
+  return m ? m[1] : '';
+}
+// SUBMIT-HONESTY (audit item 2): a DONE needs labelledAckNumber only —
+// a bare 17-digit run in a banner can be a BRN, never an application
+// number we may claim. extractAckNumber keeps its old bare rule for
+// its other callers/tests; the submit gate below does not use it.
+function extractAckNumber(bodyText) {
+  const labelled = labelledAckNumber(bodyText);
+  if (labelled) return labelled;
+  const m = String(bodyText || '').match(/\b\d{17}\b/);
   return m ? m[0] : '';
 }
+const SUBMIT_UNKNOWN_BN = 'সাইট সময়মতো উত্তর দেয়নি — আবেদন জমা হয়ে থাকতে পারে, আবার নাও হতে পারে; এটা কোড ভুল বা ব্যর্থতা নয়। খসড়া রাখা হয়েছে। অন্ধভাবে আবার জমা দেবেন না (ডুপ্লিকেট আবেদন হতে পারে) — আগে “আবেদনের অবস্থা” যাচাই করুন; আবেদন হয়নি নিশ্চিত হলেই আবার জমা দিন।';
 
 // ═══════════════════════════════════════════════════════════════
 // Pure helpers — copied faithfully from v1 (engines/bdris-apply/server.js)
@@ -3595,10 +3604,19 @@ class StepHandler {
         try { if (el.getClientRects) return el.getClientRects().length > 0; } catch (_) { /* below */ }
         return el.offsetParent !== null;
       };
-      let succ = false;
-      document.querySelectorAll('.alert-success, .success-message, [id*="trackingId"], #applicationId, [id*="ack"], [class*="success"]').forEach((el) => {
-        if (!succ && vis(el)) succ = true;
+      // SUBMIT-HONESTY: NARROW success selectors only. [class*="success"]
+      // matched any green badge/icon/input state on the form and
+      // [id*="ack"] any ack-ish id — neither is a filing accepted.
+      // Texts (not just a flag) so the caller can require a success
+      // that was NOT already on screen before the click.
+      const succTexts = [];
+      document.querySelectorAll('.alert-success, .success-message, #applicationId, [id*="trackingId"]').forEach((el) => {
+        if (!vis(el)) return;
+        const t = String(el.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 200);
+        const key = t || ('\u0000' + String(el.id || el.className || 'success'));
+        if (!succTexts.includes(key)) succTexts.push(key);
       });
+      const succ = succTexts.length > 0;
       const errs = [];
       const push = (t) => { const x = String(t || '').trim().replace(/\s+/g, ' ').slice(0, 160); if (x && !errs.includes(x)) errs.push(x); };
       document.querySelectorAll('.text-danger, .invalid-feedback').forEach((e) => {
@@ -3611,10 +3629,11 @@ class StepHandler {
         if (isErr) push(t.innerText || '');
       });
       const otpEl = document.querySelector('#otp, input[name="otp"]');
-      return { succ, errs: errs.slice(0, 5), hasOtp: !!otpEl, otpVisible: vis(otpEl) };
-    }).catch(() => ({ succ: false, errs: [], hasOtp: false, otpVisible: false }));
+      return { succ, succTexts, errs: errs.slice(0, 5), hasOtp: !!otpEl, otpVisible: vis(otpEl) };
+    }).catch(() => ({ succ: false, succTexts: [], errs: [], hasOtp: false, otpVisible: false }));
     return {
       succ: !!(st && st.succ),
+      succTexts: (st && Array.isArray(st.succTexts)) ? st.succTexts : [],
       errs: (st && Array.isArray(st.errs)) ? st.errs : [],
       hasOtp: !!(st && st.hasOtp),
       otpVisible: !!(st && st.otpVisible),
@@ -3878,7 +3897,17 @@ class StepHandler {
     // accumulated across every probe — an error toast that fades
     // during the outcome wait keeps its real text for the failure.
     let baselineErrs = null;
+    // SUBMIT-HONESTY baseline: success banners / labelled number
+    // already on screen BEFORE the first click can never be this
+    // filing's acceptance (a stale banner used to complete a submit
+    // that never landed). Snapshot once, in clickSubmit.
+    let baselineSucc = null;
+    let baselineAck = '';
     const freshAccumulated = [];
+    const readFreshAck = async () => {
+      const n = await this._readLabelledAck();
+      return (n && n !== baselineAck) ? n : '';
+    };
     const cleanPost = (post, preErrs) => {
       // SUBMIT-CONFIRM: the warning is never a validation error
       // and never feeds a retry branch.
@@ -3886,6 +3915,13 @@ class StepHandler {
       post.freshErrs = post.errs.filter((t) => !(preErrs || []).includes(t));
       for (const t of post.errs) {
         if (baselineErrs && !baselineErrs.includes(t) && !freshAccumulated.includes(t)) freshAccumulated.push(t);
+      }
+      // Fresh success only: a banner identical to the pre-click one
+      // is stale; a real acceptance that reuses the same generic
+      // wording is still caught by its fresh labelled number.
+      if (baselineSucc) {
+        post.succTexts = (post.succTexts || []).filter((t) => !baselineSucc.includes(t));
+        post.succ = post.succTexts.length > 0;
       }
       return post;
     };
@@ -3929,8 +3965,13 @@ class StepHandler {
       if (cinnos.length) console.log('CINNO-SNEAK: applied ' + n + '/' + cinnos.length + (withCinno ? ' (cinno-সহ)' : ' (cinno-বাদ)'));
       // What was already on screen BEFORE this click can never be
       // this click's fresh error (see _canRetrySubmit).
-      const preErrs = ((await this._probeSubmitPost()).errs || []).filter((t) => !isSubmitConfirmWarning(t));
-      if (baselineErrs === null) baselineErrs = preErrs;
+      const pre = await this._probeSubmitPost();
+      const preErrs = (pre.errs || []).filter((t) => !isSubmitConfirmWarning(t));
+      if (baselineErrs === null) {
+        baselineErrs = preErrs;
+        baselineSucc = pre.succTexts || [];
+        baselineAck = await this._readLabelledAck();
+      }
       await this._robustClick(btn, withCinno ? 'চূড়ান্ত সাবমিট' : 'চূড়ান্ত সাবমিট (cinno-বাদ)', 8000);
       await this.page.waitForTimeout(2400);
       return maybeConfirm(cleanPost(await this._probeSubmitPost(), preErrs), preErrs, 2400);
@@ -4004,42 +4045,53 @@ class StepHandler {
     }
     this.progress('⏳ সাইটের উত্তর আসার অপেক্ষায়...');
 
-    // Outcome window (2026-12-18): POLLED, not one blind
-    // waitForSelector. The old shape checked the confirmation
-    // modal only at click+2.4s and then waited 25s for a success
-    // banner the unconfirmed submit could never show; error
-    // toasts that faded inside the wait were lost and the failure
-    // blamed the code. Now every poll re-probes success/errors
-    // (fresh errors accumulate), confirms a late modal at most
-    // once, and accepts a labelled application number outside the
-    // banner. Same 25s window, bounded poll count as well.
+    // Outcome window (2026-12-18, submit-honesty): POLLED, not one
+    // blind waitForSelector — every poll re-probes fresh
+    // success/errors (fresh errors accumulate), confirms a late
+    // modal at most once, and accepts a fresh labelled application
+    // number outside the banner. 50s, not 25s: BDRIS accepting at
+    // ~30s used to land after we had already blamed the user's
+    // code, inviting a duplicate resubmit. Bounded poll count too;
+    // visible progress keeps the frontend stuck-guard alive. An
+    // EXPLICIT fresh site error is the answer, so it ends the wait
+    // after a short grace instead of holding the user 50s.
     let ackText = '';
+    let freshAckNum = '';
     let sawSuccess = !!post.succ;
     {
-      let deadline = Date.now() + 25000;
+      let deadline = Date.now() + 50000;
       let polls = 0;
-      let maxPolls = 44;
+      let maxPolls = 88;
       let confirmExtended = false;
+      let freshErrPolls = 0;
+      // Only THIS click's answer ends the wait early: an error the
+      // last click itself produced, or one arriving during the poll.
+      // An earlier retry's error (cinno/single/BRN) must never cut
+      // short a slow acceptance of the click that followed it.
+      const errAtStart = (post.freshErrs || []).length > 0;
+      const accumulatedAtStart = freshAccumulated.length;
       while (!sawSuccess && Date.now() < deadline && polls++ < maxPolls) {
         await this.page.waitForTimeout(600);
         post = cleanPost(await this._probeSubmitPost(), baselineErrs || []);
         post = await maybeConfirm(post, baselineErrs || [], 0);
         // A modal confirmed near the end of the window gets one
         // bounded extension for the server's answer — otherwise a
-        // just-confirmed filing would be reported failed.
+        // just-confirmed filing would be reported unknown.
         if (confirmClicked && !confirmExtended) {
           confirmExtended = true;
-          deadline = Math.max(deadline, Date.now() + 15000);
-          maxPolls += 26;
+          deadline = Math.max(deadline, Date.now() + 25000);
+          maxPolls += 42;
         }
         if (post.succ) { sawSuccess = true; break; }
-        const labelled = await this._readLabelledAck();
-        if (labelled) { sawSuccess = true; ackText = 'আবেদন নম্বর: ' + labelled; }
+        const labelled = await readFreshAck();
+        if (labelled) { sawSuccess = true; freshAckNum = labelled; ackText = 'আবেদন নম্বর: ' + labelled; break; }
+        if ((errAtStart || freshAccumulated.length > accumulatedAtStart) && ++freshErrPolls >= 5) break;
+        if (polls % 16 === 0) this.progress('⏳ সাইটের উত্তর এখনো আসেনি — অপেক্ষা করা হচ্ছে, আবার চাপবেন না…');
       }
     }
     if (sawSuccess && !ackText) {
       ackText = await this.page.evaluate(() => {
-        const sels = ['.alert-success', '.success-message', '#applicationId', '[id*="trackingId"]', '[id*="ack"]', '[class*="success"]'];
+        const sels = ['.alert-success', '.success-message', '#applicationId', '[id*="trackingId"]'];
         for (const sel of sels) {
           const el = document.querySelector(sel);
           const value = el?.innerText?.trim();
@@ -4050,53 +4102,66 @@ class StepHandler {
         }
         return '';
       }).catch(() => '');
+      // The first banner in the DOM may be the stale pre-click one:
+      // its text/number is never this filing's receipt.
+      const normAck = String(ackText || '').trim().replace(/\s+/g, ' ').slice(0, 200);
+      if ((baselineSucc || []).includes(normAck)
+          || (baselineAck && labelledAckNumber(ackText) === baselineAck)) ackText = '';
     }
 
     // লাইভ 2026-10-11: সাফল্যের banner-এ নম্বর থাকে না — নম্বর থাকে নিচের প্যানেলে
-    // ("আবেদনপত্র নম্বর : 265370215")। তাই পুরো পাতার টেক্সট থেকেও নম্বর খোঁজা হয় —
-    // whole-page text requires the application label because it can
-    // also contain BRNs. A banner whose number panel renders LATE
-    // gets one bounded extra poll (10s) for the labelled number —
-    // success is already proven by the banner, this only waits for
-    // its number, it never invents either.
-    if (sawSuccess && !extractAckNumber(ackText)) {
-      const deadline = Date.now() + 10000;
+    // ("আবেদনপত্র নম্বর : 265370215")। Whole-page text requires the
+    // label because it can also contain BRNs. A number panel that
+    // renders LATE gets one bounded extra poll (15s); the fresh
+    // labelled panel number is authoritative over banner text.
+    if (sawSuccess && !freshAckNum) {
+      const deadline = Date.now() + 15000;
       let polls = 0;
-      let liveNum = await this._readLabelledAck();
-      while (!liveNum && Date.now() < deadline && polls++ < 18) {
+      freshAckNum = await readFreshAck();
+      while (!freshAckNum && !labelledAckNumber(ackText)
+          && Date.now() < deadline && polls++ < 26) {
         await this.page.waitForTimeout(600);
-        liveNum = await this._readLabelledAck();
+        freshAckNum = await readFreshAck();
       }
-      if (liveNum) {
-        ackText = (ackText ? ackText + ' — ' : '') + 'আবেদন নম্বর: ' + liveNum;
-      }
-    } else if (sawSuccess) {
-      const liveNum = await this._readLabelledAck();
-      if (liveNum && extractAckNumber(ackText) !== liveNum) {
-        ackText = (ackText ? ackText + ' — ' : '') + 'আবেদন নম্বর: ' + liveNum;
+      if (freshAckNum && labelledAckNumber(ackText) !== freshAckNum) {
+        ackText = (ackText && !labelledAckNumber(ackText) ? ackText + ' — ' : '')
+          + 'আবেদন নম্বর: ' + freshAckNum;
       }
     }
+    const ackNum = String(freshAckNum || labelledAckNumber(ackText) || '')
+      .replace(/[\u09E6-\u09EF]/g, (c) => String(c.charCodeAt(0) - 0x09E6));
 
-    // সাবমিট সত্যিই গৃহীত হয়েছে কি না — না হলে ভুয়া সাফল্য নয়, কারণ-সহ ERROR
-    // (live 2026-10-11-এর ভুল-OTP পরিস্থিতি: সাইট জমা না নিয়ে চুপ থাকে)
-    if (!sawSuccess && !/\d{4}/.test(String(ackText))) {
-      const perr = cleanPost(await this._probeSubmitPost(), baselineErrs || []);
-      // SUBMIT-CONFIRM: a confirmation warning is never the
-      // failure reason (cleanPost strips it), and when this submit
-      // actually saw the warning, name the confirm state instead
-      // of guessing an OTP error. The site's REAL fresh error —
-      // including a fixed toast that already faded — always wins
-      // over the generic code blame; a still-visible error is next.
-      const why = submitBlockReason
-        || freshAccumulated[0]
-        || (perr.errs || [])[0]
-        || (confirmSeen
-          ? 'সাবমিটের নিশ্চিতকরণ বার্তা এসেছে কিন্তু নিশ্চিত করা যায়নি — আবার চেষ্টা করুন'
-          : (perr.hasOtp
-            ? 'কোডটি মিলছে না বা মেয়াদ শেষ — মোবাইলে আসা সর্বশেষ কোডটি আবার বসান (না এলে “আবার কোড পাঠান”)'
-            : 'সাইট জমাটি নেয়নি — আবার চেষ্টা করুন'));
-      this.progress('❌ ' + why);
-      return { ok: false, message: '❌ ' + why, failed: [{ field: 'চূড়ান্ত সাবমিট', reason: why }] };
+    // SUBMIT-HONESTY (audit item 2). Three honest outcomes only:
+    //  (1) explicit site error / unconfirmed warning -> that real
+    //      reason (a wrong code BDRIS names stays named);
+    //  (2) silence, or success wording with NO real number ->
+    //      SUBMIT_OUTCOME_UNKNOWN: not code blame, not failure, not
+    //      DONE, no invented number, charge token NOT consumed,
+    //      draft kept by the frontend as submitted-unknown. There
+    //      is no safe anonymous existence check in this session
+    //      (the labelled number above was the last in-page proof);
+    //      the site's own account status view is the check path;
+    //  (3) fresh success + real labelled number -> DONE below.
+    if (!sawSuccess || !/^\d{4,20}$/.test(ackNum)) {
+      if (!sawSuccess) {
+        const perr = cleanPost(await this._probeSubmitPost(), baselineErrs || []);
+        const why = submitBlockReason || freshAccumulated[0] || (perr.errs || [])[0]
+          || (confirmSeen && !confirmClicked
+            ? 'সাবমিটের নিশ্চিতকরণ বার্তা এসেছে কিন্তু নিশ্চিত করা যায়নি — আবার চেষ্টা করুন' : '');
+        if (why) {
+          this.progress('❌ ' + why);
+          return { ok: false, message: '❌ ' + why, failed: [{ field: 'চূড়ান্ত সাবমিট', reason: why }] };
+        }
+      }
+      const why = sawSuccess
+        ? 'সাইট সাফল্যের বার্তা দেখিয়েছে কিন্তু আবেদন নম্বর পাওয়া যায়নি — নম্বর ছাড়া জমা নিশ্চিত বলা যায় না। ' + SUBMIT_UNKNOWN_BN
+        : SUBMIT_UNKNOWN_BN;
+      this.progress('⚠️ ' + why);
+      return {
+        ok: false, code: 'SUBMIT_OUTCOME_UNKNOWN', submitUnknown: true,
+        message: '⚠️ ' + why,
+        failed: [{ field: 'চূড়ান্ত সাবমিট', code: 'SUBMIT_OUTCOME_UNKNOWN', reason: why }],
+      };
     }
 
     // ALL-BUGS (c): the success banner must show the MOMENT the
@@ -4107,9 +4172,7 @@ class StepHandler {
     // frontend merges them into the already-shown DONE page.
     // Charge token: consumed here — the clean success point is
     // site acceptance (sawSuccess + ack above), unchanged.
-    consumeSubmitToken(data._chargeToken);
-    const ackNum = extractAckNumber(ackText)
-      .replace(/[\u09E6-\u09EF]/g, (c) => String(c.charCodeAt(0) - 0x09E6));
+    consumeSubmitToken(data._chargeToken); // only fresh success + real labelled number reaches here
     const submissionProof = signApplication(this.userId, ackNum);
     let originalRec = null;
     let originalSaved = false;
@@ -5364,4 +5427,4 @@ class StepHandler {
   }
 }
 
-module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };
+module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };

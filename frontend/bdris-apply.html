@@ -2431,7 +2431,8 @@ async function openDraft(draftId) {
     docsSaved: savedDocs.filter(Boolean).length,
     email: dr.email || '', phone: dr.phone || '',
     bdrisSync: dr.bdrisSync && dr.bdrisSync.parents === 'pending' ? dr.bdrisSync : undefined,
-    docsSync: dr.docsSync && dr.docsSync.documents === 'pending' ? dr.docsSync : undefined
+    docsSync: dr.docsSync && dr.docsSync.documents === 'pending' ? dr.docsSync : undefined,
+    submitSync: dr.submitSync && dr.submitSync.state === 'submitted-unknown' ? dr.submitSync : undefined
   };
   draftWriteScope().version = Number.isSafeInteger(dr.writeVersion) ? dr.writeVersion : 0;
   resetSent(); // খসড়া চালু মানে চেইন শুরু থেকেই যাবে — ধাপ-রেকর্ড নতুন
@@ -2455,6 +2456,7 @@ function renderResume() {
       '<div class="ds">ধাপে ধাপে • জন্ম তারিখ: ' + esc(s1.dob || '—') + '</div>' +
       '<div class="ds">' + esc(docsTxt) + '</div>' +
     '</div></div>' +
+    (submitUnknownPending() ? '<p class="hint mt14" id="submitUnknownLine">⚠️ <b>আগের জমার ফল জানা যায়নি</b> — ' + esc(submitUnknownPending().reason || '') + ' আবার জমা দেওয়ার আগে “আবেদনের অবস্থা” যাচাই করুন; অন্ধভাবে আবার জমা দিলে ডুপ্লিকেট আবেদন হতে পারে।</p>' : '') +
     '<p class="hint mt14">সংরক্ষিত তথ্য দিয়ে ধাপে ধাপে আবেদন চালিয়ে যান।</p>'
   );
   setBtns([
@@ -2712,7 +2714,7 @@ function draftPayload(uiStep) {
     mode: S.mode, uiStep: uiStep != null ? uiStep : (S.d.uiStep || 0),
     s0: S.d.s0 || {}, s1: S.d.s1 || {}, s2: S.d.s2 || {}, s2b: S.d.s2b || {},
     relation: S.d.relation || '', other: S.d.other || {}, docs: docsMetaOf(S.d.docs),
-    email: S.d.email || '', phone: S.d.phone || '', bdrisSync: S.d.bdrisSync || undefined, docsSync: S.d.docsSync || undefined
+    email: S.d.email || '', phone: S.d.phone || '', bdrisSync: S.d.bdrisSync || undefined, docsSync: S.d.docsSync || undefined, submitSync: S.d.submitSync || undefined
   };
 }
 const draftWrites = new WeakMap();
@@ -4644,6 +4646,7 @@ function directSubmitUnknown(msg) {
   try { clearInterval(S._submitProgressTimer); S._submitProgressTimer = null; } catch (e) {}
   busy(false);
   S._directOtp = false; S.otpStage = 'code';
+  markSubmitUnknown(msg || 'সাবমিটের ফল জানা যায়নি — আবেদন হয়েছে কিনা যাচাই করে আবার চেষ্টা করুন');
   showFail([san(msg || 'সাবমিটের ফল জানা যায়নি — আবেদন হয়েছে কিনা যাচাই করে আবার চেষ্টা করুন')]);
   const code = S._lastDirectOtp || '';
   if (/^\d{6}$/.test(code)) {
@@ -4651,6 +4654,7 @@ function directSubmitUnknown(msg) {
       hideBanner();
       const retryCode = S._lastDirectOtp || '';
       if (!/^\d{6}$/.test(retryCode)) { note('কোড পাওয়া যায়নি — OTP view থেকে আবার জমা দিন', 'warn'); return; }
+      clearSubmitUnknown(); // user checked first, then chose this retry
       S._directOtp = true;
       directSubmit(retryCode, true);
     }, 'সরাসরি আবার চেষ্টা');
@@ -5464,12 +5468,45 @@ function cleanSiteSms(t) {
   return s.slice(0, 300);
 }
 
+/* SUBMIT-HONESTY (audit item 2): a DONE needs a REAL application
+   number — the engine's ackNum, or a LABELLED number in its text.
+   Never an unlabelled digit run (phone/BRN/year), never banner
+   wording dressed up as a number, never invented. Without one the
+   filing is submitted-unknown: draft KEPT in that honest state,
+   no DONE, no delete, no Form-1 promise. */
+function realAckNumber(d) {
+  d = d || {};
+  if (/^\d{4,20}$/.test(String(d.ackNum || ''))) return String(d.ackNum);
+  const m = String(d.ackId || '').match(/(?:আবেদন(?:পত্র)?\s*(?:নম্বর|নং\.?)|Application\s*(?:No\.?|Number))\s*[:：#-]?\s*([\d০-৯]{4,20})/i);
+  return m ? m[1].replace(/[০-৯]/g, c => String('০১২৩৪৫৬৭৮৯'.indexOf(c))) : '';
+}
+function submitUnknownPending() {
+  const x = S.d && S.d.submitSync;
+  return x && x.state === 'submitted-unknown' ? x : null;
+}
+function markSubmitUnknown(reason) {
+  if (!S.d || !Object.keys(S.d).length) return null;
+  const t = String(reason || 'জমার ফল জানা যায়নি').replace(/❌|⚠️/g, '').replace(/[0-9০-৯]{10,}/g, '••••');
+  S.d.submitSync = { state: 'submitted-unknown', reason: san(t.trim()).slice(0, 500), at: new Date().toISOString() };
+  autoSaveDraft(S.d.uiStep || 0); // the complete filing + unknown state ride the draft
+  return S.d.submitSync;
+}
+function clearSubmitUnknown() {
+  if (S.d && S.d.submitSync) { delete S.d.submitSync; autoSaveDraft(S.d.uiStep || 0); }
+}
 function originalRecordPending(d) {
   return !!(d && d.attachmentsPending && !(d.original && typeof d.original === 'object'));
 }
 
 function showDone(d, restore) {
   d = d || {};
+  const no = realAckNumber(d);
+  if (!no) {
+    // Success wording without a real number (engine, legacy event
+    // or direct): NOT done, draft not deleted, nothing invented.
+    showUnconfirmedSocketSubmission('সাফল্যের বার্তা এসেছে কিন্তু আসল আবেদন নম্বর পাওয়া যায়নি — নম্বর ছাড়া “সম্পন্ন” দেখানো হয়নি, খসড়াও মোছা হয়নি।');
+    return;
+  }
   // 2026-11-13: a new application's DONE must never inherit the
   // previous application's screenshot/PDF copy; only a restore or the
   // same acknowledgement keeps the already captured attachments.
@@ -5493,23 +5530,9 @@ function showDone(d, restore) {
   const origUrl = (typeof d.original === 'string' && d.original) ? d.original : null;
   const s1 = S.d.s1 || {};
   const nm = [s1.firstNameBn, s1.lastNameBn].filter(Boolean).join(' ') || 'আবেদন';
-  let no = '';
-  const labeled = String(d.ackId || '').match(/আবেদন(?:পত্র)?\s*নম্বর\s*[:：]?\s*(\d{4,20})/);
-  // MONEY/PDF (B6): the old \d{17}|\d{7,12} match TRUNCATED longer
-  // runs (a 15-digit ack became its first 12 digits), so the
-  // DONE-time server record and the later digits-only original flag
-  // never met — the flag created a second, nameless row. Take the
-  // longest digit run (≥4) instead, so the stored number is the
-  // full ack.
-  const runs = labeled ? null : (String(d.ackId || '').match(/\d{4,}/g) || []);
-  const m = runs && runs.length ? runs.reduce((a, b) => (b.length > a.length ? b : a)) : null;
-  if (d.ackNum && /^\d{4,20}$/.test(String(d.ackNum))) no = String(d.ackNum);
-  else if (labeled) no = labeled[1];
-  else if (m) no = m;
-  else { const t = String(d.ackId || '').trim(); if (t && t.length <= 60) no = t; }
   S.ackNo = no || null;
   const rec = {
-    id: 'ack-' + Date.now().toString(36), no: no || 'সংরক্ষিত নয়', name: nm,
+    id: 'ack-' + Date.now().toString(36), no: no, name: nm,
     at: new Date().toISOString(),
     submissionProof: d.submissionProof || null, chargeKey: submitChargeKeyForRecord(),
     pdfB64: (S.pdf && S.pdf.base64) || null, pdfName: (S.pdf && S.pdf.name) || null
@@ -6551,6 +6574,14 @@ function manualStepAck(d) {
     showUnconfirmedSocketSubmission();
     return;
   }
+  // SUBMIT-HONESTY: silence / success-without-number from the engine
+  // is unknown, never the code-failure panel with a blind retry.
+  if (op === 'SUBMIT_S4_OTP' && (d.code === 'SUBMIT_OUTCOME_UNKNOWN' || d.submitUnknown === true
+      || failed.some(x => x && x.code === 'SUBMIT_OUTCOME_UNKNOWN'))) {
+    opAbort();
+    showUnconfirmedSocketSubmission((failed.find(x => x && x.code === 'SUBMIT_OUTCOME_UNKNOWN') || failed[0] || {}).reason || d.message);
+    return;
+  }
   // DRAFTS/AUTH (C2): a SESSION_EXPIRED ack is not a generic step
   // failure and must never trigger a same-op retry on the dead
   // session — it goes to the session handler, which shows the real
@@ -6930,7 +6961,7 @@ function returnToSubmitReview() {
   else goStep(6);
 }
 
-function showUnconfirmedSocketSubmission() {
+function showUnconfirmedSocketSubmission(msg) {
   S.otpStage = 'unknown';
   S._directOtp = false;
   S._otpSessionLive = false;
@@ -6940,9 +6971,16 @@ function showUnconfirmedSocketSubmission() {
   hideBanner();
   hideFail();
   noteOff();
+  const kept = markSubmitUnknown(msg || 'সাইট সময়মতো উত্তর দেয়নি — আবেদন জমা হয়ে থাকতে পারে, আবার নাও হতে পারে; এটা কোড ভুল বা ব্যর্থতা নয়।');
   showBody('<div class="sec" role="status"><div class="sub-h">জমার ফল এখনও নিশ্চিত হয়নি</div>' +
-    '<p>আবেদনটি জমা হয়ে থাকতে পারে। আবার পাঠানোর আগে আবেদনের অবস্থা যাচাই করুন।</p></div>');
-  setBtns([{ html: 'ফল যাচাই করেছি — ফর্মে ফিরুন', cls: 'ghost', fn: returnToSubmitReview }]);
+    '<p>' + esc((kept && kept.reason) || 'আবেদনটি জমা হয়ে থাকতে পারে।') + '</p>' +
+    '<p>খসড়া রাখা হয়েছে (মোছা হয়নি)। <b>অন্ধভাবে আবার জমা দেবেন না — ডুপ্লিকেট আবেদন হতে পারে।</b> ' +
+    'আগে নিচের বোতামে BDRIS অ্যাকাউন্টে “আবেদনের অবস্থা” যাচাই করুন; আবেদন হয়ে থাকলে সেখানেই নম্বর পাবেন, ' +
+    'না হয়ে থাকলে তবেই ফর্মে ফিরে আবার জমা দিন।</p></div>');
+  setBtns([
+    { html: '📋 আবেদনের অবস্থা যাচাই করুন', fn: () => renderStatusLogin() },
+    { html: 'যাচাই করেছি — আবেদন হয়নি, ফর্মে ফিরুন', cls: 'ghost', fn: () => { clearSubmitUnknown(); returnToSubmitReview(); } }
+  ]);
 }
 
 if (typeof socket !== 'undefined' && socket && socket.on) socket.on('SESSION_EXPIRED', (d) => onSessionExpired(d && (d.message || d.reason)));
