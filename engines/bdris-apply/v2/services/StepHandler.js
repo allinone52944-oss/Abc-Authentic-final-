@@ -1818,6 +1818,95 @@ class StepHandler {
       .slice(0, 300);
   }
 
+  // ── OFFICE-ADDRESS-TYPE / REQUIRED-FILE (2026-12-18, live) ──
+  // Live code send after the real-reason fix showed exactly:
+  // "× Error প্রয়োজনীয় ফাইল আপলোড করা হয়নি [officeAddressType]".
+  // Two separate facts, both code-proven:
+  //  1. "[officeAddressType]" was OUR OWN spurious field label,
+  //     not BDRIS attaching the error to that field. officeAddressType
+  //     is the step-1 basis radio (BIRTHPLACE/PERMANENT, set and read
+  //     back in submitS0; #officeBirthplace/#officePermanent). A
+  //     .jq-toast-single has no for/id and jq-toast appends its wrap
+  //     to <body>, so fieldOf()'s parent walk reached <body> and its
+  //     first non-hidden input IS that radio. Toasts/modals now carry
+  //     no field, and the inline parent walk stops at FORM/BODY/HTML.
+  //  2. The site's words are the real block: a required file is not
+  //     uploaded (mock-bdris.html maps the same sentence to "40 or 41
+  //     missing"). Classification DID match it ("আপলোড করা"), but the
+  //     recovery could still do nothing: the code-send replay at the
+  //     docs step (_replayToContact 5) had NO attachment recovery at
+  //     all ("docs already on the site are NOT re-uploaded" — an
+  //     assumption the site had just disproved), and submitS3
+  //     suppressed the re-upload whenever the exposed list claimed
+  //     both types. The site's explicit "required file not uploaded"
+  //     outranks row-collapse and any list we read: the exact saved
+  //     40/41 files are uploaded once more, bounded, in the SAME
+  //     attempt. A rejecting message (size/format/rejected) still
+  //     never re-uploads, and nothing is invented or substituted.
+
+  // Bengali from the site may carry precomposed য় (U+09DF) or
+  // য + nukta; NFC + nukta-strip makes both spellings one string,
+  // so "হয়নি" is matched as হযনি and can never match "হয়েছে".
+  _docsBlockKind(text) {
+    const t = String(text || '').normalize('NFC').replace(/়/g, '');
+    const attachment = /attachment|attach|document|file|upload|files|কাগজ|ডকুমেন্ট|ফাইল|আপলোড|সংযুক্ত|সনদ|প্রমাণ/i.test(t);
+    const requiredFileNotUploaded = attachment && (
+      /আপলোড করা হযনি|আপলোড হযনি|আপলোড করা নাই|আপলোড বাকি|ফাইল নেই|কাগজ নেই|ডকুমেন্ট নেই/.test(t)
+      || /not (?:been )?uploaded|no (?:file|attachment|document)s? (?:uploaded|attached|found)|(?:required|mandatory) (?:file|attachment|document)[^.]{0,40}(?:not|missing|absent)/i.test(t)
+    );
+    const rejecting = !requiredFileNotUploaded
+      && /rejected|invalid|too large|too big|exceed|size|format|unsupported|বাতিল|আকার|বড|ছোট/i.test(t);
+    const explicitMissing = requiredFileNotUploaded || (!rejecting
+      && /required|missing|please upload|upload (a|the|your)|no file|at least|আপলোড করুন|আপলোড করা|দিতে হবে|নেই|বাদ পড|অবশ্যই|আবশ্যক|কমপক্ষে|খালি/i.test(t));
+    return { attachment, requiredFileNotUploaded, explicitMissing, rejecting };
+  }
+
+  // The basis radio's state at the documents step, logged scrubbed
+  // (enum value only). submitS0 sets and reads it back, so a checked
+  // radio is never touched here — not even to "correct" it mid-form.
+  // Only a provably UNCHECKED group (a form that cannot submit
+  // correctly anyway) is restored, by clicking the site's own radio
+  // for the basis the draft already chose (s0.addressType, embassy
+  // -> the mission radio). No draft basis known: nothing is guessed.
+  async _ensureOfficeAddressType(data = {}) {
+    const s0 = (data && data.s0) || {};
+    const embassy = !!(s0.embassy || data.embassy);
+    const raw = String(s0.addressType || data.officeAddressType || data.addressType || '').toUpperCase();
+    const want = embassy || raw === 'MISSION' ? 'MISSION'
+      : raw === 'PERMANENT' ? 'PERMANENT'
+      : (raw === 'BIRTHPLACE' || raw === 'BIRTH') ? 'BIRTHPLACE' : '';
+    const state = await this.page.evaluate((wantValue) => {
+      let radios = [];
+      try { radios = Array.from(document.querySelectorAll('input[name="officeAddressType"]') || []); } catch { radios = []; }
+      const out = { present: radios.length > 0, checked: null, restored: false, want: wantValue || null };
+      if (!radios.length) return out;
+      const checked = radios.find((r) => r.checked);
+      if (checked) { out.checked = String(checked.value || ''); return out; }
+      if (!wantValue) return out;
+      let t = radios.find((r) => String(r.value || '').toUpperCase() === wantValue);
+      if (!t && wantValue === 'MISSION') {
+        try { t = document.querySelector('#officeBDMission'); } catch { t = null; }
+        if (t && !radios.includes(t)) t = null;
+      }
+      if (!t) return out;
+      try { t.click(); } catch { /* read-back decides */ }
+      if (!t.checked && !t.disabled) {
+        t.checked = true;
+        try {
+          t.dispatchEvent(new Event('input', { bubbles: true }));
+          t.dispatchEvent(new Event('change', { bubbles: true }));
+          if (typeof jQuery !== 'undefined') jQuery(t).trigger('change');
+        } catch { /* read-back decides */ }
+      }
+      const now = radios.find((r) => r.checked);
+      out.checked = now ? String(now.value || '') : null;
+      out.restored = !!now;
+      return out;
+    }, want).catch(() => ({ present: false, checked: null, restored: false, want: want || null }));
+    console.log('S3-OFFICE-TYPE:', JSON.stringify(state));
+    return state;
+  }
+
   // One snapshot of every error surface BDRIS is known to use:
   // toasts (.jq-toast-single, success toasts excluded), jQuery-
   // validate label.error, .text-danger / .invalid-feedback, and a
@@ -1837,13 +1926,21 @@ class StepHandler {
           return true;
         } catch { return false; }
       };
-      const fieldOf = (e) => {
+      const fieldOf = (e, kind) => {
+        // A toast/modal is attached to no field: jq-toast appends
+        // its wrap to <body>, so a parent walk used to label the
+        // documents toast "[officeAddressType]" — the body's first
+        // non-hidden input (live 2026-12-18). Never invent a field.
+        if (kind === 'toast' || kind === 'modal') return '';
         try {
           const forId = e.htmlFor || (e.getAttribute && e.getAttribute('for')) || '';
           if (forId) return String(forId);
           if (e.id && /-error$/i.test(e.id)) return String(e.id).replace(/-error$/i, '');
           let p = e.parentElement;
           for (let i = 0; i < 4 && p; i++, p = p.parentElement) {
+            // Stop at the form/body: their first input is the step-1
+            // basis radio, never this error's field.
+            if (/^(FORM|BODY|HTML)$/i.test(String(p.tagName || ''))) break;
             const inp = p.querySelector && p.querySelector('input:not([type=hidden]), select, textarea');
             if (inp && (inp.name || inp.id)) return String(inp.name || inp.id);
           }
@@ -1858,9 +1955,9 @@ class StepHandler {
           const t = String(e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
           // A bare required asterisk is decoration, not a reason.
           if (t.length < 3 || /^[\*\s:।.]+$/.test(t)) continue;
-          if (isVis(e)) visible.push({ kind, text: t.slice(0, 300), field: fieldOf(e) });
+          if (isVis(e)) visible.push({ kind, text: t.slice(0, 300), field: fieldOf(e, kind) });
           else if (kind !== 'toast' && kind !== 'modal') {
-            const f = fieldOf(e);
+            const f = fieldOf(e, kind);
             if (f && !hiddenFields.includes(f)) hiddenFields.push(f);
           }
         }
@@ -1909,6 +2006,7 @@ class StepHandler {
           if (!field) {
             let p = e.parentElement;
             for (let i = 0; i < 4 && p && !field; i++, p = p.parentElement) {
+              if (/^(FORM|BODY|HTML)$/i.test(String(p.tagName || ''))) break;
               const inp = p.querySelector && p.querySelector('input:not([type=hidden]), select, textarea');
               if (inp) field = String(inp.name || inp.id || '');
             }
@@ -2051,8 +2149,14 @@ class StepHandler {
         if (/ডাক্তার|চিকিৎসা|শিক্ষা|medical|education/i.test(text)) add('40');
         if (/ঠিকানার প্রমাণ|ঠিকানা প্রমাণ|address proof|proof of address/i.test(text)) add('41');
       }
-      return { exposed: usable.length > 0 && types.length > 0, types, rowCount: usable.length };
-    }).catch(() => ({ exposed: false, types: [], rowCount: 0 }));
+      // Hidden `attachments` inputs are how the form carries the
+      // uploaded ids at submit (http/client.js) — COUNT only, never
+      // an id, and diagnostic only: their absence proves nothing
+      // (the widget may keep ids in JS), so no gate keys on it.
+      let attachmentsHidden = 0;
+      try { attachmentsHidden = Array.from(document.querySelectorAll('input[name="attachments"]') || []).length; } catch { attachmentsHidden = 0; }
+      return { exposed: usable.length > 0 && types.length > 0, types, rowCount: usable.length, attachmentsHidden };
+    }).catch(() => ({ exposed: false, types: [], rowCount: 0, attachmentsHidden: 0 }));
   }
 
   async _attemptDocsNext(label, contactAnchors) {
@@ -2148,6 +2252,9 @@ class StepHandler {
       }
     }
 
+    // Basis radio state, before anything is uploaded: logged
+    // scrubbed, restored only if provably unchecked (see helper).
+    await this._ensureOfficeAddressType(data);
     // আবেদনকারী কে (relation radio) — ১৮+ বয়সী ব্যক্তির জন্য সাইট পিতা/মাতা-রেডিও
     // লুকিয়ে রাখে; লুকানো রেডিও চেক থাকলে jQuery-validate (ignore :hidden) ব্যর্থ
     // হয়ে OTP চুপচাপ আটকে যায় (live bug 2026-10-11 — user-reported)। তাই দৃশ্যমান
@@ -2431,7 +2538,8 @@ class StepHandler {
       // loops, no invented document, no duplicate of a proven
       // upload, and a genuine BDRIS block is reported, not forced.
       const text = block.text || '';
-      const attachmentBlock = /attachment|attach|document|file|upload|files|কাগজ|ডকুমেন্ট|ফাইল|আপলোড|সংযুক্ত|সনদ|প্রমাণ/i.test(text);
+      const kind = this._docsBlockKind(text);
+      const attachmentBlock = kind.attachment;
       let advanced = false;
       if (!block.text) {
         // The site said nothing: it may simply be slow. One longer
@@ -2442,15 +2550,29 @@ class StepHandler {
         this.progress('🔄 কাগজপত্রের ধাপ আটকেছে — কারণ মিলিয়ে একবার আবার চেষ্টা হচ্ছে…');
         if (attachmentBlock && attemptUpload) {
           const list = await this._uploadedDocTypes();
-          const explicitMissing = /required|missing|please upload|upload (a|the|your)|no file|at least|আপলোড করুন|আপলোড করা|দিতে হবে|নেই|বাদ পড়|অবশ্যই|আবশ্যক|কমপক্ষে|খালি/i.test(text);
+          const unproven = ['40', '41'].filter((t) => !list.types.includes(t));
           // List exposed: only the unproven types. List unexposed:
           // only an explicit "attachment missing" from the site
           // justifies one re-upload of the exact required files —
           // a vague or rejecting message (size/format) never does.
-          const missing = list.exposed
-            ? ['40', '41'].filter((t) => !list.types.includes(t))
-            : (explicitMissing ? ['40', '41'] : []);
-          console.log('S3-RECOVERY:', JSON.stringify({ exposed: list.exposed, types: list.types, missing }));
+          // REQUIRED-FILE (live 2026-12-18): the site's own
+          // "প্রয়োজনীয় ফাইল আপলোড করা হয়নি" outranks our proof. If
+          // the list names a missing type, that type only; if it
+          // claims both (or is unexposed) while the site says a
+          // required file is not uploaded, the exact saved 40+41 go
+          // once more — bounded, same attempt, never a loop. Row
+          // collapse is the widget closing a row, not the site
+          // counting the attachment; only the site can say that.
+          const missing = kind.requiredFileNotUploaded
+            ? (list.exposed && unproven.length ? unproven : ['40', '41'])
+            : list.exposed ? (kind.rejecting ? [] : unproven)
+            : (kind.explicitMissing ? ['40', '41'] : []);
+          console.log('S3-RECOVERY:', JSON.stringify({
+            exposed: list.exposed, types: list.types, rowCount: list.rowCount,
+            attachmentsHidden: list.attachmentsHidden,
+            requiredFileNotUploaded: kind.requiredFileNotUploaded, missing,
+          }));
+          if (missing.length) this.progress('🔄 BDRIS বলছে প্রয়োজনীয় কাগজ সাইটে নেই — থাকা কাগজই আবার পাঠানো হচ্ছে…');
           for (const t of missing) {
             const d = good.find((x) => (x.docType === '41' ? '41' : '40') === t);
             if (!d) continue;
@@ -2603,7 +2725,9 @@ class StepHandler {
    * S4Prep replay (2026-10-26, permanent fix): run AT MOST ONCE per
    * submitS4Prep call, and only to REACH the contact step — never to
    * click the OTP button, verify an OTP, or submit. Docs step (5):
-   * press Next only; docs already on the site are NOT re-uploaded.
+   * press Next first; docs already on the site are not re-uploaded
+   * unless the site itself says a required file is missing — then
+   * the exact saved docs run through submitS3 once (2026-12-18).
    * Unknown / steps 1-4: catch up from session formCtx (s0/s1/s2/s2b)
    * through S3, using the same step methods the normal chain uses.
    * Returns { ok, replayed } or { ok:false, reason, failed }.
@@ -2613,14 +2737,15 @@ class StepHandler {
       return { ok: false, reason: 'যোগাযোগ ধাপ চেনা গেছে কিন্তু ঘর দৃশ্যমান নয় — পরবর্তী চাপলে ধাপ ছেড়ে যাবে' };
     }
     if (siteStep === 5) {
-      this.progress('🔄 কাগজপত্রের ধাপে আছে — পরবর্তী চেপে যোগাযোগে যাওয়া হচ্ছে (কাগজ আবার আপলোড নয়)…');
+      this.progress('🔄 কাগজপত্রের ধাপে আছে — পরবর্তী চেপে যোগাযোগে যাওয়া হচ্ছে…');
       // DOCS-NEXT-REAL-REASON: same prompt error capture as S3 —
       // this code-send replay used to claim ok on a blocked Next
       // and the toast was gone by the caller's anchor wait. The
-      // declaration is re-ticked (no relation/name invented, no
-      // document re-uploaded); fresh site words fail honestly with
-      // the real scrubbed reason, while silence still lets the
-      // caller's longer contact wait decide.
+      // declaration is re-ticked (no relation/name invented); fresh
+      // site words are acted on below (missing file) or fail
+      // honestly with the real scrubbed reason, while silence still
+      // lets the caller's longer contact wait decide.
+      await this._ensureOfficeAddressType(data);
       await this._ensureDocsAttestation();
       const attempt = await this._attemptDocsNext('পরবর্তী (ধাপ ৪)',
         ['#email', 'input[name="email"]', '#phone', 'input[name="phone"]']);
@@ -2629,6 +2754,45 @@ class StepHandler {
         const reason = 'BDRIS এগোতে দিচ্ছে না — ' + [...new Set(attempt.fresh.visible.map(
           (e) => this._scrubSiteReason(e.text) + (e.field ? ` [${e.field}]` : '')))].slice(0, 3).join(' | ');
         console.log('S3-BLOCK:', this._scrubSiteReason(reason));
+        // REQUIRED-FILE (live 2026-12-18): this code-send path had
+        // NO attachment recovery — "docs already on the site" was an
+        // assumption, and the site's "প্রয়োজনীয় ফাইল আপলোড করা
+        // হয়নি" disproves it (uploads from an earlier session/page
+        // do not ride along). S4Prep already carries the draft's
+        // exact docs + relation for its catch-up, so the same
+        // attempt now runs the real documents step ONCE: relation,
+        // declaration, exact 40/41 uploads with type read-back, its
+        // own bounded recovery, and Next. Only on an explicit
+        // missing-file block with saved files in hand — a rejecting
+        // message, a declaration block, or no saved docs still fail
+        // honestly with the site's reason (the frontend's
+        // "কাগজ আবার পাঠান" remains the manual route then). No loop:
+        // submitS3 is called once and never calls back here (the
+        // docs anchors are already on screen).
+        const kind = this._docsBlockKind(reason);
+        const savedDocs = (Array.isArray(data.docs) && data.docs.length ? data.docs
+          : (data.s3 && Array.isArray(data.s3.docs) ? data.s3.docs : []))
+          .filter((d) => d && typeof d.base64 === 'string' && d.base64.length);
+        if (kind.attachment && kind.explicitMissing && savedDocs.length) {
+          console.log('S3-RECOVERY:', JSON.stringify({
+            path: 's4prep-docs-step', requiredFileNotUploaded: kind.requiredFileNotUploaded,
+            savedTypes: savedDocs.map((d) => String(d.docType || '')),
+          }));
+          this.progress('🔄 BDRIS বলছে প্রয়োজনীয় কাগজ সাইটে নেই — থাকা কাগজই এই চেষ্টাতেই আবার পাঠানো হচ্ছে…');
+          const r = await this.submitS3({
+            ...data,
+            relation: data.relation, docs: savedDocs, other: data.other,
+            s1: data.s1 || {}, applicantDob: (data.s1 && data.s1.dob) || data.applicantDob || this.applicantDob,
+          });
+          if (r && r.ok) return { ok: true, replayed: 'docs-reupload' };
+          const docsItem = r && (r.failed || []).find((x) => x && x.code === 'DOCS_NEXT_BLOCKED');
+          if (docsItem) return { ok: false, reason: docsItem.reason, code: 'DOCS_NEXT_BLOCKED', failed: r.failed };
+          const first = r && (r.failed || [])[0];
+          return {
+            ok: false, code: 'DOCS_NEXT_BLOCKED', failed: (r && r.failed) || [],
+            reason: (first && first.reason) || (r && r.message) || reason,
+          };
+        }
         return { ok: false, reason, code: 'DOCS_NEXT_BLOCKED' };
       }
       if (!attempt.advanced && attempt.fresh.hiddenFields.length) {
