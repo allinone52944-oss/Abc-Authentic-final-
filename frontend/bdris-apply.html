@@ -1010,6 +1010,83 @@ function settlePendingVerify() {
   ['father', 'mother'].forEach(p => { if (S.verify[p] === 'pending') S.verify[p] = 'inconclusive'; });
   paintParentBadges();
 }
+
+/* BDRIS Next itself may refuse parents (duplicate record, mismatch,
+   unreachable, timeout). That never traps the user in OUR flow:
+   with complete real parent data the draft carries an honest
+   sync-pending state, address/documents/preview are completed
+   locally, and the existing S4Prep replay retries BDRIS once per
+   deliberate code press. No fake advance/verified/OTP: official
+   code only comes from an otpSent ack after BDRIS really advances. */
+function parentDataComplete() {
+  if (!S.d || !S.d.s1 || isParentBrnExemptClient(S.d.s1.dob)) return false;
+  return ['father', 'mother'].every(k => {
+    const o = (S.d.s2 || {})[k] || {};
+    return /^\d{17}$/.test(o.brn || '') && !!o.dob && !!o.nameBn && !!o.nameEn;
+  });
+}
+function parentSyncPending() {
+  const x = S.d && S.d.bdrisSync;
+  return x && x.parents === 'pending' ? x : null;
+}
+function syncReasonText(d, failed) {
+  const replay = (failed || []).find(x => x && x.code === 'S4PREP_REPLAY_FAILED');
+  const raw = (replay && replay.reason) || (failed || []).map(x => x && x.reason).filter(Boolean).join(' | ')
+    || (d && (d.reason || d.message)) || 'BDRIS পিতামাতার ধাপ থেকে এগোতে দিচ্ছে না';
+  return san(String(raw).replace(/❌/g, '').replace(/\d{10,}/g, '••••')).slice(0, 500);
+}
+function markParentSyncBlocked(d, failed) {
+  if (!parentDataComplete() || !d) return false;
+  // Not a verify/sync obstacle: first-child eligibility and an
+  // applicant-DOB conflict keep their dedicated correction screens.
+  if (d.code === 'BDRIS_FIRST_CHILD_EXISTS') return false;
+  if ((failed || []).some(x => x && x.field === 'আবেদনকারীর জন্ম তারিখ')) return false;
+  S.d.bdrisSync = { parents: 'pending', reason: syncReasonText(d, failed), code: d.code || '', at: new Date().toISOString() };
+  if (S._passedOps) delete S._passedOps.SUBMIT_S2;
+  return true;
+}
+function clearParentSyncPending() {
+  if (S.d && S.d.bdrisSync) delete S.d.bdrisSync;
+}
+function parentSyncPendingHtml() {
+  const x = parentSyncPending();
+  if (!x) return '';
+  return '<p class="hint" id="bdrisSyncPending">ℹ️ <b>BDRIS sync বাকি</b> — ' + esc(x.reason || 'পিতামাতার ধাপ BDRIS-এ এখনো এগোয়নি') +
+    ' আপনার তথ্য অপরিবর্তিত আছে; বাকি তথ্য এখানে শেষ করুন, কোড পাঠানোর আগে ইঞ্জিন আবার BDRIS sync চেষ্টা করবে।</p>';
+}
+function continueOwnFlowAfterParentBlock(d, failed) {
+  if (!markParentSyncBlocked(d, failed)) return false;
+  dropSent('SUBMIT_S2');
+  opAbort(); busy(false);
+  S.d.uiStep = Math.max(S.d.uiStep || 0, 4);
+  autoSaveDraft(4);
+  goStep(4);
+  return true;
+}
+function advanceLocalIfParentPending(n) {
+  if (!parentSyncPending()) return false;
+  S.d.uiStep = Math.max(S.d.uiStep || 0, n);
+  if (n >= 6) S.d.docsDone = false; // local docs, never claimed uploaded
+  autoSaveDraft(n);
+  goStep(n);
+  return true;
+}
+function handleParentSyncPrepFailure(d, failed, retryFn) {
+  if (!parentSyncPending()) return false;
+  const reasons = (failed || []).map(x => x.reason || '').join(' ');
+  if (/মেয়াদ শেষ হয়নি|not expired/i.test(reasons) || isOtpCapReason(reasons)) {
+    clearParentSyncPending(); // contact was reached; existing OTP rules decide
+    return false;
+  }
+  S.d.bdrisSync.reason = syncReasonText(d, failed);
+  S.d.bdrisSync.at = new Date().toISOString();
+  dropSent('SUBMIT_S4_PREP');
+  opAbort(); busy(false); hideFail();
+  autoSaveDraft(6);
+  showBanner('warn', 'ℹ️ BDRIS sync এখনো বাকি — ' + esc(S.d.bdrisSync.reason) +
+    ' পূর্ণ খসড়া এখানেই আছে, কোনো কোড পাঠানো বা জমা হয়নি।', () => { hideBanner(); retryFn(); }, 'আবার sync চেষ্টা করুন');
+  return true;
+}
 function s2InFlight() {
   return S._waitingAck === 'SUBMIT_S2' || (S._opQ || []).some(j => j.op === 'SUBMIT_S2');
 }
@@ -2218,7 +2295,8 @@ async function openDraft(draftId) {
     other: dr.other || {},
     docs: savedDocs.filter(x => x && x.base64).map(x => ({ ...x, docType: String(x.docType ?? '') })),
     docsSaved: savedDocs.filter(Boolean).length,
-    email: dr.email || '', phone: dr.phone || ''
+    email: dr.email || '', phone: dr.phone || '',
+    bdrisSync: dr.bdrisSync && dr.bdrisSync.parents === 'pending' ? dr.bdrisSync : undefined
   };
   draftWriteScope().version = Number.isSafeInteger(dr.writeVersion) ? dr.writeVersion : 0;
   resetSent(); // খসড়া চালু মানে চেইন শুরু থেকেই যাবে — ধাপ-রেকর্ড নতুন
@@ -2499,7 +2577,7 @@ function draftPayload(uiStep) {
     mode: S.mode, uiStep: uiStep != null ? uiStep : (S.d.uiStep || 0),
     s0: S.d.s0 || {}, s1: S.d.s1 || {}, s2: S.d.s2 || {}, s2b: S.d.s2b || {},
     relation: S.d.relation || '', other: S.d.other || {}, docs: docsMetaOf(S.d.docs),
-    email: S.d.email || '', phone: S.d.phone || ''
+    email: S.d.email || '', phone: S.d.phone || '', bdrisSync: S.d.bdrisSync || undefined
   };
 }
 const draftWrites = new WeakMap();
@@ -3789,7 +3867,7 @@ function submitStep3() {
       if (S._passedOps) delete S._passedOps[op];
       if (S._sentP) delete S._sentP[op];
     }
-    S.d.uiStep = 3;
+    S.d.uiStep = parentSyncPending() ? Math.max(S.d.uiStep || 0, 3) : 3;
     els('#stepBody .bad').forEach(e => e.classList.remove('bad'));
     // Draft first, then the visible state (pending badges, locked
     // buttons, progress line — in place, inputs untouched), then
@@ -3880,6 +3958,7 @@ function renderStep4() {
   );
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">৪</span> স্থায়ী ও বর্তমান ঠিকানা</div>' +
+    parentSyncPendingHtml() +
     '<p class="hint">ঠিকানা একই হলে টিক দিন — আলাদা হলে ঘরগুলো পূরণ করুন। “ঠিকানা বই” থেকে সংরক্ষিত ঠিকানা এক চাপে বসাতে পারবেন।</p></div>' +
     addressCopyChoice('sp', permCopy, 'জন্মস্থানের ঠিকানা ও স্থায়ী ঠিকানা একই', 'বই থেকে স্থায়ী ঠিকানা নিন') +
     '<div id="permSec"' + (permCopy ? ' style="display:none"' : '') + '>' +
@@ -3965,6 +4044,7 @@ function submitStep4() {
   if (!z.presCopy && z.pres) need(z.pres, 'বর্তমান');
   if (bad.length) { showFail(bad); note('⚠️ কিছু ঘর পূরণ করুন', 'warn'); return; }
   hideFail();
+  if (advanceLocalIfParentPending(5)) return;
   if ((S.d.uiStep || 0) >= 5) {
     if (stepChanged('SUBMIT_S2B', payloadFor('SUBMIT_S2B'))) { resendFrom('SUBMIT_S2B'); return; }
     goStep(5); return;
@@ -4067,6 +4147,7 @@ function renderStep5() {
     '<span class="rdot"></span><div><div class="rt">' + esc(r) + '</div></div></div>').join('');
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">৫</span> আবেদনকারীর পরিচয় ও ডকুমেন্ট</div>' +
+    parentSyncPendingHtml() +
     '<p class="hint">আবেদনকারী নিবন্ধনাধীন ব্যক্তির কে, তা বেছে নিন। তারপর দুই ধরনের কাগজের ছবি দিন — দুটোই জরুরি।</p></div>' +
     '<div class="relgrid">' + rels + '</div>' +
     (S._relDropped ? '<p class="hint" id="relNote">⚠️ সংরক্ষিত সম্পর্ক (' + esc(S._relDropped) + ') বসানো যায়নি — আবার বেছে নিন।</p>' : '') +
@@ -4116,6 +4197,7 @@ function submitStep5() {
     return;
   }
   hideFail();
+  if (advanceLocalIfParentPending(6)) return;
   // 2026-11-13: revisiting a finished step now validates first; the old
   // early return re-sent cleared required fields without any warning.
   if ((S.d.uiStep || 0) >= 6) {
@@ -4131,6 +4213,7 @@ function renderStep6() {
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">৬</span> আবেদন প্রিভিউ — জমার আগেই সব দেখে নিন</div>' +
     '<p class="hint">এটাই আপনার পূর্ণ আবেদন — কাগজপত্রসহ সব তথ্য এখান থেকেই মূল সাইটে যাবে। কোনো অংশে ভুল দেখলে সেই অংশের পাশের “✏️ ঠিক করুন” চাপলেই সরাসরি সেই ধাপে গিয়ে ঠিক করতে পারবেন। সব ঠিক থাকলে নিচের নম্বর মিলিয়ে “📲 কোড পাঠান” চাপুন — মোবাইলে আসা কোডটিই শেষ ধাপ।</p></div>' +
+    parentSyncPendingHtml() +
     pvSheetHtml(true, { contactInputsBelow: true }) +
     '<div class="sec"><div class="sub-h"><span class="snum">📞</span> যোগাযোগ — এই নম্বরেই কোড আসবে</div>' +
     '<p class="hint">নম্বরটি হাতে রাখুন — কোড এসে গেলে নিচের ঘরে বসাতে পারবেন। চাইলে এখান থেকেই খসড়ায় রেখে পরে ফিরে আসতে পারবেন।</p></div>' +
@@ -4790,7 +4873,7 @@ function sendOtp() {
   // (phased: send now, submit after the OTP) instead of bot
   // SUBMIT_S4_PREP. The direct path never renders 'sending'
   // before server proof (see directSend).
-  if (directHttpEnabled()) { directSend(); return; }
+  if (!parentSyncPending() && directHttpEnabled()) { directSend(); return; }
   // ALL-BUGS (a): NO OTP view before server proof — not even a
   // 'sending' view. The old code rendered the OTP view here and
   // the ack only flipped its hint, so a FAILED send (e.g. 400
@@ -4999,6 +5082,7 @@ function renderPreview(backFn, editable, { addressReview = false } = {}) {
       : editable
       ? '<p class="hint">তথ্য মিলিয়ে নিন। সব ঠিক থাকলে “কোড পাঠান” চাপুন। কোডটি এই পেজেই বসাতে পারবেন।</p></div>'
       : '<p class="hint">নিচের তথ্যগুলোই মূল জন্ম নিবন্ধন সাইটে যাবে। কিছু ভুল থাকলে “← তথ্য মিলিয়ে ফিরে যান” চেপে ঠিক করে আবার আসুন।</p></div>') +
+    (addressReview ? '' : parentSyncPendingHtml()) +
     pvSheetHtml(!!editable) +
     (editable ? '<div id="pvOtpSec"></div>' : '')
   );
@@ -5919,6 +6003,12 @@ function chainAck(d) {
   applyVerifyMeta(d);
   if (o.op === 'SUBMIT_S2') settlePendingVerify();
   if (d.blocked || failed.length) {
+    if (o.op === 'SUBMIT_S2' && markParentSyncBlocked(d, failed)) {
+      dropSent(o.op); S.chain = null; busy(false);
+      S.d.uiStep = 6; autoSaveDraft(6);
+      renderPreview(() => renderAuto(), true);
+      return;
+    }
     const p = $('pr' + c.k); if (p) p.className = 'prow err';
     if (o.op) dropSent(o.op); // ব্যর্থ ধাপ সাইটে যাওয়া গণ্য নয় — রিট্রাই আবার পাঠাবে
     showFail(failed.map(f => (f.field ? f.field + ' — ' : '') + (f.reason || 'সমস্যা হয়েছে')));
@@ -5930,6 +6020,7 @@ function chainAck(d) {
     return;
   }
   hideFail();
+  if (['SUBMIT_S2', 'SUBMIT_S2B', 'SUBMIT_S3_DOCS'].includes(o.op)) clearParentSyncPending();
   // Debug-2 (2026-10-26): uiStep is a SCREEN number (advanceAndSend
   // and manualStepAck both use the OPS step: S0 done -> screen 2,
   // S1 done -> screen 3), but the engine returns SITE-step numbers
@@ -6179,6 +6270,10 @@ function manualStepAck(d) {
     if (staleAck) { opAbort(); return; } // পুরনো ধাপ — নতুন সেশনে আর দরকার নেই
     // লকস্টেপ: নতুন সেশন মানেই বট নিজে পুরো চেইন চালাবে না — ইউজারের সেই ক্লিকের ধাপটিই
     // (এক চাপে) আবার পাঠানোর সুযোগ দিই; ব্যাকএন্ডের ensureAligned আগের ধাপগুলো নিজে সাজায়
+    if (op === 'SUBMIT_S2' && S.cur === 3 && $('father_brn')) {
+      collectStep3();
+      if (continueOwnFlowAfterParentBlock(d, failed)) return;
+    }
     opAbort();
     if (inlineAutoOtp && op === 'SUBMIT_S4_OTP') {
       S._otpSessionLive = false;
@@ -6228,6 +6323,11 @@ function manualStepAck(d) {
     // that have NOT passed keep their failure display.
     if (op && S._passedOps && S._passedOps[op]) { opAbort(); busy(false); return; }
     if (staleAck) { if (op) dropSent(op); return; } // পুরনো ধাপের ব্যর্থতা — মেরামত চলছে, নীরব থাকি
+    if (op === 'SUBMIT_S4_PREP' && handleParentSyncPrepFailure(d, failed, () => sendOtp())) return;
+    if (op === 'SUBMIT_S2' && S.cur === 3 && $('father_brn')) {
+      collectStep3();
+      if (continueOwnFlowAfterParentBlock(d, failed)) return;
+    }
     if (op === 'SUBMIT_S2' && d.code === 'BDRIS_FIRST_CHILD_EXISTS' && failed.length === 1 && S.cur === 3 && $('father_brn')) {
       collectStep3();
       dropSent(op);
@@ -6403,6 +6503,7 @@ function manualStepAck(d) {
       showFail(['যাচাই চলাকালীন তথ্য বদলেছে — বর্তমান তথ্যটাই পাঠাতে আবার “পরবর্তী” চাপুন। আপনার তথ্য হারায়নি।']);
       return;
     }
+    clearParentSyncPending();
     (S._passedOps = S._passedOps || {})[op] = true;
     S.d.uiStep = Math.max(S.d.uiStep || 0, 4);
     autoSaveDraft(4);
@@ -6410,6 +6511,7 @@ function manualStepAck(d) {
     return;
   }
   if (op && !staleAck) { (S._passedOps = S._passedOps || {})[op] = true; }
+  if (['SUBMIT_S2', 'SUBMIT_S2B', 'SUBMIT_S3_DOCS'].includes(op) || (op === 'SUBMIT_S4_PREP' && d.otpSent === true)) clearParentSyncPending();
   // সফল ack → এই ধাপ সাইটে বসে গেছে: uiStep এগোই। ফলে পেছনে গিয়ে তথ্য না বদলে
   // “পরবর্তী” চাপলে সাইটে আবার পাঠানো হয় না — শুধু UI এগোয় (ডুপ্লিকেট নয়)।
   // (stale ack — নতুন সেশনের পুরনো উত্তর — গণনায় ধরা হয় না)

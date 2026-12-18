@@ -90,7 +90,7 @@ function load() {
     'san', 'opProgressTimeText', 'opProgressShow', 'opProgressClear',
     'normVerifyState', 'parentBadgeHtml', 'paintParentBadges', 'applyVerifyMeta',
     'settlePendingVerify', 's2InFlight', 'lockStep3', 'unlockStep3',
-    'beginParentVerifyUi', 'handleOpProgress', 'opFinish', 'opAbort',
+    'parentSyncPending', 'beginParentVerifyUi', 'handleOpProgress', 'opFinish', 'opAbort',
     'isParentBrnExemptClient', 'submitStep3',
   ].map(extractFn).join('\n'), ctx);
   return { ctx, S, elsById, buttons, calls };
