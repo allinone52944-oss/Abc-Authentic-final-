@@ -122,7 +122,10 @@ describe('shouldDropSession zombie rule', () => {
 
 describe('S4PREP journal stage lines', () => {
   function fakePage() {
-    const doc = { querySelector: () => null, querySelectorAll: () => [], body: { innerText: '' } };
+    // Stubbed typing: the phone field holds the fixture number
+    // for the exact read-back before the send click (2026-12-18).
+    const phoneEl = { value: '01900000000', offsetParent: null, getClientRects: () => [] };
+    const doc = { querySelector: (sel) => (String(sel).includes('#phone') ? phoneEl : null), querySelectorAll: () => [], body: { innerText: '' } };
     return {
       evaluate: async (fn, arg) => {
         const prev = global.document;

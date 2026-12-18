@@ -24,8 +24,12 @@ const { BdrisEngineV2 } = require('../server');
 // the handler methods below. _dismissNotices / cinno probe / phone
 // normalisation all tolerate this shape.
 function fakePage() {
+  // _typeInto is stubbed, so the phone field simply holds the
+  // fixture number the tests send — the exact read-back before
+  // the send click (2026-12-18) must see it on the page.
+  const phoneEl = { value: '01900000000', offsetParent: null, getClientRects: () => [] };
   const doc = {
-    querySelector: () => null,
+    querySelector: (sel) => (String(sel).includes('#phone') ? phoneEl : null),
     querySelectorAll: () => [],
     body: { innerText: '' },
   };
