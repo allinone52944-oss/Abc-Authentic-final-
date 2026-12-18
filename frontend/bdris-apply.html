@@ -955,7 +955,7 @@ function normVerifyState(v) {
   }
   if (v === true || v === 'verified' || v === 'ok' || v === 'success') return true;
   if (v === false || ['mismatch', 'missing', 'failed', 'unverified', 'not-verified'].includes(v)) return false;
-  if (v === null || ['inconclusive', 'unreachable', 'unknown', 'error', 'timeout', 'duplicate'].includes(v)) return 'inconclusive';
+  if (v === null || ['inconclusive', 'unreachable', 'unknown', 'error', 'timeout', 'duplicate', 'family-180'].includes(v)) return 'inconclusive';
   if (['pending', 'running', 'checking', 'in-progress'].includes(v)) return 'pending';
   if (v === 'skipped-pre2013' || v === 'skipped-family') return v;
   return undefined;
@@ -1029,7 +1029,13 @@ function parentSyncPending() {
   const x = S.d && S.d.bdrisSync;
   return x && x.parents === 'pending' ? x : null;
 }
+const FAMILY_180_BN = 'BDRIS বলছে সন্তানদের বয়সের ব্যবধান অন্তত ১৮০ দিন হতে হবে (Difference of age among children needs to be at least 180 days)';
+function isFamily180Client(d, failed) {
+  const x = ((d && d.code) || '') + ' ' + ((d && (d.reason || d.message)) || '') + ' ' + (failed || []).map(y => y && y.reason).join(' ');
+  return /BDRIS_FAMILY_180_DAYS/.test(x) || (/difference of age/i.test(x) && /180/.test(x)) || /at least 180 days/i.test(x) || /১৮০ দিন হতে হবে/.test(x);
+}
 function syncReasonText(d, failed) {
+  if (isFamily180Client(d, failed)) return FAMILY_180_BN;
   const replay = (failed || []).find(x => x && x.code === 'S4PREP_REPLAY_FAILED');
   const raw = (replay && replay.reason) || (failed || []).map(x => x && x.reason).filter(Boolean).join(' | ')
     || (d && (d.reason || d.message)) || 'BDRIS পিতামাতার ধাপ থেকে এগোতে দিচ্ছে না';
@@ -1040,8 +1046,8 @@ function markParentSyncBlocked(d, failed) {
   // Not a verify/sync obstacle: first-child eligibility and an
   // applicant-DOB conflict keep their dedicated correction screens.
   if (d.code === 'BDRIS_FIRST_CHILD_EXISTS') return false;
-  if ((failed || []).some(x => x && x.field === 'আবেদনকারীর জন্ম তারিখ')) return false;
-  S.d.bdrisSync = { parents: 'pending', reason: syncReasonText(d, failed), code: d.code || '', at: new Date().toISOString() };
+  if (!isFamily180Client(d, failed) && (failed || []).some(x => x && x.field === 'আবেদনকারীর জন্ম তারিখ')) return false;
+  S.d.bdrisSync = { parents: 'pending', reason: syncReasonText(d, failed), code: isFamily180Client(d, failed) ? 'BDRIS_FAMILY_180_DAYS' : (d.code || ''), at: new Date().toISOString() };
   if (S._passedOps) delete S._passedOps.SUBMIT_S2;
   return true;
 }

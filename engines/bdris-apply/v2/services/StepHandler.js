@@ -238,6 +238,20 @@ function brnWarning(v) {
 function isFamilyErrorText(t) {
   return /180|difference of age/i.test(String(t || ''));
 }
+// Narrow known family/180-days block (2026-12-18): the site's exact
+// "Difference of age among children needs to be at least 180 days"
+// and close variants only — never a bare 180. Non-gating in OUR
+// flow: DOB/child order/BRN/names are never altered, no twin status
+// invented, legitimate Next is attempted, and a genuine BDRIS block
+// becomes sync-pending in the frontend, not a dead end.
+const FAMILY_180_REASON_BN = 'BDRIS বলছে সন্তানদের বয়সের ব্যবধান অন্তত ১৮০ দিন হতে হবে (Difference of age among children needs to be at least 180 days)';
+function isFamily180Text(t) {
+  const x = String(t || '').replace(/\s+/g, ' ');
+  return (/difference of age/i.test(x) && /180/.test(x))
+    || /at least 180 days/i.test(x)
+    || (/180\s*days/i.test(x) && /children|age/i.test(x))
+    || (/১৮০\s*দিন/.test(x) && /ব্যবধান|বয়স/.test(x));
+}
 // isSubmitConfirmWarning — the site's PRE-SUBMIT CONFIRMATION
 // wording only (live 2026-10-31): BDRIS asks the applicant to
 // re-check everything and SHOW it to the applicant before the
@@ -1236,7 +1250,7 @@ class StepHandler {
           const landed = await this._readParentLanded(p).catch(() => ({ brn: null, dob: null }));
           const needRefill = landed.brn === '' || (landed.dob === '' && data[p] && data[p].dob);
           const kind = v.kind || (v.missing ? 'missing' : null);
-          if (kind !== 'duplicate' && (needRefill || (v.verified === null && kind !== 'timeout'))) {
+          if (kind !== 'duplicate' && kind !== 'family-180' && (needRefill || (v.verified === null && kind !== 'timeout'))) {
             if (landed.brn === '') keep(await this._typeInto(brnSel, brn, `${who}-এর BRN`, { required: true }));
             if (landed.dob === '' && data[p] && data[p].dob) keep(await this._typeMaskedDate(dobSel, isoToBdFormat(data[p].dob), `${who}-এর জন্ম তারিখ`));
             const v2 = await attempt();
@@ -1258,12 +1272,14 @@ class StepHandler {
         } else {
           verifyStatus[p] = null; // inconclusive is NOT false
           verifyState[p] = v.kind === 'duplicate' ? 'duplicate'
+            : v.kind === 'family-180' ? 'family-180'
             : (v.kind === 'unreachable' || v.kind === 'click-failed') ? 'unreachable' : 'inconclusive';
           verifyReason[p] = scrub(v.reason) || 'যাচাই করা যায়নি (কারণ পাওয়া যায়নি)';
           // Duplicate is quiet, not a dead-end banner: no record is
           // chosen, exact data stays, Next is attempted right after.
           this.progress(v.kind === 'duplicate'
             ? `ℹ️ ${who}-এর নম্বরে একাধিক রেকর্ড দেখাচ্ছে — তথ্য অপরিবর্তিত রেখে পরবর্তী চেষ্টা করা হচ্ছে…`
+            : v.kind === 'family-180' ? `ℹ️ সন্তানদের বয়সের ব্যবধান নিয়ে BDRIS-এর বার্তা এসেছে — তথ্য অপরিবর্তিত রেখে পরবর্তী চেষ্টা করা হচ্ছে…`
             : `⚠ ${who}-এর BRN যাচাই নিশ্চিত হয়নি — ${verifyReason[p]}`,
           { parent: p, verifyState: verifyState[p], reason: verifyReason[p] });
         }
@@ -1393,7 +1409,9 @@ class StepHandler {
       }
     }
     if (siteError) {
-      const firstChildExists = /\bMother already has (?:a )?1(?:st|th) Child\b/i.test(siteError);
+      const family180 = isFamily180Text(siteError);
+      const firstChildExists = !family180 && /\bMother already has (?:a )?1(?:st|th) Child\b/i.test(siteError);
+      if (family180) siteError = FAMILY_180_REASON_BN;
       const msg = firstChildExists
         ? '❌ BDRIS-এ মায়ের নামে প্রথম সন্তান আগে থেকেই নিবন্ধিত আছে।'
         : '❌ ' + siteError;
@@ -1401,9 +1419,9 @@ class StepHandler {
       return {
         ok: false, step: 3, blocked: true, reason: siteError,
         message: firstChildExists ? msg
-          : isDuplicateRecordText(siteError) ? msg + ' — আপনার দেওয়া তথ্য অপরিবর্তিত আছে, আবার চেষ্টা করুন।'
+          : (family180 || isDuplicateRecordText(siteError)) ? msg + ' — আপনার দেওয়া তথ্য অপরিবর্তিত আছে, আবার চেষ্টা করুন।'
           : msg + ' — ঘরটি পূরণ করে আবার চেষ্টা করুন।',
-        code: firstChildExists ? 'BDRIS_FIRST_CHILD_EXISTS' : undefined,
+        code: firstChildExists ? 'BDRIS_FIRST_CHILD_EXISTS' : family180 ? 'BDRIS_FAMILY_180_DAYS' : undefined,
         failed: [...failed, { field: 'পরবর্তী (ধাপ ৩)', reason: siteError }], verifyStatus, verifyState, verifyReason, brnNote,
         // Genuine BDRIS block, real reason above — never fake success.
         // verifyUncertain only lets a later replay continue if the
@@ -1481,12 +1499,20 @@ class StepHandler {
       // verifyUncertain শুধু রিপ্লে-র জন্য চিহ্ন (point 7)।
       const verifyUncertain = Object.values(verifyStatus).some((v) => v === false || v === null);
       const dup = ['father', 'mother'].filter((p) => verifyState[p] === 'duplicate');
-      const reason = dup.length
+      // Toast-only 180 block after Next: read only now that the site
+      // provably did not advance, so a stale toast can never block
+      // a real advance.
+      const toast180 = await this.page.evaluate(() => [...document.querySelectorAll('.jq-toast-single')]
+        .filter(e => e.getClientRects().length).map(e => e.innerText || '').join(' ')).catch(() => '');
+      const fam = ['father', 'mother'].some((p) => verifyState[p] === 'family-180') || isFamily180Text(toast180);
+      const reason = fam
+        ? 'BDRIS এগোতে দিচ্ছে না — ' + FAMILY_180_REASON_BN + '। আপনার দেওয়া তথ্য অপরিবর্তিত আছে, আবার চেষ্টা করুন।'
+        : dup.length
         ? 'BDRIS এগোতে দিচ্ছে না — ' + dup.map((p) => verifyReason[p]).filter(Boolean).join(' | ')
           + ' আপনার দেওয়া তথ্য অপরিবর্তিত আছে, আবার চেষ্টা করুন।'
         : 'BDRIS এগোতে দিচ্ছে না — সাইটের নতুন কোনো ভুল-বার্তা পাওয়া যায়নি। পিতামাতার তথ্য (BRN, জন্ম তারিখ, নাম) মিলিয়ে আবার চেষ্টা করুন।';
       this.progress('❌ ' + reason);
-      return { ok: false, step: 3, blocked: true, reason, message: '❌ ' + reason, failed: [...failed, { field: 'পরবর্তী (ধাপ ৩)', reason }], verifyStatus, verifyState, verifyReason, verifyUncertain, brnNote };
+      return { ok: false, step: 3, blocked: true, reason, message: '❌ ' + reason, failed: [...failed, { field: 'পরবর্তী (ধাপ ৩)', reason }], code: fam ? 'BDRIS_FAMILY_180_DAYS' : undefined, verifyStatus, verifyState, verifyReason, verifyUncertain, brnNote };
     }
 
     return {
@@ -3582,7 +3608,9 @@ class StepHandler {
         '.jq-toast-wrap .jq-toast-single.jq-icon-success .jq-toast-heading'
       )].filter(heading => heading.getClientRects().length
         && heading.textContent.trim() === a.successHeading).length;
-      return { text: raw.replace(/\s+/g, ' ').trim(), raw, successToasts };
+      const toasts = [...document.querySelectorAll('.jq-toast-single')]
+        .filter(e => e.getClientRects().length).map(e => e.innerText || '').join('\n');
+      return { text: raw.replace(/\s+/g, ' ').trim(), raw, successToasts, toasts };
     }, {
       brnList,
       successHeading: index === 0 ? 'Father record found' : 'Mother record found',
@@ -3592,7 +3620,7 @@ class StepHandler {
       otherBrnSelector: index === 0
         ? '#motherBrn, input[name="personInfoForBirth.mother.ubrn"]'
         : '#fatherBrn, input[name="personInfoForBirth.father.ubrn"]',
-    }).catch(() => ({ text: '', raw: '', successToasts: null }));
+    }).catch(() => ({ text: '', raw: '', successToasts: null, toasts: '' }));
     // The failing line, verbatim from the site's own text (capped).
     const extractReason = (raw, fallback) => {
       const lines = String(raw || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
@@ -3670,6 +3698,10 @@ class StepHandler {
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       const cur = await readNear(how);
+      const famText = [cur.text, cur.toasts || ''].join(' ');
+      if (isFamily180Text(famText) && (sawProgress || cur.text !== before.text || (cur.toasts || '') !== (before.toasts || ''))) {
+        return { verified: null, reason: FAMILY_180_REASON_BN, missing: false, kind: 'family-180' };
+      }
       if (before.successToasts !== null && cur.successToasts > before.successToasts) {
         this.progress(`✔ ${who}-এর BRN যাচাই সফল`);
         return { verified: true, reason: null, missing: false };
@@ -4181,4 +4213,4 @@ class StepHandler {
   }
 }
 
-module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, normalizeBrn, brnWarning, isFamilyErrorText, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };
+module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, consumeSubmitToken, isSubmitTokenConsumed, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS };
