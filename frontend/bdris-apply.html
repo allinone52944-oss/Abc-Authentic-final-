@@ -1740,6 +1740,18 @@ async function updDraftsCnt() {
 function bnDigits(s) {
   return String(s || '').replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
 }
+// AUDIT GROUP A #12: +880 / 00880 / Bengali-digit phone is the SAME
+// number — mirror of the engine's _phoneCanon, so the own UI no
+// longer rejects what the server already accepts. Nothing else is
+// normalised: a different number stays different and still fails the
+// 01xxxxxxxxx check.
+function normalizePhoneBd(v) {
+  let d = bnDigits(v).replace(/\D/g, '');
+  if (/^00880/.test(d)) d = d.slice(2);
+  if (/^8800\d{10}$/.test(d)) return d.slice(3);
+  if (/^880\d{10}$/.test(d)) return '0' + d.slice(3);
+  return d;
+}
 // Parent-BRN intake (2026-10-29, point 1): Bengali digits → Arabic,
 // spaces/dashes stripped. The value is never invented or replaced;
 // a non-17 result is a WARNING, never a block. Names untouched.
@@ -2357,7 +2369,7 @@ function statusOpen() {
   const userType = $('st_type') ? $('st_type').value : 'BANGLADESH';
   const username = ($('st_user') ? $('st_user').value : '').trim();
   const password = $('st_pass') ? $('st_pass').value : '';
-  const mobileEmail = bnDigits($('st_mobile') ? $('st_mobile').value : '').trim();
+  const mobileEmail = userType === 'MISSION' ? String($('st_mobile') ? $('st_mobile').value : '').trim() : normalizePhoneBd($('st_mobile') ? $('st_mobile').value : '');
   if (!username || !password) { note('⚠️ ব্যবহারকারীর নাম ও পাসওয়ার্ড দুটোই লিখুন', 'warn'); return; }
   if (userType === 'MISSION') {
     if (!/^\S+@\S+\.\S+$/.test(mobileEmail)) { note('⚠️ দূতাবাস/মিশন অ্যাকাউন্টের জন্য সঠিক ইমেইল লিখুন', 'warn'); return; }
@@ -3180,7 +3192,7 @@ function paintContactPhone() {
   const c = $('pvContactPhone'); if (c) c.textContent = ph || '—';
 }
 function syncContactFromDom() {
-  const digits = v => String(v || '').replace(/[০-৯]/g, c => '০১২৩৪৫৬৭৮৯'.indexOf(c)).replace(/\D/g, '');
+  const digits = normalizePhoneBd;
   const cp = $('c_phone'), ap = $('a_phone'), pv = $('pvPhInp'), pvRow = $('pvPhRow');
   if (cp) { S.d.phone = digits(cp.value); const e = $('c_email'); if (e) S.d.email = String(e.value || '').trim(); }
   else if (ap) { S.d.phone = digits(ap.value); const e = $('a_email'); if (e) S.d.email = String(e.value || '').trim(); }
@@ -4614,7 +4626,7 @@ function renderStep6() {
   // মুছে দিত, আর "কোড পাঠান" খালি ঘরে ফেল করতো। ইনপুটের লেখা বদলানো হয় না
   // (কার্সর সমস্যা এড়াতে) — শুধু S.d আপডেট হয়, sendOtp-এর যাচাই আগের মতোই।
   const cp = $('c_phone');
-  if (cp) cp.oninput = () => { S.d.phone = bnDigits(cp.value || '').replace(/\D/g, ''); paintContactPhone();
+  if (cp) cp.oninput = () => { S.d.phone = normalizePhoneBd(cp.value || ''); paintContactPhone();
     // CHANGED-PHONE: the old proof is KEPT, not nulled. Nulling
     // defeated the stale return button's mismatch guard (the
     // button stayed in the DOM and renderOtpCode(true) then
@@ -4628,7 +4640,7 @@ function renderStep6() {
   if (ce) ce.oninput = () => { S.d.email = (ce.value || '').trim(); };
 }
 function collectStep6() {
-  S.d.phone = bnDigits($('c_phone') ? $('c_phone').value : '').replace(/\D/g, '');
+  S.d.phone = normalizePhoneBd($('c_phone') ? $('c_phone').value : '');
   S.d.email = ($('c_email') ? $('c_email').value : '').trim();
   return { email: S.d.email, phone: S.d.phone };
 }
@@ -5519,7 +5531,7 @@ function showPvOtp(previousCode) {
   if ($('pvPhInp')) $('pvPhInp').oninput = () => syncContactFromDom();
   $('pvPhGo').onclick = () => {
     if (S.otpStage !== 'code') return;
-    const np = bnDigits($('pvPhInp').value).replace(/\D/g, '');
+    const np = normalizePhoneBd($('pvPhInp').value);
     if (!/^01\d{9}$/.test(np)) { note('⚠️ সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (01XXXXXXXXX)', 'warn'); return; }
     if (S.d.phone !== np) {
       boxes.forEach(b => { b.value = ''; });
@@ -5924,7 +5936,7 @@ function parsePastedData(raw, d) {
     }
     // মোবাইল → যোগাযোগ ঘরে
     if ((v = g(/^(?:মোবাইল(?:\s*(?:নাম্বার|নম্বর))?|Phone|Mobile(?:\s+Number)?)\s*[:ঃ\-–—.\s]+(.+)$/i)) !== null) {
-      const phone = bnDigits(v).replace(/[\s-]/g, '');
+      const phone = normalizePhoneBd(v);
       if (/^01\d{9}$/.test(phone)) { d.phone = phone; n++; } else miss++;
       continue;
     }
@@ -6223,7 +6235,7 @@ function collectAuto() {
     perm: permCopyA ? null : (spElA ? readAddrFields('sp') : (prevB.perm || {})),
     pres: presCopyA ? null : (rpElA ? readAddrFields('rp') : (prevB.pres || {}))
   };
-  S.d.phone = bnDigits($('a_phone').value || '').replace(/\D/g, '');
+  S.d.phone = normalizePhoneBd($('a_phone').value || '');
   S.d.email = ($('a_email').value || '').trim();
   // DRAFTS/AUTH (B14): the auto form used to save only on explicit
   // "খসড়ায় রাখুন" or at submit — a filled auto form died on tab
@@ -6787,6 +6799,19 @@ function manualStepAck(d) {
     // that have NOT passed keep their failure display.
     if (op && S._passedOps && S._passedOps[op]) { opAbort(); busy(false); return; }
     if (staleAck) { if (op) dropSent(op); return; } // পুরনো ধাপের ব্যর্থতা — মেরামত চলছে, নীরব থাকি
+    // AUDIT GROUP A #7: the charge runs BEFORE the portal submit, but
+    // the failure record only ever fired from the BOT_STATUS ERROR
+    // handler — a real submit failure arrives as THIS ack, so the row
+    // was never recorded (dead code). Record it server-side now, once
+    // per payment (the server dedups by charge key and a later success
+    // supersedes it). Unknown outcome already returned above and is
+    // NEVER recorded as failure; the charge gate itself charged
+    // nothing new. Record only — refund/carry-forward is undecided.
+    if (op === 'SUBMIT_S4_OTP' && !S._failReported
+        && !failed.some(x => x && x.field === 'পেমেন্ট')) {
+      S._failReported = true;
+      reportApplicationFailure((failed[0] && failed[0].reason) || d.message || 'জমা ব্যর্থ');
+    }
     // Documents Next still blocked (the S3 op itself, or the prep
     // replay reaching it): handled below after the queue rescue, so
     // a queued code send is dropped instead of repumped, and the
@@ -7425,7 +7450,7 @@ socket.on('BOT_STATUS', (d) => {
     if (/চালু হয়নি|সংযোগ নেই/.test(msg)) { sessionLost(); return; }
     // চূড়ান্ত জমার মুহূর্তের ব্যর্থতা — সার্ভারে রেকর্ড + অ্যাডমিন push।
     // OTP-ভুলের শাখাটি বাদ (ওটা কোড বসানোর পর্দায় ফেরে, আবেদন মরে না)।
-    if (S.otpStage === 'submitting' && !/OTP|কোড/i.test(msg) && !S._failReported) {
+    if (S.otpStage === 'submitting' && !S._failReported) { // #7: 'কোড' in the wording no longer swallows the record
       S._failReported = true;
       reportApplicationFailure(msg);
     }

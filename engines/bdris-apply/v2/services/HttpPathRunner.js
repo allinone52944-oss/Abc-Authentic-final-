@@ -68,13 +68,24 @@ const { verifyChargeToken, bnToArab, consumeSubmitToken, isSubmitTokenConsumed }
 const HTTP_CANDIDATE_LABEL = 'CANDIDATE (submit/verify shapes from the pasted form source, NOT live-verified)';
 const HTTP_BASE = 'https://bdris.gov.bd';
 
+// AUDIT GROUP A #19 (2026-12-18): the direct HTTP path is proven
+// broken (2026-10-30 verdict; bot only). Generic env values
+// (on/1/true/yes/enabled) can no longer enable it — a copied .env or
+// a stray flag must never resurrect it. Only this exact, deliberate
+// acknowledgement does, and an attempted generic enable logs clearly
+// once. Tests use the exact value; production stays off.
+const HTTP_PATH_ENABLE_ACK = 'enable-broken-direct-path-i-accept-the-risk';
+let _httpPathGuardLogged = false;
 function isHttpPathEnabled(env = process.env) {
-  // Safe-by-default: only an explicit opt-in enables the HTTP path.
-  // Unset/empty/unknown values are OFF, never silently ON.
   const raw = env && env.BDRIS_HTTP_PATH !== undefined && env.BDRIS_HTTP_PATH !== null
     ? String(env.BDRIS_HTTP_PATH).trim().toLowerCase()
     : '';
-  return ['on', '1', 'true', 'yes', 'enabled'].includes(raw);
+  if (raw === HTTP_PATH_ENABLE_ACK) return true;
+  if (raw && !['off', '0', 'false', 'no', 'disabled'].includes(raw) && !_httpPathGuardLogged) {
+    _httpPathGuardLogged = true;
+    console.log('HTTP-PATH-GUARD: BDRIS_HTTP_PATH is set but the direct HTTP path stays OFF (proven broken, bot only) — generic env values cannot enable it');
+  }
+  return false;
 }
 
 /**
@@ -1108,4 +1119,4 @@ function extractScriptSrcs(html, base = '') {
   return srcs;
 }
 
-module.exports = { runHttpChain, runSubmitHttpChain, runStageAProbe, getHttpPathStatus, normalizeChainInput, finestAddressId, isAddrEmpty, isHttpPathEnabled, isFallbackSafe, isPageMidFlow, HTTP_CANDIDATE_LABEL, HTTP_BASE, extractOfficeMatches, extractOfficeCallMatches, extractGetOfficeIdMatches, extractScriptSrcs };
+module.exports = { runHttpChain, runSubmitHttpChain, runStageAProbe, getHttpPathStatus, normalizeChainInput, finestAddressId, isAddrEmpty, isHttpPathEnabled, isFallbackSafe, isPageMidFlow, HTTP_CANDIDATE_LABEL, HTTP_PATH_ENABLE_ACK, HTTP_BASE, extractOfficeMatches, extractOfficeCallMatches, extractGetOfficeIdMatches, extractScriptSrcs };

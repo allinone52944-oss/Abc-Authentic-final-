@@ -124,10 +124,14 @@ router.post('/charge/submit', requireAuth, async (req, res) => {
     if (price === null) {
       return res.status(404).json({ error: 'SERVICE_NOT_FOUND' });
     }
+    // AUDIT GROUP A #7: the ref IS the payment identity the engine
+    // consumes, so free service must not share one 'free' ref for
+    // every filing (one success would block the next), and a dot in a
+    // client key must not break the 6-part token.
+    const clientKey = ((req.body && req.body.idempotency_key) ? String(req.body.idempotency_key).slice(0, 64) : String(Date.now())).replace(/\./g, '-');
     if (price <= 0) {
-      return res.json({ ok: true, charged: 0, message: 'ফ্রি সেবা', chargeToken: mintChargeToken(req.user.id, 'submit', 'free') });
+      return res.json({ ok: true, charged: 0, message: 'ফ্রি সেবা', chargeToken: mintChargeToken(req.user.id, 'submit', 'free-' + clientKey) });
     }
-    const clientKey = (req.body && req.body.idempotency_key) ? String(req.body.idempotency_key).slice(0, 64) : Date.now();
     const ref = 'bdris-apply-submit-' + clientKey + '-' + req.user.id;
     const r = await chargeWallet(req.user.id, price, ref);
     safeLog('[bdris-apply] submit charged', price, 'for user', req.user.id);
@@ -151,7 +155,7 @@ router.post('/charge/submit', requireAuth, async (req, res) => {
     // deduction, so returning the token for the same ref is safe
     // and lets the OTP submit proceed instead of blocking it.
     if (isAlreadyChargedError(e)) {
-      const clientKey = (req.body && req.body.idempotency_key) ? String(req.body.idempotency_key).slice(0, 64) : Date.now();
+      const clientKey = ((req.body && req.body.idempotency_key) ? String(req.body.idempotency_key).slice(0, 64) : String(Date.now())).replace(/\./g, '-');
       const ref = 'bdris-apply-submit-' + clientKey + '-' + req.user.id;
       return res.json({ ok: true, charged: 0, alreadyCharged: true, message: 'আগে চার্জ হয়ে গেছে — আবার কাটা হয়নি', chargeToken: mintChargeToken(req.user.id, 'submit', ref) });
     }
@@ -340,10 +344,19 @@ router.post('/applications', requireAuth, async (req, res) => {
     // in "আমার অর্ডার"); a re-POST (flag upgrade) is a no-op there.
     // Bug-hunt F3 — carry the submit-charge key so the order is
     // priced from the ledger amount actually charged.
+    const _ck = (req.body && req.body.charge_key) ? String(req.body.charge_key).slice(0, 80) : null;
     const bdrisOrderId = await recordBdrisOrder(req.user.id, {
       ackNo, name, status: 'completed', originalPdfAvailable: origFlag,
-      chargeKey: (req.body && req.body.charge_key) ? String(req.body.charge_key).slice(0, 80) : null,
+      chargeKey: _ck,
     });
+    // AUDIT GROUP A #7: this payment later succeeded — its failure
+    // record is superseded, never left beside the success as a false
+    // refund basis. Best-effort; only the deterministic marker rows.
+    if (_ck) {
+      const _m = failureMarker(req.user.id, _ck);
+      await db.query("DELETE FROM bdris_applications WHERE user_id = $1 AND ack_no = $2 AND status = 'failed'", [req.user.id, _m]).catch(() => {});
+      await db.query("DELETE FROM orders WHERE user_id = $1 AND idempotency_key = $2 AND status = 'failed'", [req.user.id, 'bdris-apply-' + _m]).catch(() => {});
+    }
     if (r.rows.length && r.rows[0].inserted) {
       // First record of this submission → customer confirmation
       // (WhatsApp + own-device push).
@@ -379,25 +392,39 @@ router.post('/applications', requireAuth, async (req, res) => {
 // Audit #39: the failure ALSO gets an orders row (status failed,
 // price 0, like the land pattern), so the customer can find the
 // failed filing in "আমার অর্ডার" instead of silence.
+// AUDIT GROUP A #7: one payment = one failure record. The marker is
+// deterministic from the charge key, so retries of the same charged
+// filing update the same row (latest real reason) instead of piling
+// up failed orders and pushes; a later success on the same key
+// supersedes it (see POST /applications). Without a key the old
+// random marker stands. RECORD ONLY — refund / carry-forward is the
+// owner's pending decision, nothing here moves money.
+function failureMarker(userId, chargeKey) {
+  if (!chargeKey) return 'FAIL-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+  return 'FAIL-' + crypto.createHash('sha256').update(String(userId) + '|' + String(chargeKey)).digest('hex').slice(0, 8).toUpperCase();
+}
 router.post('/applications/failure', requireAuth, async (req, res) => {
   try {
     const name = String((req.body && req.body.name) || '').trim().slice(0, 160);
     const reason = String((req.body && req.body.reason) || '').trim().slice(0, 240) || 'জমা ব্যর্থ';
-    const marker = 'FAIL-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+    const chargeKey = (req.body && req.body.charge_key) ? String(req.body.charge_key).slice(0, 80) : null;
+    const marker = failureMarker(req.user.id, chargeKey);
     const r = await db.query(
       `INSERT INTO bdris_applications (user_id, ack_no, applicant_name, status, failure_reason)
        VALUES ($1, $2, $3, 'failed', $4)
-       RETURNING id, created_at`,
+       ON CONFLICT (user_id, ack_no) DO UPDATE SET failure_reason = EXCLUDED.failure_reason
+       RETURNING id, created_at, (xmax = 0) AS inserted`,
       [req.user.id, marker, name, reason]
     );
+    const firstFailure = !r.rows.length || r.rows[0].inserted !== false;
     await recordBdrisOrder(req.user.id, {
       ackNo: marker, name, status: 'failed', price: 0, reason,
-      chargeKey: (req.body && req.body.charge_key) ? String(req.body.charge_key).slice(0, 80) : null,
+      chargeKey,
     });
-    push.notifyAdmins(db, '❌ জন্ম নিবন্ধন আবেদন ব্যর্থ',
+    if (firstFailure) push.notifyAdmins(db, '❌ জন্ম নিবন্ধন আবেদন ব্যর্থ',
       'চূড়ান্ত জমার সময় একটি আবেদন ব্যর্থ হয়েছে' + (name ? ' (' + name + ')' : '') + ': ' + reason,
       '/admin.html').catch(() => {});
-    push.notifyUser(db, req.user.id, '❌ আবেদন জমা ব্যর্থ',
+    if (firstFailure) push.notifyUser(db, req.user.id, '❌ আবেদন জমা ব্যর্থ',
       'দুঃখিত — আপনার জন্ম নিবন্ধন আবেদনটি চূড়ান্ত জমার সময় ব্যর্থ হয়েছে। খসড়া থেকে আবার চেষ্টা করুন; সহায়তা লাগলে সাপোর্টে যোগাযোগ করুন।', '/bdris-apply.html').catch(() => {});
     return res.status(201).json({ ok: true, id: r.rows[0] && r.rows[0].id });
   } catch (e) {

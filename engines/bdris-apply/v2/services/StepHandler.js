@@ -56,7 +56,21 @@ function verifyChargeToken(tok, userId, kind, secretOverride) {
 // PDF tokens are deliberately NOT consumed: re-downloading one's own
 // already-paid PDF (e.g. from History) is legitimate, and the pdf
 // token's ref is ack-bound via the frontend shim (pdf-<ack>).
-const _consumedSubmitTokens = new Map(); // token -> expiry epoch ms
+const _consumedSubmitTokens = new Map(); // payment identity -> expiry epoch ms
+// AUDIT GROUP A #7 (2026-12-18): consumption is keyed by the PAYMENT
+// (uid+kind+ref), never the token string. The backend re-issues a
+// fresh token (new ts/mac, SAME ref) for an already-charged
+// idempotency key, so the old string key let one payment submit a
+// second application. The record outlives the 30-minute token window
+// (30 days) for the same reason: a token re-issued after the first
+// expired must still read consumed. Refund / carry-forward is NOT
+// decided here — that is the owner's pending decision; this only
+// stops a second submit on one payment.
+function _consumedKey(tok) {
+  const q = String(tok || '').split('.');
+  return (q.length === 6 && q[0] === 'v1' && q[3]) ? q[1] + '|' + q[2] + '|' + q[3] : String(tok || '');
+}
+const _CONSUMED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 function _pruneConsumedSubmitTokens(now) {
   for (const [t, exp] of _consumedSubmitTokens) if (exp <= now) _consumedSubmitTokens.delete(t);
   while (_consumedSubmitTokens.size > 5000) {
@@ -89,8 +103,9 @@ function _loadConsumedTokensFromFile() {
       const now = Date.now();
       for (const [t, exp] of Object.entries(m)) {
         const e = Number(exp);
-        if (t && Number.isFinite(e) && e > now && !_consumedSubmitTokens.has(t)) {
-          _consumedSubmitTokens.set(t, e);
+        const k = _consumedKey(t); // legacy full-token keys migrate to payment identity
+        if (k && Number.isFinite(e) && e > now && !_consumedSubmitTokens.has(k)) {
+          _consumedSubmitTokens.set(k, e);
         }
       }
       _pruneConsumedSubmitTokens(now);
@@ -115,10 +130,11 @@ function _clearConsumedTokensMemory() {
 function isSubmitTokenConsumed(tok) {
   if (!tok) return false;
   _pruneConsumedSubmitTokens(Date.now());
-  if (_consumedSubmitTokens.has(String(tok))) return true;
+  const k = _consumedKey(tok);
+  if (_consumedSubmitTokens.has(k)) return true;
   if (_consumedTokensFile) {
     _loadConsumedTokensFromFile();
-    return _consumedSubmitTokens.has(String(tok));
+    return _consumedSubmitTokens.has(k);
   }
   return false;
 }
@@ -133,8 +149,9 @@ function consumeSubmitToken(tok) {
   if (!ts) return false;
   const now = Date.now();
   _pruneConsumedSubmitTokens(now);
-  if (_consumedSubmitTokens.has(String(tok))) return false;
-  _consumedSubmitTokens.set(String(tok), ts + 30 * 60 * 1000);
+  const k = _consumedKey(tok);
+  if (_consumedSubmitTokens.has(k)) return false;
+  _consumedSubmitTokens.set(k, now + _CONSUMED_TTL_MS);
   _persistConsumedTokens();
   return true;
 }
@@ -1406,7 +1423,12 @@ class StepHandler {
         const g = (s) => { const el = document.querySelector(s); return el ? el.value : '(missing)'; };
         return { fBn: g('#fatherNameBn'), fEn: g('#fatherNameEn'), mBn: g('#motherNameBn'), mEn: g('#motherNameEn') };
       });
-      console.log('S3-FATHER-VALUES ' + JSON.stringify(rb));
+      // AUDIT GROUP A #18: parent full names never enter the journal.
+      // The diagnostic keeps only what it was for: did a value land,
+      // how long, and are dot/cinno marks present.
+      const shape = (v) => v === '(missing)' ? 'missing'
+        : { len: String(v || '').length, dot: String(v || '').includes('.'), cinno: String(v || '').includes('`') };
+      console.log('S3-PARENT-VALUES ' + JSON.stringify({ fBn: shape(rb.fBn), fEn: shape(rb.fEn), mBn: shape(rb.mBn), mEn: shape(rb.mEn) }));
     } catch { /* ঐচ্ছিক */ }
 
     // পরবর্তী — সাইট সত্যিই এগিয়েছে কিনা সেটাই চূড়ান্ত প্রমাণ

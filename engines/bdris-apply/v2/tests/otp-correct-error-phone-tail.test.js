@@ -32,7 +32,7 @@ function load(elsMap = {}) {
     docsMetaOf: d => d || [] };
   vm.createContext(ctx);
   vm.runInContext(['san', 'isOtpCapReason', 'phoneTailOf', 'paintContactPhone',
-    'syncContactFromDom', 'otpSendFailItem', 'otpErrorText', 'payloadFor', 'draftPayload']
+    'bnDigits', 'normalizePhoneBd', 'syncContactFromDom', 'otpSendFailItem', 'otpErrorText', 'payloadFor', 'draftPayload']
     .map(extractFn).join('\n'), ctx);
   return { ctx, S };
 }
