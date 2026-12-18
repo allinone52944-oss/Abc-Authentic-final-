@@ -3035,6 +3035,9 @@ class StepHandler {
     let otpSent = false;
     const _prepStartedAt = Date.now();
     let _sendNet = null; let _cooldownWaitedMs = 0;
+    // Last 4 only — proves WHICH number this attempt carried (the
+    // 2026-12-18 cap journal could not), never the full number.
+    const _phoneTail = (() => { const d = bnToArab(String(data.phone || '')).replace(/\D/g, ''); return d.length >= 4 ? d.slice(-4) : ''; })();
 
     this.progress('🔄 যোগাযোগের তথ্য বসানো হচ্ছে...');
     const CONTACT_ANCHORS = ['#email', 'input[name="email"]', '#phone', 'input[name="phone"]'];
@@ -3257,7 +3260,7 @@ class StepHandler {
               const net = this._tapOtpSendNet();
               _sendNet = net;
               const clickedOk = await this._robustClick(sendBtn, 'ওটিপি পাঠান', 8000);
-              console.log('S4-SENDOTP-CLICK:', clickedOk ? 'ok' : 'fail');
+              console.log('S4-SENDOTP-CLICK:', clickedOk ? 'ok' : 'fail', JSON.stringify({ phoneTail: _phoneTail }));
               if (!clickedOk) {
                 net.detach();
                 failed.push({ field: 'ওটিপি পাঠান', reason: `কোড পাঠানোর বাটনে ক্লিক হয়নি${countdown} — আবার চেষ্টা করুন`, code: 'OTP_SEND_CLICK_FAILED' });
@@ -3312,18 +3315,18 @@ class StepHandler {
     const _topCode = !anchor ? 'CONTACT_ANCHORS_MISSING'
       : ((failed.find((f) => f && f.code) || {}).code || undefined);
     // One scrubbed outcome line per attempt: codes, statuses and
-    // timings only — never a phone, email or site sentence.
+    // timings + phone LAST-4 only — never a full phone, email or site sentence.
     console.log('S4PREP-OUTCOME:', JSON.stringify({
       otpSent, code: _topCode || null,
       failedCodes: failed.map((f) => f.code || f.field),
       warnings: warnings.map((f) => f.field),
       tapAttached: !!(_sendNet && _sendNet.attached),
       net: _sendNet ? _sendNet.seen.map((r) => ({ path: r.path, status: r.status })) : [],
-      cooldownWaitedMs: _cooldownWaitedMs,
+      cooldownWaitedMs: _cooldownWaitedMs, phoneTail: _phoneTail,
     }));
     return {
       ok: failed.length === 0,
-      step: 6, otpSent, resumable,
+      step: 6, otpSent, resumable, phoneTail: _phoneTail,
       // Machine-readable failure code (frontend branches on this):
       // CONTACT_ANCHORS_MISSING = contact anchors still missing after
       // at most one replay; absent on success and on other failures.
