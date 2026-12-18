@@ -690,7 +690,11 @@ function relationsForAge() {
   if (!isFinite(t)) return RELATIONS;
   return ((Date.now() - t) / (365.25 * 24 * 3600 * 1000)) >= 18 ? REL_ADULT : REL_MINOR;
 }
-function defaultRelation() { return relationsForAge()[0]; }
+// RELATION-EXACT (audit item 3): defaultRelation() is GONE. It
+// returned the age list's first item (পিতা for a minor) and every
+// payload fell back to it, so an unchosen/cleared relation could
+// still be declared as the father. Payloads now carry the chosen
+// relation or '' — the field gates ask, the bot invents nothing.
 // CASCADE-RELATION-FIX (2026-11-01): সংরক্ষিত সম্পর্ক হুবহু দেখাতে
 // হবে — প্রথম তালিকার আইটেম দিয়ে চুপচাপ বদলে দেওয়া যাবে না।
 // খসড়ায় দুই রূপই থাকতে পারে: বাংলা লেবেল ('অন্যান্য') অথবা
@@ -718,6 +722,46 @@ function relationRenderState(saved) {
     return { value: 'অন্যান্য', dropped: '' };
   }
   return { value: '', dropped };
+}
+// RELATION-EXACT (audit item 3): one card/note renderer for the
+// auto form, so a DOB change can refresh the list IN PLACE. The
+// old auto form rendered the relation list once from whatever DOB
+// the draft had (often none = full list): typing a child's DOB
+// after picking নিজ kept নিজ selected, and the bot then declared
+// the father. Now a valid DOB re-renders the age list, a still-
+// valid choice stays chosen, an invalid one clears WITH a visible
+// note — nothing else on the form is touched.
+function relationCardsHtml() {
+  return relationsForAge().map(r => '<div class="rcard rsm' + (S.d.relation === r ? ' sel' : '') + '" data-rel="' + esc(r) + '">' +
+    '<span class="rdot"></span><div><div class="rt">' + esc(r) + '</div></div></div>').join('');
+}
+function relationNoteHtml() {
+  return S._relDropped ? '<p class="hint" id="relNote">⚠️ সংরক্ষিত সম্পর্ক (' + esc(S._relDropped) + ') এই বয়সের তালিকায় নেই — আবার বেছে নিন।</p>' : '';
+}
+function wireRelationCards() {
+  els('.rcard.rsm').forEach(c => c.onclick = () => {
+    S.d.relation = c.dataset.rel;
+    S._relDropped = '';
+    const rn = $('relNote'); if (rn) rn.remove();
+    els('.rcard.rsm').forEach(x => x.classList.toggle('sel', x.dataset.rel === S.d.relation));
+    toggleOtherSec();
+  });
+}
+function refreshAutoRelation() {
+  const grid = $('relGrid'); if (!grid) return false;
+  const iso = readDobIso('a_dob');
+  if (!iso) return false; // still typing — never clear a choice on a partial date
+  S.d.s1 = S.d.s1 || {};
+  if (S.d.s1.dob === iso && grid.dataset.dob === iso) return false;
+  S.d.s1.dob = iso;
+  grid.dataset.dob = iso;
+  const st = relationRenderState(S.d.relation);
+  S.d.relation = st.value; S._relDropped = st.dropped;
+  grid.innerHTML = relationCardsHtml();
+  const wrap = $('relNoteWrap'); if (wrap) wrap.innerHTML = relationNoteHtml();
+  wireRelationCards();
+  toggleOtherSec();
+  return true;
 }
 // OTHERS-FILL (2026-11-01): সম্পর্ক অন্যান্য/অভিভাবক হলে মূল
 // সাইট ওই ব্যক্তির BRN + জন্ম তারিখ + English নাম চায় (live
@@ -3124,7 +3168,7 @@ function emitStep(op, payload, onAckExtra) {
   // S4Prep-area fix (2026-10-28, item 22): ctx carries relation too,
   // so the server merge can fill a S4Prep whose own payload lacks
   // one (same source as the S3/S4Prep payloads).
-  payload = Object.assign({}, payload, { ctx: { s0: S.d.s0, s1: S.d.s1, s2: S.d.s2, s2b: S.d.s2b, relation: S.d.relation || defaultRelation(), other: S.d.other || {} } });
+  payload = Object.assign({}, payload, { ctx: { s0: S.d.s0, s1: S.d.s1, s2: S.d.s2, s2b: S.d.s2b, relation: S.d.relation || '', other: S.d.other || {} } });
   // FAILQSAVE FIX: a manual S4_PREP click supersedes any held copy —
   // otherwise the held copy could later double-send beside this one.
   if (op === 'SUBMIT_S4_PREP') {
@@ -3914,10 +3958,12 @@ function renderStep2() {
       '<div class="fld"><label for="s1_f_en">First Name (English) <b>*</b></label><input type="text" id="s1_f_en" value="' + esc(s1.firstNameEn || '') + '"></div>' +
       '<div class="fld"><label for="s1_l_en">Last Name (English)</label><input type="text" id="s1_l_en" aria-describedby="singleNameHint" value="' + esc(s1.lastNameEn || '') + '"></div>' +
       dobFieldHtml('s1_dob', 'জন্ম তারিখ (খ্রিঃ)', s1.dob, true) +
-      '<div class="fld"><label for="s1_child">পিতা ও মাতার কততম সন্তান <b>*</b></label><select id="s1_child">' +
-        FB.thChild.map(t => '<option' + (s1.thChild === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></div>' +
-      '<div class="fld"><label for="s1_gender">লিঙ্গ <b>*</b></label><select id="s1_gender">' +
-        FB.gender.map(t => '<option' + (s1.gender === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></div>' +
+      // GENDER/ORDER-EXACT (audit item 4): নির্বাচন করুন empty
+      // first — no empty option meant unchosen silently read as
+      // ১ম/পুরুষ. A saved value canonicalises (১১ম → ১১তম, Female
+      // → মহিলা); a canonical saved value is unchanged.
+      '<div class="fld"><label for="s1_child">পিতা ও মাতার কততম সন্তান <b>*</b></label>' + reqSel('s1_child', FB.thChild, thChildFromText(s1.thChild)) + '</div>' +
+      '<div class="fld"><label for="s1_gender">লিঙ্গ <b>*</b></label>' + reqSel('s1_gender', FB.gender, genderFromText(s1.gender)) + '</div>' +
     '</div>' +
     '<h4 class="sub-h"><span class="snum">📍</span> জন্মস্থানের ঠিকানা <button class="btn small ghost" id="gBook" style="margin-left:8px">📍 ঠিকানা বই</button></h4>' +
     '<div class="row2">' +
@@ -3986,6 +4032,9 @@ function submitStep2() {
     if (!s1[id === 's1_f_bn' ? 'firstNameBn' : 'firstNameEn']) { bad.push(lbl); $('' + id).classList.add('bad'); }
   });
   if (!s1.dob) { bad.push('জন্ম তারিখ (DD/MM/YYYY)'); $('s1_dob').classList.add('bad'); }
+  // Asked at the field, never defaulted (audit item 4).
+  if (!s1.thChild) { bad.push('পিতা ও মাতার কততম সন্তান বেছে নিন'); $('s1_child').classList.add('bad'); }
+  if (!s1.gender) { bad.push('লিঙ্গ বেছে নিন'); $('s1_gender').classList.add('bad'); }
   if (!s1.division) bad.push('বিভাগ');
   if (!s1.district) bad.push('জেলা');
   // সাইট যেখানে তালিকা দিয়েছে সেখানে বাছাই বাধ্যতামূলক — live-এ সাইট নিজেই দাবি করে
@@ -4437,7 +4486,7 @@ function submitStep5() {
     if (stepChanged('SUBMIT_S3_DOCS', payloadFor('SUBMIT_S3_DOCS'))) { resendFrom('SUBMIT_S3_DOCS'); return; }
     goStep(6); return;
   }
-  advanceAndSend(6, 'SUBMIT_S3_DOCS', { relation: S.d.relation || defaultRelation(), other: S.d.other || {}, docs: S.d.docs });
+  advanceAndSend(6, 'SUBMIT_S3_DOCS', { relation: S.d.relation || '', other: S.d.other || {}, docs: S.d.docs });
 }
 
 /* ═══════════ step 6: পুরো আবেদন প্রিভিউ + যোগাযোগ + OTP — মেইন সার্ভারের মতো এক পর্দা ═══════════ */
@@ -4699,11 +4748,11 @@ function directCtx() {
   const applicantNameEn = [s1.firstNameEn, s1.lastNameEn].filter(Boolean).join(' ');
   return {
     s0: s0, s1: s1, s2: S.d.s2 || {}, s2b: S.d.s2b || {},
-    s3: { relation: S.d.relation || defaultRelation(), other: S.d.other || {} },
+    s3: { relation: S.d.relation || '', other: S.d.other || {} },
     s4prep: { email: S.d.email || '', phone: S.d.phone || '' },
     docs: S.d.docs || [],
     birthPlace: birthPlace,
-    relation: S.d.relation || defaultRelation(),
+    relation: S.d.relation || '',
     other: S.d.other || {},
     applicantName: applicantNameEn,
     email: S.d.email || '', phone: S.d.phone || '',
@@ -5662,6 +5711,14 @@ async function downloadOriginal(url, no, options) {
 function autoSel(id, list, want) {
   return '<select id="' + id + '">' + list.map(t => '<option' + ((want || list[0]) === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select>';
 }
+// GENDER/ORDER-EXACT (audit item 4): a required choice starts at
+// নির্বাচন করুন (value '') — unchosen is asked at the field, never
+// read as the list's first item. Only a value IN the list selects.
+function reqSel(id, list, want) {
+  const w = list.includes(want) ? want : '';
+  return '<select id="' + id + '"><option value=""' + (w ? '' : ' selected') + '>নির্বাচন করুন</option>' +
+    list.map(t => '<option' + (w === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select>';
+}
 
 /* ═══════════ কপি-পেস্ট ইমপোর্ট — পুরো ফর্ম একবারে (2026-10-11) ═══════════ */
 // ইউজারের চেনা ফরম্যাট (ভিত্তি-হেডার, স্থায়ী ব্লক, জন্মস্থান ব্লক, নামঃ-/Name:-,
@@ -5675,23 +5732,30 @@ function splitAppName(full) {
   const last = p.pop();
   return [p.join(' '), last];
 }
+// GENDER/ORDER-EXACT (audit item 4): digits decide as ONE group
+// (১১ম/11th = ১১তম — the old substring find saw ১ম inside ১১ম;
+// 111/১২ম are out of range, never clamped). Words only with no
+// digits. Unrecognised = '' so the field asks, never ১ম.
 function thChildFromText(v) {
-  const t = String(v || '').trim();
-  const direct = FB.thChild.find(x => t.includes(x));
-  if (direct) return direct;
-  const WORDS = [['প্রথম', '১ম'], ['দ্বিতীয়', '২য়'], ['দ্বিতিয়', '২য়'], ['দিতীয়', '২য়'], ['দিতিয়', '২য়'], ['তৃতীয়', '৩য়'], ['তৃতিয়', '৩য়'], ['চতুর্থ', '৪র্থ'], ['পঞ্চম', '৫ম'], ['ষষ্ঠ', '৬ষ্ঠ'], ['ষষ্ঠ', '৬ষ্ঠ'], ['সপ্তম', '৭ম'], ['অষ্টম', '৮ম'], ['নবম', '৯ম'], ['দশম', '১০ম'], ['একাদশ', '১১তম']];
-  for (const [w, x] of WORDS) if (t.includes(w)) return x;
-  const m = bnDigits(t).match(/\d{1,2}/);
-  if (m) { const n = +m[0]; if (n >= 1 && n <= 11) return FB.thChild[n - 1]; }
+  const t = String(v == null ? '' : v).trim();
+  if (!t) return '';
+  const m = bnDigits(t).match(/\d+/);
+  if (m) { const n = parseInt(m[0], 10); return n >= 1 && n <= 11 ? FB.thChild[n - 1] : ''; }
+  const WORDS = [['একাদশ', 11], ['দশম', 10], ['নবম', 9], ['অষ্টম', 8], ['সপ্তম', 7], ['ষষ্ঠ', 6], ['পঞ্চম', 5], ['চতুর্থ', 4], ['তৃতীয়', 3], ['তৃতিয়', 3], ['দ্বিতীয়', 2], ['দ্বিতিয়', 2], ['দিতীয়', 2], ['দিতিয়', 2], ['প্রথম', 1]];
+  for (const [w, n] of WORDS) if (t.includes(w)) return FB.thChild[n - 1];
+  const EN = ['eleventh', 'tenth', 'ninth', 'eighth', 'seventh', 'sixth', 'fifth', 'fourth', 'third', 'second', 'first'];
+  const low = t.toLowerCase();
+  for (let i = 0; i < EN.length; i++) if (new RegExp('\\b' + EN[i] + '\\b').test(low)) return FB.thChild[10 - i];
   return '';
 }
+// Female before male ("Female" contains "male"); নারী/মহিলা/মেয়ে,
+// Male/পুরুষ/ছেলে, তৃতীয় — unrecognised = '' (asked, not male).
 function genderFromText(v) {
-  const t = String(v || '').trim();
-  const hit = FB.gender.find(x => t.includes(x));
-  if (hit) return hit;
-  if (/মহিলা|নারী/.test(t)) return 'মহিলা';
-  if (/পুরুষ/.test(t)) return 'পুরুষ';
-  if (/তৃতীয়|হিজড়া|হিজরা/.test(t)) return 'তৃতীয় লিঙ্গ';
+  const t = String(v == null ? '' : v).trim();
+  if (!t) return '';
+  if (/তৃতীয়|তৃতিয়|হিজড়া|হিজরা|third|transgender/i.test(t)) return 'তৃতীয় লিঙ্গ';
+  if (/মহিলা|নারী|মেয়ে|কন্যা|female|woman|girl/i.test(t) || /^f$/i.test(t)) return 'মহিলা';
+  if (/পুরুষ|ছেলে|পুত্র|male|\bman\b|boy/i.test(t) || /^m$/i.test(t)) return 'পুরুষ';
   return '';
 }
 function parsePastedData(raw, d) {
@@ -5765,12 +5829,12 @@ function parsePastedData(raw, d) {
       continue;
     }
     // সন্তান নং / লিঙ্গ
-    if ((v = g(/^সন্তান\s*নং\s*[:ঃ\-–—.\s]+(.+)$/)) !== null) {
+    if ((v = g(/^(?:সন্তান\s*নং|কততম\s*সন্তান|child\s*(?:no\.?|number|order))\s*[:ঃ\-–—.\s]+(.+)$/i)) !== null) {
       const tc = thChildFromText(v);
       if (tc) { s1.thChild = tc; n++; } else miss++;
       continue;
     }
-    if ((v = g(/^লিঙ্গ\s*[:ঃ\-–—.\s]+(.+)$/)) !== null) {
+    if ((v = g(/^(?:লিঙ্গ|gender|sex)\s*[:ঃ\-–—.\s]+(.+)$/i)) !== null) {
       const gd = genderFromText(v);
       if (gd) { s1.gender = gd; n++; } else miss++;
       continue;
@@ -5908,8 +5972,8 @@ function renderAuto() {
       fldI('a_f_en', 'First Name (English)', s1.firstNameEn, '', true) +
       fldI('a_l_en', 'Last Name (English)', s1.lastNameEn) +
       dobFieldHtml('a_dob', 'জন্ম তারিখ (খ্রিঃ)', s1.dob, true) +
-      '<div class="fld"><label for="a_child">পিতা ও মাতার কততম সন্তান <b>*</b></label>' + autoSel('a_child', FB.thChild, s1.thChild) + '</div>' +
-      '<div class="fld"><label for="a_gender">লিঙ্গ <b>*</b></label>' + autoSel('a_gender', FB.gender, s1.gender) + '</div>' +
+      '<div class="fld"><label for="a_child">পিতা ও মাতার কততম সন্তান <b>*</b></label>' + reqSel('a_child', FB.thChild, thChildFromText(s1.thChild)) + '</div>' +
+      '<div class="fld"><label for="a_gender">লিঙ্গ <b>*</b></label>' + reqSel('a_gender', FB.gender, genderFromText(s1.gender)) + '</div>' +
       fldI('a_country', 'দেশ', s1.country || 'বাংলাদেশ', 'যেমন: বাংলাদেশ', true) +
     '</div>' +
     '<h4 class="sub-h"><span class="snum">📍</span> জন্মস্থানের ঠিকানা <button class="btn small ghost" id="aBirthBook" style="margin-left:8px">📍 ঠিকানা বই</button></h4>' +
@@ -5943,9 +6007,8 @@ function renderAuto() {
 
     '<div class="sec"><div class="sub-h"><span class="snum">৫</span> আবেদনকারী ও কাগজপত্র</div>' +
     '<p class="hint">আবেদনকারী কে তা বেছে নিন। তারপর দুই ধরনের কাগজের ছবি দিন (JPG/PNG, প্রতিটি সর্বোচ্চ ২ MB)।</p></div>' +
-    '<div class="relgrid">' + (() => { const st = relationRenderState(S.d.relation); S.d.relation = st.value; S._relDropped = st.dropped; return relationsForAge().map(r => '<div class="rcard rsm' + (S.d.relation === r ? ' sel' : '') + '" data-rel="' + esc(r) + '">' +
-      '<span class="rdot"></span><div><div class="rt">' + esc(r) + '</div></div></div>').join(''); })() + '</div>' +
-    (S._relDropped ? '<p class="hint" id="relNote">⚠️ সংরক্ষিত সম্পর্ক (' + esc(S._relDropped) + ') বসানো যায়নি — আবার বেছে নিন।</p>' : '') +
+    '<div class="relgrid" id="relGrid">' + (() => { const st = relationRenderState(S.d.relation); S.d.relation = st.value; S._relDropped = st.dropped; return relationCardsHtml(); })() + '</div>' +
+    '<div id="relNoteWrap">' + relationNoteHtml() + '</div>' +
     otherPersonSection() +
     '<div id="docTypes" class="hint"></div>' +
     '<div id="docRows"></div>' +
@@ -5993,13 +6056,12 @@ function renderAuto() {
       renderAuto(); autoSaveDraft(S.d.uiStep || 0); note('✔ ঠিকানা বসানো হয়েছে', 'ok');
     }, () => renderAuto());
   };
-  els('.rcard.rsm').forEach(c => c.onclick = () => {
-    S.d.relation = c.dataset.rel;
-    S._relDropped = '';
-    const rn = $('relNote'); if (rn) rn.remove();
-    els('.rcard.rsm').forEach(x => x.classList.toggle('sel', x.dataset.rel === S.d.relation));
-    toggleOtherSec();
-  });
+  wireRelationCards();
+  // DOB -> relation list, live (audit item 3): input fires per
+  // keystroke/paste, change on blur; a partial date is ignored.
+  const aDob = $('a_dob');
+  if (aDob) { aDob.addEventListener('input', refreshAutoRelation); aDob.addEventListener('change', refreshAutoRelation); }
+  const rGrid = $('relGrid'); if (rGrid) rGrid.dataset.dob = (S.d.s1 && S.d.s1.dob) || '';
   wireOtherSec();
   bindDocumentPicker(() => autoSaveDraft(0));
   renderDocRows();
@@ -6108,6 +6170,8 @@ function validateAuto() {
   if (!s1.firstNameBn) { bad.push('নামের প্রথম অংশ (বাংলা)'); mark('a_f_bn'); }
   if (!s1.firstNameEn) { bad.push('First Name (English)'); mark('a_f_en'); }
   if (!s1.dob) { bad.push('জন্ম তারিখ (DD/MM/YYYY)'); mark('a_dob'); }
+  if (!s1.thChild) { bad.push('পিতা ও মাতার কততম সন্তান বেছে নিন'); mark('a_child'); }
+  if (!s1.gender) { bad.push('লিঙ্গ বেছে নিন'); mark('a_gender'); }
   if (!s1.division) { bad.push('বিভাগ'); mark('geo_division'); }
   if (!s1.district) { bad.push('জেলা'); mark('geo_district'); }
   // সাইটের নিয়ম: জন্মস্থান-ঠিকানায় সিটি কর্পোরেশন/উপজেলা, পৌরসভা/ইউনিয়ন ও ওয়ার্ড বাধ্যতামূলক
@@ -6202,7 +6266,8 @@ function fillDemo() {
   pickR('aBirth');
   set('a_f_bn', 'করিম'); set('a_l_bn', 'মিয়া'); set('a_f_en', 'Karim'); set('a_l_en', 'Mia');
   set('a_dob', '15/03/2010');
-  const ch = $('a_child'); if (ch) { ch.value = '১ম'; if (!ch.value) ch.selectedIndex = 0; }
+  const ch = $('a_child'); if (ch) ch.value = '১ম';
+  const gn = $('a_gender'); if (gn) gn.value = 'পুরুষ'; // demo picks explicitly (audit item 4)
   set('geo_division', 'ঢাকা'); set('geo_district', 'ঢাকা'); set('geo_cityCorpUpazila', 'সাভার');
   set('geo_paurasavaUnion', 'সাভার ইউনিয়ন'); set('geo_ward', 'ওয়ার্ড - 1');
   set('a_postBn', 'সাভার'); set('a_postEn', 'Savar'); set('a_vilBn', 'পূর্ব পাড়া'); set('a_vilEn', 'Purbo Para');
@@ -6228,7 +6293,7 @@ function payloadFor(op) {
   if (op === 'SUBMIT_S1') return Object.assign({ docsAvailable: true }, S.d.s1);
   if (op === 'SUBMIT_S2') return Object.assign({}, S.d.s2, { applicantDob: S.d.s1.dob });
   if (op === 'SUBMIT_S2B') return Object.assign({}, S.d.s2b);
-  if (op === 'SUBMIT_S3_DOCS') return { relation: S.d.relation || defaultRelation(), other: S.d.other || {}, docs: S.d.docs || [] };
+  if (op === 'SUBMIT_S3_DOCS') return { relation: S.d.relation || '', other: S.d.other || {}, docs: S.d.docs || [] };
   // S4Prep also carries docs: the engine's S4Prep replay catches up
   // through S3 when the site is behind, and S3 cannot upload without
   // the draft docs. The frontend is the only source on a resumed
@@ -6239,7 +6304,7 @@ function payloadFor(op) {
   // undefined and skipped the relation radio entirely. Same source
   // as the S3 payload above, so the two can never disagree.
   if (op === 'SUBMIT_S4_PREP' && typeof syncContactFromDom === 'function') syncContactFromDom();
-  if (op === 'SUBMIT_S4_PREP') return { email: S.d.email || '', phone: S.d.phone || '', docs: S.d.docs || [], relation: S.d.relation || defaultRelation(), other: S.d.other || {} };
+  if (op === 'SUBMIT_S4_PREP') return { email: S.d.email || '', phone: S.d.phone || '', docs: S.d.docs || [], relation: S.d.relation || '', other: S.d.other || {} };
   return {};
 }
 function runChain(ops, onDone, title) {

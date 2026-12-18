@@ -263,18 +263,17 @@ describe('B. frontend S4Prep payload + ctx carry relation', () => {
     assert.strictEqual(p.docs.length, 1);
   });
 
-  it('payloadFor(SUBMIT_S4_PREP) falls back to defaultRelation when unset', () => {
-    const ctx = {
-      S: { d: { email: '', phone: '', docs: [], relation: '' } },
-      defaultRelation: () => 'SELF',
-    };
+  it('payloadFor(SUBMIT_S4_PREP) invents NO relation when unset (audit item 3)', () => {
+    // Was: fell back to defaultRelation() — the age list's first
+    // item, so an unchosen relation was declared as the father.
+    const ctx = { S: { d: { email: '', phone: '', docs: [], relation: '' } } };
     vm.createContext(ctx);
     vm.runInContext(extractFn('payloadFor'), ctx);
-    assert.strictEqual(ctx.payloadFor('SUBMIT_S4_PREP').relation, 'SELF');
+    assert.strictEqual(ctx.payloadFor('SUBMIT_S4_PREP').relation, '');
   });
 
   it('emitStep ctx carries relation, and the preview-OTP inline S4Prep does too', () => {
-    assert.match(html, /ctx: \{ s0: S\.d\.s0, s1: S\.d\.s1, s2: S\.d\.s2, s2b: S\.d\.s2b, relation: S\.d\.relation \|\| defaultRelation\(\), other: S\.d\.other \|\| \{\} \}/);
-    assert.match(html, /emitStep\('SUBMIT_S4_PREP', \{ email: S\.d\.email \|\| '', phone: np, docs: S\.d\.docs \|\| \[\], relation: S\.d\.relation \|\| defaultRelation\(\), other: S\.d\.other \|\| \{\} \}\)/);
+    assert.match(html, /ctx: \{ s0: S\.d\.s0, s1: S\.d\.s1, s2: S\.d\.s2, s2b: S\.d\.s2b, relation: S\.d\.relation \|\| '', other: S\.d\.other \|\| \{\} \}/);
+    assert.match(html, /emitStep\('SUBMIT_S4_PREP', payloadFor\('SUBMIT_S4_PREP'\)\)/);
   });
 });
