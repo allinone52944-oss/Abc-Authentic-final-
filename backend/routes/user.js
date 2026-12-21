@@ -275,7 +275,7 @@ router.post('/orders', async (req, res) => {
       `SELECT * FROM services WHERE id = $1 AND status = 'active'`, [service_id]);
     if (!sr.rows.length) return res.status(404).json({ error: 'SERVICE_NOT_FOUND' });
     const service = sr.rows[0];
-    if (autoNidEngineIds.includes(service.engine_id) || service.engine_id === 'auto-tin') {
+    if (autoNidEngineIds.includes(service.engine_id) || ['auto-tin', 'cell-location'].includes(service.engine_id)) {
       return res.status(400).json({ error: 'USE_ENGINE' });
     }
 

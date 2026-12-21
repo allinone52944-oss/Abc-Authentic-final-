@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#052e23">
+  <title>সেল টাওয়ার লোকেশন | All In One</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/fonts/hind-siliguri.css?v=1">
+  <link rel="stylesheet" href="/css/premium.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/motion.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/emerald-gold.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261129-1">
+  <link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
+  <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
+  <link rel="stylesheet" href="/css/nid-auto-server-copy.css?v=4">
+  <script src="/js/service-navigation.js?v=20261221-cell-1" defer></script>
+  <script src="/js/sidebar-nav.js?v=20261202-3" defer></script>
+  <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
+  <script src="/js/service-success.js?v=20261201-1" defer></script>
+<style>.cell-details{display:grid;grid-template-columns:minmax(110px,1fr) 2fr;gap:12px;padding:18px 0;border-top:1px solid #d1e7dd}.cell-details dt{font-weight:700;color:#145343}.cell-details dd{margin:0;overflow-wrap:anywhere}.ansc-fields select{width:100%;min-height:44px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;background:white}@media(max-width:480px){.cell-details{grid-template-columns:1fr;gap:6px}.cell-details dd{margin-bottom:12px}}</style></head>
+<body class="has-tabbar flagship-app service-workspace engine-form-page ansc-page">
+  <div class="desktop">
+    <aside class="sidebar">
+      <div class="side-logo">
+        <div class="logo-icon" aria-hidden="true">🔷</div>
+        <div><h2>All In One</h2><p>বিশ্বাস ও সেবার ঠিকানা</p></div>
+      </div>
+      <nav aria-label="প্রধান মেনু">
+        <a class="side-link" href="/dashboard.html">ড্যাশবোর্ড</a>
+        <a class="side-link" href="/services.html?type=auto">সকল সেবা</a>
+        <a class="side-link on" href="/cell-location.html" aria-current="page">সেল টাওয়ার লোকেশন</a>
+        <a class="side-link" href="/orders.html">অর্ডার</a>
+        <a class="side-link" href="/history.html">ইতিহাস</a>
+        <a class="side-link" href="/wallet.html">ওয়ালেট</a>
+        <a class="side-link" href="/profile.html">প্রোফাইল</a>
+      </nav>
+    </aside>
+
+    <main class="main">
+      <div class="ansc">
+        <header class="engine-form-header ansc-header"><h1>সেল টাওয়ার লোকেশন</h1></header>
+        <div class="engine-form-links" data-service-entry-slot>
+          <a href="/services.html?type=auto">← সেবার তালিকা</a>
+        </div>
+
+        <div class="engine-form-panel ansc-panel">
+          <form id="lookupForm" autocomplete="off">
+            <fieldset id="inputs" disabled>
+              <div class="ansc-fields">
+                <label>মোবাইল অপারেটর
+                  <select id="mnc" required><option value="01">Grameenphone</option><option value="02">Robi</option><option value="03">Banglalink</option><option value="04">Teletalk</option><option value="07">Airtel</option></select>
+                </label>
+                <label>নেটওয়ার্ক
+                  <select id="radio" required><option value="gsm">GSM (2G)</option><option value="lte">LTE (4G)</option><option value="umts">UMTS (3G)</option><option value="cdma">CDMA</option></select>
+                </label>
+                <label>LAC / TAC <input id="lac" inputmode="numeric" maxlength="5" pattern="[0-9]{1,5}" required></label>
+                <label>Cell ID <input id="cid" inputmode="numeric" maxlength="10" pattern="[0-9]{1,10}" required></label>
+              </div>
+            </fieldset>
+            <p class="ansc-premium-terms">বাংলাদেশের সেল টাওয়ারের আনুমানিক অবস্থান অনুসন্ধান। বৈধ ফলাফল পাওয়া গেলে একবার চার্জ কাটবে।</p>
+            <div class="ansc-action">
+              <p role="status">সেবা চার্জ <strong id="price">লোড হচ্ছে…</strong></p>
+              <button class="btn btn-primary" id="lookup" type="submit" disabled>টাওয়ার খুঁজুন</button>
+            </div>
+            <p class="ansc-error" id="error" role="alert" hidden></p>
+          </form>
+          <section class="ansc-result" id="result" aria-labelledby="resultTitle" tabindex="-1" hidden>
+            <div class="ansc-result-copy">
+              <span class="ansc-result-mark" aria-hidden="true">✓</span>
+              <div><h2 id="resultTitle">সেল টাওয়ারের আনুমানিক অবস্থান</h2><p id="operator"></p></div>
+            </div>
+            <dl class="cell-details">
+              <dt>ঠিকানা</dt><dd id="address"></dd>
+              <dt>Accuracy</dt><dd id="accuracy"></dd>
+              <dt>Latitude / Longitude</dt><dd id="coordinates" dir="ltr"></dd>
+            </dl>
+            <div class="ansc-action">
+              <a class="btn btn-primary" id="google" target="_blank" rel="noopener noreferrer">Google Maps</a>
+              <a class="btn btn-secondary" id="osm" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <nav class="m-tabbar" aria-label="মোবাইল মেনু">
+    <a class="m-tab" href="/dashboard.html">হোম</a>
+    <a class="m-tab on" href="/services.html?type=auto">সেবা</a>
+    <a class="m-tab" href="/orders.html">অর্ডার</a>
+    <a class="m-tab" href="/history.html">ইতিহাস</a>
+    <a class="m-tab" href="/wallet.html">ওয়ালেট</a>
+    <a class="m-tab" href="/profile.html">প্রোফাইল</a>
+  </nav>
+  <script src="/js/app.js?v=27"></script>
+  <script src="/js/cell-location.js?v=1"></script>
+</body>
+</html>

@@ -509,6 +509,10 @@ app.use('/api/auto-tin', requireAuth, apiLimiter,
   (req, res, next) => req.method === 'POST' ? autoTinLookupLimiter(req, res, next) : next(),
   require('./routes/auto-tin'));
 
+app.use('/api/cell-location', requireAuth, apiLimiter,
+  (req, res, next) => req.method === 'POST' ? autoTinLookupLimiter(req, res, next) : next(),
+  require('./routes/cell-location'));
+
 // ---- NID Server Copy Report (upload PDF -> v1+v2 reports, auth + limit) ---
 // A separate engine from nid-replica (card) and nid-server-copy
 // (portal login -> card): the customer uploads an NID form PDF (or
