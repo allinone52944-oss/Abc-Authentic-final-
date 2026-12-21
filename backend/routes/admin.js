@@ -1958,7 +1958,7 @@ router.put('/services/:id', async (req, res) => {
     }
     if (!sets.length) return res.status(400).json({ error: 'NOTHING_TO_UPDATE' });
     params.push(req.params.id);
-    const r = await db.query(`UPDATE services SET ${sets.join(', ')} WHERE id = $${i} RETURNING *`, params);
+    const r = await db.query(`UPDATE services SET ${sets.join(', ')} WHERE id = $${i} AND COALESCE(engine_id, '') NOT IN ('cell-location', 'cid-location') RETURNING *`, params);
     if (!r.rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
     await logActivity(req.user.id, 'service.update', { service_id: req.params.id });
     res.json({ service: r.rows[0] });
