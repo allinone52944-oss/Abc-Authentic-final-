@@ -294,3 +294,55 @@ describe('network-bound wait and honest stops', () => {
     assert.match(fe, /refreshOpWatchdog\(\);[\s\S]{0,200}opProgressShow/, 'silence guard fed by progress');
   });
 });
+
+describe('outcome truncation + redirect final (live 31s case)', () => {
+  it('live shape: POST answered, nothing recognisable -> unknown, 1 click, no bridge (the ~31s path)', async () => {
+    const { h, state } = harness({ onClick: async (n, net) => {
+      await net.verify(); await net.post(302, ''); } });
+    const { r, lines } = await run(h, 'live-31s');
+    assert.equal(r.code, 'SUBMIT_OUTCOME_UNKNOWN');
+    assert.equal(state.clicks, 1, 'POST may have landed: bridges rightly never ran');
+    const o = outcome(lines);
+    assert.equal(o.stage, 'post_response');
+    assert.equal(o.network.post.status, 302);
+    assert.deepEqual(o.bridges, []);
+    // Stage is first: even a 300-char cap can no longer eat the cause.
+    const line = lines.find(l => l.startsWith('S4OTP-OUTCOME:'));
+    assert.match(line.slice(0, 300), /"stage":"post_response"/);
+    assert.ok(line.length < 2000, 'fits the adapter outcome cap');
+  });
+  it('adapter forwards outcome lines whole, keeps 300 elsewhere, buffers chunks', () => {
+    const idx = fs.readFileSync(path.join(__dirname, '../../index.js'), 'utf8');
+    assert.match(idx, /S4OTP-OUTCOME\|S4OTP-WATCH\|S4PREP-OUTCOME/);
+    assert.match(idx, /\? 2000 : 300/);
+    assert.match(idx, /_stdoutRest/);
+  });
+  it('redirect final page is read: 302 empty POST + document GET success', async () => {
+    const listeners = {};
+    const page = { on: (e, f) => (listeners[e] = listeners[e] || []).push(f), off: () => {} };
+    const tap = tapSubmitNetwork(page);
+    const fire = async (e, a) => { for (const f of listeners[e] || []) await f(a); };
+    const req = { method: () => 'POST', url: () => 'https://bdris.gov.bd/br/application' };
+    await fire('request', req);
+    await fire('response', { request: () => req, url: req.url, status: () => 302,
+      headers: () => ({ location: '/br/application?done=1' }), text: async () => '' });
+    assert.equal(tap.post.locationPath, '/br/application');
+    const get = { method: () => 'GET', url: () => 'https://bdris.gov.bd/br/application?done=1', resourceType: () => 'document' };
+    await fire('response', { request: () => get, url: get.url, status: () => 200, text: async () => SUCCESS_HTML });
+    assert.equal(tap.post.successPhrase, true);
+    assert.equal(tap.post.ackNum, ACK);
+    assert.equal(tap.summary().post.finalStatus, 200);
+    assert.ok(!JSON.stringify(tap.summary()).includes(ACK), 'summary last-4 only');
+  });
+  it('JSON refusal sentence is captured, scrubbed', () => {
+    assert.equal(postErrorSentence(JSON.stringify({ message: 'প্রয়োজনীয় ফাইল আপলোড করা হয়নি ' + PHONE })),
+      'প্রয়োজনীয় ফাইল আপলোড করা হয়নি •••');
+  });
+  it('watch expiry emits SUBMIT_WATCH_END (source + frontend)', () => {
+    const sh = fs.readFileSync(path.join(__dirname, '../services/StepHandler.js'), 'utf8');
+    assert.match(sh, /status: 'SUBMIT_WATCH_END'/);
+    const fe = fs.readFileSync(path.join(__dirname, '../../../../frontend/bdris-apply.html'), 'utf8');
+    assert.match(fe, /st === 'SUBMIT_WATCH_END'/);
+    assert.match(fe, /সরকারি সাইটে নম্বর পাওয়া যায়নি/);
+  });
+});
