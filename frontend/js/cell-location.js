@@ -9,6 +9,46 @@
   if (new URLSearchParams(location.search).get('type') === 'cid') radios.find(radio => radio.value === 'cid').checked = true;
   let busy = false;
   let attempt = null;
+  let copyText = '';
+  let copyVersion = 0;
+
+  function resetCopy() {
+    copyVersion++;
+    copyText = '';
+    byId('copyLabel').textContent = 'সব তথ্য কপি করুন';
+    byId('copyStatus').textContent = '';
+  }
+
+  byId('copyResult').addEventListener('click', async () => {
+    if (!copyText || byId('result').hidden) return;
+    const value = copyText;
+    const version = copyVersion;
+    try {
+      try {
+        await navigator.clipboard.writeText(value);
+      } catch {
+        const field = document.createElement('textarea');
+        field.value = value;
+        field.style.position = 'fixed';
+        field.style.opacity = '0';
+        document.body.appendChild(field);
+        try {
+          field.select();
+          if (!document.execCommand('copy')) throw new Error();
+        } finally {
+          field.remove();
+          byId('copyResult').focus();
+        }
+      }
+      if (version !== copyVersion) return;
+      byId('copyLabel').textContent = 'কপি হয়েছে ✓';
+      byId('copyStatus').textContent = 'সব তথ্য কপি হয়েছে।';
+    } catch {
+      if (version !== copyVersion) return;
+      byId('copyLabel').textContent = 'আবার কপি করুন';
+      byId('copyStatus').textContent = 'কপি করা যায়নি। আবার চেষ্টা করুন।';
+    }
+  });
   const messages = {
     SERVICE_UNAVAILABLE: 'সেবাটি বর্তমানে বন্ধ রয়েছে।',
     PRICE_CHANGED: 'সেবা চার্জ বদলেছে। নতুন মূল্য দেখে আবার চেষ্টা করুন।',
@@ -56,6 +96,7 @@
   }
   form.addEventListener('input', () => {
     attempt = null;
+    resetCopy();
     byId('result').hidden = true;
     message(priceFor(selected()) === null ? messages.SERVICE_UNAVAILABLE : '');
     sync();
@@ -70,6 +111,7 @@
     busy = true;
     sync();
     message('');
+    resetCopy();
     byId('result').hidden = true;
     try {
       const response = await ABC.api('/cell-location/lookup', {
@@ -96,6 +138,17 @@
       byId('coordinates').textContent = r.latitude + ', ' + r.longitude;
       byId('google').href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(r.latitude + ',' + r.longitude);
       byId('osm').href = 'https://www.openstreetmap.org/?mlat=' + r.latitude + '&mlon=' + r.longitude + '#map=15/' + r.latitude + '/' + r.longitude;
+      const details = [...byId('result').querySelectorAll('.cell-details dt')]
+        .filter(label => !label.hidden && !label.nextElementSibling.hidden)
+        .map(label => label.textContent + ': ' + label.nextElementSibling.textContent);
+      copyText = [
+        type === 'cid' ? 'CID Location Search' : 'Cell Location',
+        byId('resultTitle').textContent,
+        byId('operator').textContent,
+        ...details,
+        'Google Maps: ' + byId('google').href,
+        'OpenStreetMap: ' + byId('osm').href,
+      ].join('\n');
       byId('result').hidden = false;
       byId('result').focus();
     } catch {
