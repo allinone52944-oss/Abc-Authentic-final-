@@ -174,7 +174,6 @@
         RECORD_NOT_FOUND: 'এই NID নম্বর ও জন্ম তারিখে কোনো তথ্য পাওয়া যায়নি। এখনই আবার চেষ্টা করতে পারেন।',
         PREMIUM_TERMS_CHANGED: 'Premium-এর চার্জের নিয়ম বদলেছে। পেজটি রিলোড করে নতুন নিয়ম দেখুন।',
         PROVIDER_NOT_CHARGED: 'তথ্যদাতা চার্জ করেনি। একই তথ্য দিয়ে এখনই আবার চেষ্টা করতে পারেন।',
-        PENDING_REPORT_MISMATCH: 'আগের কপির জন্য তথ্য সংরক্ষিত আছে। একই কপির ধরন ও মূল্যে আবার চেষ্টা করুন।',
         PROVIDER_UNAVAILABLE: 'তথ্যের উৎস থেকে যাচাইযোগ্য জবাব পাওয়া যায়নি। টাকা কাটা দেখলে একই অনুরোধ আবার পাঠানোর আগে সাপোর্টে জানান।',
         PROVIDER_RESPONSE_UNCONFIRMED: 'তথ্যদাতার কাছ থেকে PDF তৈরির তথ্য পাওয়া যায়নি। সাইটের ওয়ালেট থেকে টাকা কাটা হয়নি। দুবার চার্জ এড়াতে আগের অনুরোধের চার্জ যাচাই করুন।',
         PROVIDER_CHARGE_UNCERTAIN: 'আগের অনুরোধের PDF পাওয়া যায়নি। সাইটের ওয়ালেট থেকে টাকা কাটা হয়নি। দুবার চার্জ এড়াতে তথ্যদাতার চার্জ যাচাই করুন।',
@@ -400,7 +399,11 @@
                 ? errorMessages[result.error] : ABC.httpErrBn(response.status, 'সার্ভার কপি তৈরি');
             const supportReference = ['PDF_GENERATION_FAILED', 'PROVIDER_DEBITED_NO_REPORT'].includes(result?.error) && /^[a-z0-9-]+$/i.test(result.orderId || '')
               ? ' সাপোর্টের জন্য অনুরোধ নম্বর ' + result.orderId : '';
-            showMessage('error', message + supportReference);
+            const savedQuoteChange = result?.retryFromSavedData === true
+              && ['PRICE_CHANGED', 'SERVICE_UNAVAILABLE'].includes(result.error);
+            showMessage('error', message + supportReference + (savedQuoteChange
+              ? ' যাচাই করা তথ্য সংরক্ষিত আছে। সেবাটি চালু থাকলে বর্তমান মূল্য দেখে একই তথ্য দিয়ে আবার চেষ্টা করুন।'
+              : ''));
             if (result?.error === 'PRICE_CHANGED' || result?.error === 'SERVICE_UNAVAILABLE') {
               attempt = null;
               await loadOptions();

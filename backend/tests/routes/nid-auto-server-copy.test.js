@@ -402,17 +402,38 @@ test('blocks initial stale price, insufficient balance, and a simultaneous purch
   expect(inserts()).toEqual([]);
 });
 
-test('a price change during lookup never charges the new amount or creates an order', async () => {
+test.each([
+  ['backup', 45, 'price', '50', 409, 'PRICE_CHANGED'],
+  ['half', 35, 'price', '40', 409, 'PRICE_CHANGED'],
+  ['backup', 45, 'access_enabled', false, 403, 'SERVICE_UNAVAILABLE'],
+  ['half', 35, 'access_enabled', false, 403, 'SERVICE_UNAVAILABLE'],
+])('%s preserves data for recovery when configuration changes during lookup (%s, %s)',
+async (type, price, field, changedValue, status, error) => {
   const services = serviceFixture();
+  const service = services.find(row => row.id === 'service-' + type);
+  const originalValue = service[field];
   mockQueries({ services: () => ({ rows: services }) });
   lookupBdxNid.mockImplementationOnce(async () => {
-    services[0].price = '50';
+    service[field] = changedValue;
     return syntheticRecord;
   });
-  await postLookup().expect(409, { error: 'PRICE_CHANGED' });
+  await postLookup({ type, price }).expect(status, { error, orderId, retryFromSavedData: true });
   expect(lookupBdxNid).toHaveBeenCalledTimes(1);
   expect(payForService).not.toHaveBeenCalled();
-  expect(inserts()).toEqual([]);
+  expect(inserts().some(([sql]) => sql.includes('auto_nid_pending_reports'))).toBe(true);
+  if (field === 'access_enabled') {
+    await postLookup({ type, price }).expect(403, { error: 'SERVICE_UNAVAILABLE' });
+    expect(payForService).not.toHaveBeenCalled();
+    service[field] = originalValue;
+  }
+  const acceptedPrice = Number(service.price);
+  const retry = { type, idempotencyKey: '46e2a478-a353-4aea-87c1-a81b946bb0f0', price: acceptedPrice };
+  const result = await postLookup(retry).expect(200);
+  expect(result.body.downloadUrl).toContain('nid-' + type + '-report.pdf');
+  await postLookup(retry).expect(200, result.body);
+  expect(lookupBdxNid).toHaveBeenCalledTimes(1);
+  expect(payForService).toHaveBeenCalledTimes(1);
+  expect(payForService).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ amount: acceptedPrice }));
 });
 
 test.each([

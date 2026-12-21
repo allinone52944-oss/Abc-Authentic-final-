@@ -265,7 +265,9 @@ async function deliver(client, userId, lookup, apiKey, key) {
     if (row) {
       if (row.pdf_failed) {
         if (!row.encrypted_record || row.status !== 'failed') return pdfFailure(row.id);
-        if (row.request_hash !== hash) return reject(409, 'PENDING_REPORT_MISMATCH');
+        // The subject fingerprint binds the saved source to this account,
+        // product, NID and date of birth, independently of the quoted price.
+        // A fresh key can recover it after the user accepts the current price.
         pending = row;
       } else if (row.paid_failure) {
         return { status: 409, body: { error: 'PREVIOUS_PAID_REPORT_FAILURE', orderId: row.id } };
@@ -328,8 +330,15 @@ async function deliver(client, userId, lookup, apiKey, key) {
   }
   if (!premium) {
     const latestOption = await selectOption();
-    if (!latestOption.available || latestOption.serviceId !== option.serviceId) return reject(403, 'SERVICE_UNAVAILABLE');
-    if (latestOption.price !== option.price) return reject(409, 'PRICE_CHANGED');
+    const unavailable = !latestOption.available || latestOption.serviceId !== option.serviceId;
+    if (unavailable || latestOption.price !== option.price) {
+      const saved = pending ? pdfFailure(pending.id, true)
+        : await recordUndeliveredLookup(client, userId, lookup, option, hash, subjectHash, key, record);
+      return {
+        status: unavailable ? 403 : 409,
+        body: { ...saved.body, error: unavailable ? 'SERVICE_UNAVAILABLE' : 'PRICE_CHANGED' },
+      };
+    }
   }
   const addressLimited = premium && (!record.presentAddress || !record.permanentAddress);
   // Preserve the verified source if a PDF write or wallet transaction fails.
