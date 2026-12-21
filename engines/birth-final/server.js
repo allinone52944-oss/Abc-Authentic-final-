@@ -365,7 +365,7 @@ function stripNonContent(html) {
         .replace(/<!--[\s\S]*?-->/g, ' ');
 }
 
-function extractTdTexts(html) {
+function extractTdTexts(html, rows) {
     const raw = stripNonContent(html);
     const unesc = (s) => decodeHtmlEntities(String(s).replace(/<[^>]+>/g, ' '))
         .replace(/\s+/g, ' ')
@@ -377,6 +377,12 @@ function extractTdTexts(html) {
     const re = /<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi;
     let m;
     while ((m = re.exec(raw)) !== null) cells.push(unesc(m[2]));
+    if (rows) {
+        for (const row of raw.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+            const values = Array.from(row[1].matchAll(new RegExp(re.source, 'gi')), cell => unesc(cell[2]));
+            if (values.length) rows.push(values);
+        }
+    }
 
     // (b) kono table na thakle (div/span/label layout) — tag-boundary diye tokenize
     if (!cells.length) {
@@ -404,6 +410,7 @@ function decodeHtmlEntities(s) {
         .replace(/&lt;/gi, '<')
         .replace(/&gt;/gi, '>')
         .replace(/&quot;/gi, '"')
+        .replace(/&apos;/gi, "'")
         .replace(/&#39;/g, "'")
         .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n));
 }
@@ -429,13 +436,15 @@ function extractNbFooterLocation(html) {
 // Tolerant label normalize: markup/space/case/punctuation drift jeneo match koro.
 function nlab(s) {
     return String(s == null ? '' : s)
+        .normalize('NFC')
         .replace(/<[^>]+>/g, ' ')
         .replace(/&nbsp;/gi, ' ')
         .replace(/[\u200b-\u200d\ufeff]/g, '')
         .replace(/\s+/g, ' ')
         .trim()
         .toLowerCase()
-        .replace(/[\s]*[:：.,]+$/, '')
+        .replace(/[‘’]/g, "'")
+        .replace(/[\s]*[:：.,ঃ]+$/, '')
         .trim();
 }
 
@@ -467,7 +476,47 @@ const FIELD_VALID = {
 
 // Niyom: i+1 (pair layout) age try, tarpor i+3 (grid layout), tarpor baki offset.
 // Kintu label cell ba validator-fail value kabar hobe na.
-function mapResultData(tds) {
+const BILINGUAL_LABELS = [
+    ['name', ['registered person name', 'name'], ['নিবন্ধিত ব্যক্তির নাম', 'নাম']],
+    ['placeOfBirth', ['place of birth', 'birth place', 'birthplace'], ['জন্মস্থান', 'জন্ম স্থান']],
+    ['motherName', ["mother's name", 'mothers name', 'mother name', 'mother'], ['মাতার নাম', 'মায়ের নাম', 'মাতা']],
+    ['motherNationality', ["mother's nationality", 'mothers nationality', 'mother nationality'], ['মাতার জাতীয়তা', 'মায়ের জাতীয়তা']],
+    ['fatherName', ["father's name", 'fathers name', 'father name', 'father'], ['পিতার নাম', 'বাবার নাম', 'পিতা']],
+    ['fatherNationality', ["father's nationality", 'fathers nationality', 'father nationality'], ['পিতার জাতীয়তা', 'বাবার জাতীয়তা']],
+    ['permanentAddress', ['permanent address'], ['স্থায়ী ঠিকানা']],
+];
+
+function mapBilingualFields(rows, data) {
+    const fields = new Map();
+    for (const [name, english, bangla] of BILINGUAL_LABELS) {
+        for (const label of english) fields.set(nlab(label), [name, 'En']);
+        for (const label of bangla) fields.set(nlab(label), [name, 'Bn']);
+    }
+    const isLabel = text => fields.has(nlab(text))
+        || Object.values(RESULT_LABELS).some(aliases => aliases.includes(nlab(text)));
+    const assign = (key, value) => {
+        if (value && !isLabel(value) && !data[key]) data[key] = value;
+    };
+    for (const [rowIndex, row] of rows.entries()) {
+        const labelRow = row.length > 1 && row.every(isLabel);
+        for (const [index, text] of row.entries()) {
+            const inline = text.match(/^([^:：]+)[:：]\s*(\S.*)$/);
+            const match = fields.get(nlab(inline ? inline[1] : text));
+            if (!match) continue;
+            const [name, language] = match;
+            const value = inline ? inline[2] : labelRow ? rows[rowIndex + 1]?.[index] : row[index + 1];
+            assign(name + language, value);
+            // The older bilingual layout puts the unlabeled Bengali value
+            // immediately before its English label, within the same row.
+            const preceding = row[index - 1];
+            if (!labelRow && !inline && language === 'En' && /[\u0980-\u09ff]/.test(preceding || '')) {
+                assign(name + 'Bn', preceding);
+            }
+        }
+    }
+}
+
+function mapResultData(tds, rows = []) {
     const data = {};
     const cells = (tds || []).map(t => String(t == null ? '' : t).replace(/\s+/g, ' ').trim());
     const N = cells.map(nlab);
@@ -475,8 +524,10 @@ function mapResultData(tds) {
     const LABEL_SET = new Set();
     for (const k of Object.keys(RESULT_LABELS)) for (const a of RESULT_LABELS[k]) LABEL_SET.add(a);
     // Ei cell gulo kokhono value na — value candidate hisebe skip hobe.
-    ['registered person name', 'place of birth', "mother's name", "father's name",
-     "mother's nationality", "father's nationality", 'permanent address', 'present address',
+    for (const [, english, bangla] of BILINGUAL_LABELS) {
+        for (const label of [...english, ...bangla]) LABEL_SET.add(nlab(label));
+    }
+    ['present address',
      'smart card info', 'license documents', 'verify by nid', 'no documents available'
     ].forEach(x => LABEL_SET.add(x));
     const isLabel = i => i >= 0 && i < N.length && LABEL_SET.has(N[i]);
@@ -567,15 +618,8 @@ function mapResultData(tds) {
             }
         }
 
-        // 4) pair cells: label at i -> value i+1, Bn value i-1 (layout unchanged)
-        if (text.includes('Registered Person Name')) { data.nameEn = cells[i + 1]; data.nameBn = cells[i - 1]; }
-        if (text.includes('Place of Birth')) { data.placeOfBirthEn = cells[i + 1]; data.placeOfBirthBn = cells[i - 1]; }
-        if (text.includes("Mother's Name")) { data.motherNameEn = cells[i + 1]; data.motherNameBn = cells[i - 1]; }
-        if (text.includes("Mother's Nationality")) { data.motherNationalityEn = cells[i + 1]; data.motherNationalityBn = cells[i - 1]; }
-        if (text.includes("Father's Name")) { data.fatherNameEn = cells[i + 1]; data.fatherNameBn = cells[i - 1]; }
-        if (text.includes("Father's Nationality")) { data.fatherNationalityEn = cells[i + 1]; data.fatherNationalityBn = cells[i - 1]; }
-        if (text.includes('Permanent Address')) { data.permanentAddressEn = cells[i + 1]; data.permanentAddressBn = cells[i - 1]; }
     }
+    mapBilingualFields(rows.length ? rows : [cells], data);
 
     // 5) safety net: kono layout-e label/labeler porer cell theke date/office khujo
     if (!data.registrationDate || !data.issuanceDate || !data.registrationOffice || !data.brn) {
@@ -886,7 +930,8 @@ app.post('/api/verify', async (req, res) => {
             });
         }
 
-        const tds = extractTdTexts(html);
+        const rows = [];
+        const tds = extractTdTexts(html, rows);
         // NB footer table-r baire (<p>/<div>) hole td-th parse-e ashe na —
         // pura html theke office location niche nao, nahole office2 khali thake.
         // NB footer table-r baire (<p>/<div>) hole td-th parse-e ashe na —
@@ -896,7 +941,7 @@ app.post('/api/verify', async (req, res) => {
             const fb = extractNbFooterLocation(html);
             if (fb) tds.push(fb);
         }
-        const data = normalizeBdrisData(mapResultData(tds));
+        const data = normalizeBdrisData(mapResultData(tds, rows));
 
         // 6 fallback pairs provided by user (BIRTH records only)
         const qrFallbackList = [
@@ -936,7 +981,8 @@ app.post('/api/verify', async (req, res) => {
         }
         // Missing-field diagnostic — builder app-e ki ki parse hocche dekhte parben.
         // (registrationOffice NA — output-e office1+office2 i canonical address.)
-        const miss = ['registrationDate', 'issuanceDate', 'office1', 'office2']
+        const miss = ['registrationDate', 'issuanceDate', 'office1', 'office2',
+            ...BILINGUAL_LABELS.flatMap(([name]) => [name + 'Bn', name + 'En'])]
             .filter(k => !data[k]);
         if (miss.length) data.missingFields = miss;
         // Success: data frontend-e geche; the in-memory result page (html)

@@ -79,7 +79,7 @@ global.fetch = async (url, opts) => {
   throw new Error('Unexpected fetch in test: ' + u);
 };
 
-const { app } = require('../server');
+const { app, toTemplateFields } = require('../server');
 
 let base;
 let server;
@@ -131,6 +131,32 @@ describe('birth verify diagnostic (audit item 2)', () => {
     assert.strictEqual(b.success, true);
     assert.ok(b.data && b.data.nameEn);
     assert.strictEqual(fs.existsSync(LAST_RESULT), false);
+  });
+
+  it('carries bilingual result fields into the certificate template across table layouts', async () => {
+    mockResultHtml = RESULT_SUCCESS.replace('</table>', [
+      '<tr><th>মাতার নাম</th><td>পরীক্ষা মাতা</td><th>Mother’s Name</th><td>TEST MOTHER</td></tr>',
+      '<tr><td>পরীক্ষা পিতা</td><th>Father&apos;s Name</th><td>TEST FATHER</td></tr>',
+      '<tr><th>Mother’s Nationality</th><th>Father’s Nationality</th></tr>',
+      '<tr><td>BANGLADESHI</td><td>BANGLADESHI</td></tr>',
+      '<tr><th>Place of Birth</th><td>DHAKA</td></tr>',
+      '<tr><th>স্থায়ী ঠিকানা</th><td>ঢাকা</td><th>Permanent Address</th><td>DHAKA</td></tr>',
+      '</table>',
+    ].join(''));
+    const response = await doVerify(await newSession());
+    const { success, data } = await response.json();
+    assert.strictEqual(success, true);
+    const fields = toTemplateFields(data);
+    assert.strictEqual(fields.motherBn, 'পরীক্ষা মাতা');
+    assert.strictEqual(fields.motherEn, 'Test Mother');
+    assert.strictEqual(fields.fatherBn, 'পরীক্ষা পিতা');
+    assert.strictEqual(fields.fatherEn, 'Test Father');
+    assert.strictEqual(fields.motherNatEn, 'Bangladeshi');
+    assert.strictEqual(fields.fatherNatEn, 'Bangladeshi');
+    assert.strictEqual(fields.pobEn, 'Dhaka, Bangladesh');
+    assert.ok(!fields.pobBn);
+    assert.strictEqual(fields.permBn, 'ঢাকা');
+    assert.strictEqual(fields.permEn, 'Dhaka');
   });
 
   it('failed verify (parse failure) leaves no last-result.html on disk', async () => {
