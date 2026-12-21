@@ -48,6 +48,37 @@ async function resolveSubmitRef(query, userId, baseRef) {
   throw new Error('SUBMIT_REF_EXHAUSTED');
 }
 
+// HELD-CHARGE READ (2026-12-22): the submit charge is taken BEFORE the
+// portal submit, so a filing that never reached a proven outcome (a
+// code-send 400 afterwards, a view change mid-charge, a lost session)
+// leaves real money held on that draft — reused by its next submit,
+// never charged again, but invisible until now, which read as "টাকা
+// কাটল, কাজ হলো না". This is the SERVER truth for one draft payment,
+// read-only: the current generation ref (a refunded payment is spent,
+// so resolveSubmitRef already points past it and a refunded draft is
+// NOT held), priced from that ref's own approved ledger rows (balance
+// + :svc, exactly like the order pricing), and 0 once that payment
+// completed a filing. No charge, no refund, no row is written here —
+// a preparation/code-send failure still never auto-refunds; only the
+// engine-signed final-submit proof does (refundFailedFilingOrder).
+async function heldSubmitCharge(query, userId, baseRef) {
+  const ref = await resolveSubmitRef(query, userId, baseRef);
+  const done = await query(
+    `SELECT 1 FROM orders
+      WHERE user_id = $1 AND data->>'charge_ref' = $2
+        AND status IN ('completed', 'delivered') LIMIT 1`,
+    [userId, ref]
+  );
+  if (done.rows.length) return 0;
+  const led = await query(
+    `SELECT trxid, amount FROM transactions
+      WHERE user_id = $1 AND trxid IN ($2, $3) AND status = 'approved'`,
+    [userId, ref, ref + ':svc']
+  );
+  const total = led.rows.reduce((s, x) => s + Math.abs(Number(x.amount) || 0), 0);
+  return Math.round(total * 100) / 100;
+}
+
 function orderData(order) {
   try {
     return (typeof order.data === 'string' ? JSON.parse(order.data) : order.data) || {};
@@ -120,4 +151,4 @@ async function refundFailedFilingOrder(client, { orderId, userId, ref }) {
   };
 }
 
-module.exports = { resolveSubmitRef, refundFailedFilingOrder };
+module.exports = { resolveSubmitRef, refundFailedFilingOrder, heldSubmitCharge };

@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const { signApplication, signFilingFailure } = require('../../../../shared/bdrisApplicationProof');
-const { scrubLogText } = require('../core/logScrub');
+const { scrubLogText, scrubLogReason } = require('../core/logScrub');
 
 // ═══════════════════════════════════════════════════════════════
 // Charge receipt verification — copied faithfully from v1
@@ -3857,7 +3857,14 @@ class StepHandler {
                 } finally {
                   net.detach();
                 }
-                console.log('OTP-SEND-NET:', scrubLogText(JSON.stringify(net.seen)));
+                // Structured, scrubbed FIELD BY FIELD as text
+                // (2026-12-22): scrubLogText(JSON.stringify(...))
+                // masked every quoted segment, so the site's own
+                // 400 sentence the user saw on screen reached the
+                // journal as '•••'. JSON is built only AFTER each
+                // text field is scrubbed — wording survives,
+                // numbers/identifiers do not.
+                console.log('OTP-SEND-NET:', JSON.stringify(this._otpSendNetLogEntries(net.seen)));
                 if (ev.ok) {
                   otpSent = true;
                   if (ev.note) console.log('OTP-SITE-MSG:', scrubLogText(ev.note));
@@ -3939,6 +3946,23 @@ class StepHandler {
    * site's reason only in the response body — status alone cannot name
    * it — so the tap now keeps that message for non-2xx responses.
    */
+  // OTP-SEND-NET journal entries: status, path (query/hash dropped
+  // again here, though the tap never records them) and — non-2xx
+  // only, as captured — the site's message scrubbed as TEXT via
+  // scrubLogReason, so its Bengali/English wording survives while
+  // codes, phones, BRNs, emails and long identifiers do not.
+  // Nothing else from a response is ever carried into the log.
+  _otpSendNetLogEntries(seen) {
+    return (Array.isArray(seen) ? seen : []).map((r) => {
+      const entry = {
+        path: scrubLogReason(String((r && r.path) || '').split(/[?#]/)[0], 120),
+        status: Number.isFinite(Number(r && r.status)) ? Number(r.status) : null,
+      };
+      if (r && r.msg) entry.msg = scrubLogReason(r.msg, 200);
+      return entry;
+    });
+  }
+
   _tapOtpSendNet() {
     const seen = [];
     const tap = async (res) => {
@@ -4356,11 +4380,89 @@ class StepHandler {
     };
   }
 
+  // S4OTP-OUTCOME (2026-12-22): the final submit used to be
+  // journal-invisible — progress() is socket-only, so a live
+  // SUBMIT_S4_OTP that failed in ~18s left NO lines between EMIT
+  // and ACK, and its real reason had to be dug out of the DB.
+  // Prep already had S4PREP-OUTCOME; this is the same discipline
+  // for the final submit: exactly ONE outcome line per call, on
+  // every exit (success, definitive, unknown, early gates and
+  // exception alike), from a finally behind a guard flag. The
+  // per-call trace (never instance state, so concurrent calls
+  // cannot cross) carries only flags the inner submit sets as
+  // they happen; the reason is scrubbed as TEXT, and the exact
+  // code / charge token / phone this call carried are redacted
+  // first, so no OTP, BRN or token can reach the journal even
+  // inside an exception message. Phone last-4 only, as in prep.
+  // Logging can never change the outcome: a log failure is
+  // swallowed, the result and any exception pass through exact.
   async submitS4(data = {}) {
+    const startedAt = Date.now();
+    const trace = {
+      exit: null, clicked: false, submitClicks: 0, clickOk: null,
+      confirmSeen: false, confirmClicked: false,
+      freshError: false, freshErrorCount: 0, sawSuccess: false,
+    };
+    let result = null;
+    let thrown = null;
+    let logged = false;
+    try {
+      result = await this._submitS4Once(data, trace);
+      return result;
+    } catch (e) {
+      thrown = e;
+      trace.exit = 'EXCEPTION';
+      throw e;
+    } finally {
+      if (!logged) {
+        logged = true;
+        try {
+          const failed0 = (result && Array.isArray(result.failed) && result.failed[0]) || null;
+          const safeCode = (v) => (/^[A-Z][A-Z0-9_]*$/.test(String(v || '')) ? String(v) : null);
+          let reason = thrown
+            ? String((thrown && thrown.message) || thrown || '')
+            : String((failed0 && failed0.reason) || (result && result.message) || '');
+          // Exact values this call carried, out before any scrub:
+          // the code (ASCII + Bengali rendering), the charge
+          // token, the full phone digits.
+          const otpDigits = String(data.otp || '').replace(/\D/g, '');
+          const phoneDigits = bnToArab(String(data.phone
+            || (data.s4prep && data.s4prep.phone)
+            || (this.contact && this.contact.phone) || '')).replace(/\D/g, '');
+          const exact = [String(data._chargeToken || ''),
+            otpDigits.length >= 4 ? otpDigits : '',
+            otpDigits.length >= 4 ? otpDigits.replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]) : '',
+            phoneDigits.length >= 7 ? phoneDigits : ''].filter(Boolean);
+          for (const v of exact) reason = reason.split(v).join('•••');
+          console.log('S4OTP-OUTCOME:', JSON.stringify({
+            exit: safeCode(trace.exit)
+              || safeCode(result && result.code)
+              || (result && result.ok ? 'SUCCESS' : 'RETURNED_FAILURE'),
+            ok: !!(result && result.ok),
+            code: safeCode((result && result.code) || (failed0 && failed0.code)),
+            definitive: !!(result && result.filingFailed),
+            unknown: !!(result && result.submitUnknown),
+            clicked: trace.clicked, submitClicks: trace.submitClicks,
+            clickOk: trace.clickOk,
+            confirmSeen: trace.confirmSeen, confirmClicked: trace.confirmClicked,
+            freshError: trace.freshError, freshErrorCount: trace.freshErrorCount,
+            sawSuccess: trace.sawSuccess,
+            durationMs: Date.now() - startedAt,
+            phoneTail: phoneDigits.length >= 7 ? phoneDigits.slice(-4) : '',
+            failedField: failed0 && failed0.field ? scrubLogReason(failed0.field, 60) : null,
+            reason: scrubLogReason(reason, 300),
+          }));
+        } catch { /* journal only — never the filing */ }
+      }
+    }
+  }
+
+  async _submitS4Once(data = {}, trace = {}) {
     if (!this.page) {
       this.progress('❌ সংযোগ নেই — আবার চেষ্টা করুন।');
       // Proven pre-click: no page, nothing sent. Refundable only when
       // the charge token itself verifies (the gate below never ran).
+      trace.exit = 'NO_PAGE';
       const noPage = { ok: false, message: '❌ সংযোগ নেই — আবার চেষ্টা করুন।' };
       return verifyChargeToken(data._chargeToken, this.userId, 'submit', getJwtSecret())
         ? definitiveSubmitFailure(data._chargeToken, this.userId, noPage) : noPage;
@@ -4378,6 +4480,7 @@ class StepHandler {
     // secret, so dropping the guard is the whole change here.
     const secret = getJwtSecret();
     if (!verifyChargeToken(data._chargeToken, this.userId, 'submit', secret)) {
+      trace.exit = 'CHARGE_TOKEN_UNVERIFIED';
       this.progress('❌ পেমেন্ট যাচাই হয়নি — পেজ রিফ্রেশ করে আবার চেষ্টা করুন।');
       return {
         ok: false, blocked: true,
@@ -4386,6 +4489,7 @@ class StepHandler {
       };
     }
     if (isSubmitTokenConsumed(data._chargeToken)) {
+      trace.exit = 'CHARGE_TOKEN_CONSUMED';
       this.progress('❌ এই পেমেন্টটি আর ব্যবহার করা যাবে না (জমা হয়েছে, অথবা ব্যর্থ হয়ে টাকা ফেরত গেছে) — নতুন করে চার্জ করে আবার চেষ্টা করুন।');
       return {
         ok: false, blocked: true,
@@ -4408,6 +4512,7 @@ class StepHandler {
     // message. An OTP is exactly 6 digits — anything else is a
     // wrong user input and fails here, clearly, before any submit.
     if (otp.length !== 6) {
+      trace.exit = 'OTP_LENGTH_INVALID';
       this.progress('❌ কোডটি ৬ ডিজিটের — মোবাইলে আসা পুরো কোডটি লিখুন।');
       return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, message: '❌ কোডটি ৬ ডিজিটের — মোবাইলে আসা পুরো কোডটি লিখুন।' });
     }
@@ -4428,11 +4533,13 @@ class StepHandler {
     // BRN-free filing, cannot pass the site's parent gate.
     const otpStep = await this._ensureOtpStep(otpSels);
     if (!otpStep.ok) {
+      trace.exit = 'BOT_PAGE_NOT_ON_OTP_STEP';
       this.progress(otpStep.message);
       return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, code: 'BOT_PAGE_NOT_ON_OTP_STEP', message: otpStep.message, pageState: otpStep.pageState });
     }
     const r = await this._typeInto(otpSels, otp, 'OTP কোড', { required: true, typeCharByChar: true });
     if (!r.ok) {
+      trace.exit = 'OTP_FIELD_MISSING';
       this.progress('❌ কোডের ঘর পাওয়া যায়নি — আবার চেষ্টা করুন।');
       return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, message: '❌ কোডের ঘর পাওয়া যায়নি — আবার চেষ্টা করুন।' });
     }
@@ -4441,6 +4548,7 @@ class StepHandler {
     // user's code. One bounded retype inside the helper.
     const otpExact = await this._ensureExactOtp(otp, otpSels);
     if (!otpExact.ok) {
+      trace.exit = 'OTP_READBACK_MISMATCH';
       this.progress('❌ ' + otpExact.reason);
       return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, code: 'OTP_READBACK_MISMATCH', message: '❌ ' + otpExact.reason, failed: [{ field: 'OTP কোড', reason: otpExact.reason }] });
     }
@@ -4448,6 +4556,7 @@ class StepHandler {
       'button:has-text("সাবমিট")', 'button[type="submit"]',
     ], 12000);
     if (!btn) {
+      trace.exit = 'SUBMIT_BUTTON_MISSING';
       this.progress('❌ জমা দেওয়ার বাটন পাওয়া যায়নি — আবার চেষ্টা করুন।');
       return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, message: '❌ জমা দেওয়ার বাটন পাওয়া যায়নি — আবার চেষ্টা করুন।' });
     }
@@ -4492,7 +4601,10 @@ class StepHandler {
       post.errs = (post.errs || []).filter((t) => !isSubmitConfirmWarning(t));
       post.freshErrs = post.errs.filter((t) => !(preErrs || []).includes(t));
       for (const t of post.errs) {
-        if (baselineErrs && !baselineErrs.includes(t) && !freshAccumulated.includes(t)) freshAccumulated.push(t);
+        if (baselineErrs && !baselineErrs.includes(t) && !freshAccumulated.includes(t)) {
+          freshAccumulated.push(t);
+          trace.freshError = true; trace.freshErrorCount = freshAccumulated.length;
+        }
       }
       // Fresh success only: a banner identical to the pre-click one
       // is stale; a real acceptance that reuses the same generic
@@ -4511,7 +4623,7 @@ class StepHandler {
       if (post.succ || confirmClicked) return post;
       const warn = await this._detectSubmitConfirm();
       if (!warn) return post;
-      confirmSeen = true;
+      confirmSeen = true; trace.confirmSeen = true;
       if (!confirmNoteShown) {
         confirmNoteShown = true;
         this.progress('⚠ সাবমিটের আগে নিশ্চিতকরণ চাইছে — সাইটের নিশ্চিত বাটনে চাপ দেওয়া হচ্ছে…');
@@ -4524,7 +4636,7 @@ class StepHandler {
         }
         return post;
       }
-      confirmClicked = true;
+      confirmClicked = true; trace.confirmClicked = true;
       if (waitAfterMs) await this.page.waitForTimeout(waitAfterMs);
       const after = cleanPost(await this._probeSubmitPost(), preErrs);
       if (after.succ) this.progress('✔ নিশ্চিতকরণের পর সাবমিট গৃহীত হয়েছে');
@@ -4550,7 +4662,9 @@ class StepHandler {
         baselineSucc = pre.succTexts || [];
         baselineAck = await this._readLabelledAck();
       }
-      await this._robustClick(btn, withCinno ? 'চূড়ান্ত সাবমিট' : 'চূড়ান্ত সাবমিট (cinno-বাদ)', 8000);
+      trace.clicked = true; trace.submitClicks = (trace.submitClicks || 0) + 1;
+      const _clickOk = await this._robustClick(btn, withCinno ? 'চূড়ান্ত সাবমিট' : 'চূড়ান্ত সাবমিট (cinno-বাদ)', 8000);
+      trace.clickOk = typeof _clickOk === 'boolean' ? _clickOk : null;
       await this.page.waitForTimeout(2400);
       return maybeConfirm(cleanPost(await this._probeSubmitPost(), preErrs), preErrs, 2400);
     };
@@ -4636,6 +4750,7 @@ class StepHandler {
     let ackText = '';
     let freshAckNum = '';
     let sawSuccess = !!post.succ;
+    trace.sawSuccess = sawSuccess;
     {
       let deadline = Date.now() + 50000;
       let polls = 0;
@@ -4660,9 +4775,9 @@ class StepHandler {
           deadline = Math.max(deadline, Date.now() + 25000);
           maxPolls += 42;
         }
-        if (post.succ) { sawSuccess = true; break; }
+        if (post.succ) { sawSuccess = true; trace.sawSuccess = true; break; }
         const labelled = await readFreshAck();
-        if (labelled) { sawSuccess = true; freshAckNum = labelled; ackText = 'আবেদন নম্বর: ' + labelled; break; }
+        if (labelled) { sawSuccess = true; trace.sawSuccess = true; freshAckNum = labelled; ackText = 'আবেদন নম্বর: ' + labelled; break; }
         if ((errAtStart || freshAccumulated.length > accumulatedAtStart) && ++freshErrPolls >= 5) break;
         if (polls % 16 === 0) this.progress('⏳ সাইটের উত্তর এখনো আসেনি — অপেক্ষা করা হচ্ছে, আবার চাপবেন না…');
       }
@@ -4737,6 +4852,7 @@ class StepHandler {
           // it stays unproven — recorded, held, never refunded.
           const proven = !!(submitBlockReason || freshAccumulated.length
             || (confirmSeen && !confirmClicked));
+          trace.exit = proven ? 'DEFINITIVE_FAILURE' : 'UNPROVEN_FAILURE';
           return proven ? definitiveSubmitFailure(data._chargeToken, this.userId, rejected) : rejected;
         }
       }
@@ -4744,6 +4860,7 @@ class StepHandler {
         ? 'সাইট সাফল্যের বার্তা দেখিয়েছে কিন্তু আবেদন নম্বর পাওয়া যায়নি — নম্বর ছাড়া জমা নিশ্চিত বলা যায় না। ' + SUBMIT_UNKNOWN_BN
         : SUBMIT_UNKNOWN_BN;
       this.progress('⚠️ ' + why);
+      trace.exit = 'SUBMIT_OUTCOME_UNKNOWN';
       return {
         ok: false, code: 'SUBMIT_OUTCOME_UNKNOWN', submitUnknown: true,
         message: '⚠️ ' + why,
@@ -4838,6 +4955,7 @@ class StepHandler {
       });
     }
 
+    trace.exit = 'SUCCESS'; trace.sawSuccess = true;
     return {
       ok: true, completed: true, step: 7, blocked: false,
       message: '🎉 BDRIS আবেদন সফলভাবে জমা হয়েছে!',

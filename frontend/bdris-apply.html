@@ -2674,6 +2674,44 @@ function renderStatusResult(d) {
 }
 
 /* ═══════════ drafts view ═══════════ */
+/* HELD CHARGE (2026-12-22): the submit charge is taken before the
+   portal submit, so a draft whose filing never reached a proven
+   outcome carries real held money — its next submit reuses that
+   payment (server DUPLICATE, charged 0), but nothing said so, and
+   the customer read it as money gone. The amount shown is ONLY the
+   server's read-only ledger answer for that draft's own charge key
+   (/charge/held — no charge on read, owner-scoped, a refunded or
+   completed payment is not held); a failed read leaves the line
+   blank rather than guessing an amount. */
+function draftSubmitKeyFor(id) {
+  if (!id) return '';
+  if (id === S.draftId && S._submitKey) return S._submitKey;
+  try { const k = localStorage.getItem('bdris_submit_key_for_' + id); if (k) return k; } catch (e) {}
+  return 'draft-' + id + '-submit';
+}
+function heldChargeText(amount) {
+  const n = Number(amount);
+  return n > 0 ? 'এই খসড়ায় ৳' + n + ' ধরা আছে — পরের জমায় আবার কাটবে না' : '';
+}
+async function paintHeldCharges(root) {
+  try {
+    const slots = Array.from((root || document).querySelectorAll('[data-held-draft]'));
+    const byKey = new Map();
+    slots.forEach(el => { const k = draftSubmitKeyFor(el.dataset.heldDraft); if (k) byKey.set(k, el); });
+    if (!byKey.size) return;
+    const r = await fetch('/api/bdris-apply/charge/held', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + curAccessToken(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idempotency_keys: Array.from(byKey.keys()).slice(0, 50) })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !Array.isArray(d.held)) return;
+    d.held.forEach(h => {
+      const el = byKey.get(h.key);
+      if (el && el.isConnected) el.textContent = heldChargeText(h.amount);
+    });
+  } catch (e) { /* no server answer = no amount claimed */ }
+}
 async function renderDrafts() {
   S._loadingDraft = null;
   setView('drafts'); renderStepper(-1); hideFail();
@@ -2708,9 +2746,11 @@ async function renderDrafts() {
     return ''; };
   l.innerHTML = list.map(d => '<div class="draft-card"><div class="di">📝</div>' +
     '<div><div class="dt">' + esc(d.name || 'নাম দেওয়া হয়নি') + '</div>' +
-    '<div class="ds">জন্ম তারিখ: ' + esc(d.dob || '—') + ' • সংরক্ষিত: ' + esc(fmtTime(d.savedAt)) + stepTxt(d) + '</div></div>' +
+    '<div class="ds">জন্ম তারিখ: ' + esc(d.dob || '—') + ' • সংরক্ষিত: ' + esc(fmtTime(d.savedAt)) + stepTxt(d) + '</div>' +
+    '<div class="ds" data-held-draft="' + esc(d.draftId) + '"></div></div>' +
     '<div class="da"><button class="btn small" data-open="' + esc(d.draftId) + '">▶ চালিয়ে যান</button>' +
     '<button class="btn danger small" data-del="' + esc(d.draftId) + '">মুছুন</button></div></div>').join('');
+  paintHeldCharges(l); // server truth, painted in place — the list never waits on it
   l.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openDraft(b.dataset.open));
   l.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
     // DRAFTS/AUTH (A10): the old handler reported success
@@ -2782,10 +2822,12 @@ function renderResume() {
       '<div class="dt">' + esc(nm) + '</div>' +
       '<div class="ds">ধাপে ধাপে • জন্ম তারিখ: ' + esc(s1.dob || '—') + '</div>' +
       '<div class="ds">' + esc(docsTxt) + '</div>' +
+      '<div class="ds" data-held-draft="' + esc(S.draftId || '') + '"></div>' +
     '</div></div>' +
     (submitUnknownPending() ? '<p class="hint mt14" id="submitUnknownLine">⚠️ <b>আগের জমার ফল জানা যায়নি</b> — ' + esc(submitUnknownPending().reason || '') + ' আবার জমা দেওয়ার আগে “আবেদনের অবস্থা” যাচাই করুন; অন্ধভাবে আবার জমা দিলে ডুপ্লিকেট আবেদন হতে পারে।</p>' : '') +
     '<p class="hint mt14">সংরক্ষিত তথ্য দিয়ে ধাপে ধাপে আবেদন চালিয়ে যান।</p>'
   );
+  paintHeldCharges(document);
   setBtns([
     { html: '▶ চালিয়ে যান', fn: () => resumeGo() },
     { html: '🗑️ খসড়া মুছুন', cls: 'danger', fn: () => {
@@ -3449,10 +3491,47 @@ setInterval(() => { try { guardOpBusy(); } catch (e) {} }, 30000);
    so a stale return button can see the mismatch and send for
    real instead of certifying the new number itself. */
 function otpProofPhone() { return (S._otpSessionLive && S._sentPhone) ? String(S._sentPhone) : ''; }
-function recordOtpProof(phone) {
+function recordOtpProof(phone, replayed) {
   const ph = String(phone || '');
   if (!ph) return false;
-  S._otpSessionLive = true; S._sentPhone = ph;
+  // SENT-AT (2026-12-22): the proof carries WHEN the proven send
+  // landed and WHICH filing it belongs to, so a re-press minutes
+  // later can return to the live code instead of blindly re-sending
+  // into the site's 400 (live: code sent, final submit failed, then
+  // every fresh code press 400ed with no bridge). A replayed cached
+  // 'sent' is NOT a fresh SMS, so it never re-stamps: the original
+  // sent-at stands, and with none on record the time stays honestly
+  // unknown (0 — the sent-at bridge below simply does not apply).
+  const sameProof = S._sentPhone === ph && S._sentForm === S.d;
+  if (!replayed) { S._otpSentAt = Date.now(); S._otpResendArmedAt = 0; }
+  else if (!sameProof) { S._otpSentAt = 0; S._otpResendArmedAt = 0; }
+  S._otpSessionLive = true; S._sentPhone = ph; S._sentForm = S.d;
+  return true;
+}
+/* SENT-AT BRIDGE (2026-12-22): no code-validity constant exists on
+   this page or in the engine, so the window is deliberately
+   conservative — five minutes from the PROVEN send. Inside it, a
+   re-send press for the SAME filing and SAME number first returns
+   to code entry with the code that already arrived; only an
+   explicit SECOND press sends again, so a deliberate re-send is
+   never blocked, only never blind. Outside the window (or a changed
+   number / different filing / unknown sent-at) every press sends
+   exactly as before, and the reactive "মেয়াদ শেষ হয়নি" bridge
+   still decides on the site's own wording — its regex is not
+   widened from guesses. The code view opens here only on the
+   already-proven send, never on a hope. */
+const OTP_SENT_AT_WINDOW_MS = 5 * 60 * 1000;
+function freshOtpProof() {
+  const proof = otpProofPhone();
+  return !!proof && proof === S.d.phone && S._sentForm === S.d
+    && !!S._otpSentAt && (Date.now() - S._otpSentAt) < OTP_SENT_AT_WINDOW_MS;
+}
+function holdFreshOtpResend(returnToCode) {
+  if (!freshOtpProof()) return false;
+  if (S._otpResendArmedAt === S._otpSentAt) { S._otpResendArmedAt = 0; return false; } // explicit second press: send for real
+  S._otpResendArmedAt = S._otpSentAt;
+  if (typeof returnToCode === 'function') returnToCode();
+  note('📲 কিছুক্ষণ আগেই এই নম্বরে কোড গেছে — আগের কোডটাই বসান। কোড না এলে বা কাজ না করলে আবার “আবার কোড পাঠান” চাপুন, নতুন করে পাঠানো হবে।', 'ok');
   return true;
 }
 function inFlightPrepPhone() {
@@ -3540,7 +3619,14 @@ function emitStep(op, payload, onAckExtra) {
   // second SMS or submit behind it. Returns true so callers do
   // not unlock the buttons the running op still holds. Other ops
   // keep the queue (an edited step re-sent mid-op must still go).
-  if ((op === 'SUBMIT_S4_PREP' || op === 'SUBMIT_S4_OTP') && S._waitingAck === op) return true;
+  if ((op === 'SUBMIT_S4_PREP' || op === 'SUBMIT_S4_OTP') && S._waitingAck === op) {
+    // MONEY (2026-12-22): joining the running op enqueues nothing —
+    // that used to be a silent exit, indistinguishable in the journal
+    // from a press that never happened (and, for a submit, from one
+    // whose charge had just been taken). Trace it, behavior unchanged.
+    traceQ('OP_LOCK_JOIN', op, { blocked: true, q: (S._opQ || []).length });
+    return true;
+  }
   if (op === 'SUBMIT_S4_PREP') {
     clearTypedOtp(); // new send: no older typed/held code survives it
     S._heldPrep = null;
@@ -5500,7 +5586,7 @@ function directSendAck(r, payloadPhone) {
     // code) — it falls through to the no-proof failure below,
     // never to a "sent" claim.
     S._directOtp = true;
-    recordOtpProof(payloadPhone); // proof = the POSTed number, not the field now
+    recordOtpProof(payloadPhone, r.replayed === true); // proof = the POSTed number, not the field now; a replay keeps its original sent-at
     autoSaveDraft(6);
     if (otpProofPhone() !== S.d.phone) {
       note('⚠️ কোড ' + otpProofPhone().slice(-4) + '-এ শেষ হওয়া নম্বরে গেছে — ঘরের নম্বর বদলে গেছে, বর্তমান নম্বরে আবার কোড পাঠান', 'warn');
@@ -5576,6 +5662,12 @@ async function directSubmit(otp, alreadyVerified) {
   }
   const tok = await getTok();
   if (S.d !== filing || S.view !== 'flow' || S.otpStage !== 'submitting') {
+    // MONEY (2026-12-22): the charge may already be taken here — a
+    // silent return left the journal with a debit and no submit and
+    // no reason. The money stays held on that draft (next submit
+    // reuses it, draft list now shows it); this trace names the exit.
+    if (tok) traceQ('CHARGE_ABANDONED', 'SUBMIT_S4_OTP',
+      { blocked: true, dropped: [S.d !== filing ? 'direct-filing-changed' : S.view !== 'flow' ? 'direct-view-changed' : 'direct-stage-changed'] });
     clearInterval(progressTimer);
     if (S._submitProgressTimer === progressTimer) S._submitProgressTimer = null;
     return;
@@ -5712,6 +5804,11 @@ function sendOtp() {
   if (!/^01\d{9}$/.test(S.d.phone)) { bad.push('মোবাইল নম্বর (১১ ডিজিট, 01 দিয়ে শুরু)'); const e = $('c_phone'); if (e) e.classList.add('bad'); }
   if (S.d.email && !/^\S+@\S+\.\S+$/.test(S.d.email)) { bad.push('ইমেইল ঠিক নেই'); const e = $('c_email'); if (e) e.classList.add('bad'); }
   if (bad.length) { showFail(bad); note('⚠️ যোগাযোগের তথ্য ঠিক করুন', 'warn'); return; }
+  // SENT-AT: a code proven sent to this same number moments ago is
+  // still the code to type — return to code entry first instead of
+  // re-sending into a 400; the code view's own re-send button is
+  // the explicit second press.
+  if (holdFreshOtpResend(() => renderOtpCode(true))) return;
   hideFail();
   if (S.draftId) saveDraft(6, () => {});
   // DIRECT-PATH WIRING (2026-10-28): server-gated direct send —
@@ -5811,6 +5908,14 @@ function renderOtpCode(sent) {
         if (emitStep('SUBMIT_S4_OTP', { otp: otp, _submitSource: 'user-press' }) === false) { S.otpStage = 'code'; busy(false); }
       } },
     { html: '📲 আবার কোড পাঠান', cls: 'ghost', fn: () => {
+        // SENT-AT: first press inside the window keeps this live
+        // view (typed boxes intact) and points at the code that
+        // already arrived; a second press sends for real.
+        if (holdFreshOtpResend(() => {
+          const h = document.getElementById('otpSentHint');
+          if (h) h.innerHTML = esc('কিছুক্ষণ আগেই এই নম্বরে কোড গেছে — আগের কোডটাই বসান।') + ' <b>কোড কারও সাথে শেয়ার করবেন না।</b>';
+          if (boxes[0]) boxes[0].focus();
+        })) return;
         // DIRECT-PATH WIRING (2026-10-28): a direct OTP view
         // re-sends through the HTTP send phase (truthful display:
         // the hint flips to 'sent' only on server proof, and typed
@@ -6048,6 +6153,15 @@ function showPvOtp(previousCode) {
     if (S.otpStage !== 'code') return;
     syncContactFromDom();
     if (!/^01\d{9}$/.test(S.d.phone || '')) { note('⚠️ সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (01XXXXXXXXX) — কোড পাঠানো হয়নি', 'warn'); return; }
+    // SENT-AT: same filing, same number, code just proven sent —
+    // first press stays on this code entry; a changed number never
+    // matches the proof, so it always sends, and so does a second
+    // explicit press.
+    if (holdFreshOtpResend(() => {
+      const m = $('pvOtpMessage');
+      if (m) m.textContent = 'নম্বরে কিছুক্ষণ আগেই কোড গেছে — আগের কোডটাই বসান।';
+      if (boxes[0]) boxes[0].focus();
+    })) return;
     if (S._passedOps) delete S._passedOps.SUBMIT_S4_PREP;
     hideFail(); hideBanner();
     busy(true, message);
@@ -8211,19 +8325,51 @@ $('logoutBtn').onclick = async () => {
   // it. Idempotency keys + server DUPLICATE handling mean exposing
   // it cannot double-charge.
   window.charge = charge;
+  /* MONEY (2026-12-22): check BEFORE charging what used to be
+     checked only after — every real submit caller (code view,
+     preview, direct fallback) is on the flow view with otpStage
+     'submitting' for the SAME filing, so anything else is a press
+     the flow has already moved on from and must not take money.
+     The op-lock is checked too: a submit already awaiting its ack
+     enqueues nothing in emitStep, so charging for it bought a
+     submit that never went. What can still change DURING the charge
+     fetch is traced by name (CLIENT_TRACE, event + reason code
+     only) instead of returning silently — the held money stays on
+     that draft and its next submit reuses it. */
+  function chargeTrace(ev, reason) {
+    try { if (typeof traceQ === 'function') traceQ(ev, 'SUBMIT_S4_OTP', { blocked: true, dropped: [reason] }); } catch (e) {}
+  }
+  function submitNotChargeable(filing) {
+    if (S.d !== filing) return 'filing-changed';
+    if (S.view !== 'flow') return 'view-not-flow';
+    if (S.otpStage !== 'submitting') return 'stage-not-submitting';
+    return '';
+  }
   function wrapEmitStep() {
     if (typeof emitStep !== 'function') { setTimeout(wrapEmitStep, 500); return; }
     var orig = emitStep;
     window.emitStep = async function (op, payload, onAckExtra) {
       if (op === 'SUBMIT_S4_OTP') {
-        if (typeof flushPendingFailure === 'function') await flushPendingFailure(); // refund lands before a fresh charge
         var filing = S.d;
-        var stage = S.otpStage;
-        var view = S.view;
+        if (typeof flushPendingFailure === 'function') await flushPendingFailure(); // refund lands before a fresh charge
+        // MONEY: op-lock / stage / view / filing BEFORE any charge.
+        // Joining the running submit returns true (it owns the page
+        // and the buttons); a flow that moved on charges nothing.
+        if (S._waitingAck === op) { chargeTrace('OP_LOCK_JOIN', 'before-charge'); return true; }
+        var block = submitNotChargeable(filing);
+        if (block) { chargeTrace('CHARGE_SKIPPED', block); return false; }
         var tok = cachedSubmitToken();
         if (!tok) {
           tok = await charge('submit', submitChargeKey());
-          if (S.d !== filing || S.otpStage !== stage || S.view !== view) return false;
+          // Same filing: cache the paid token even if the view moved
+          // on mid-fetch, so the retry reuses this payment at once.
+          if (tok && S.d === filing) {
+            S._submitTok = tok; S._submitTokAt = Date.now();
+            try { if (S.draftId) localStorage.setItem('bdris_submit_key_for_' + S.draftId, submitChargeKey()); } catch (e) {}
+          }
+          block = submitNotChargeable(filing);
+          if (block) { if (tok) chargeTrace('CHARGE_ABANDONED', block); return false; }
+          if (tok && S._waitingAck === op) { chargeTrace('CHARGE_ABANDONED', 'op-lock'); return true; }
           // Debug-2 (2026-10-26): this wrapper is async, so callers'
           // `emitStep(...) === false` checks can NEVER see this
           // false (they get a Promise) — before this fix a failed
@@ -8233,8 +8379,6 @@ $('logoutBtn').onclick = async () => {
           // the buttons and put the OTP screen back to 'code' so
           // the user can retry immediately (charge() already noted).
           if (!tok) { busy(false); if (S.otpStage === 'submitting') S.otpStage = 'code'; return false; }
-          S._submitTok = tok; S._submitTokAt = Date.now();
-          try { if (S.draftId) localStorage.setItem('bdris_submit_key_for_' + S.draftId, submitChargeKey()); } catch (e) {}
         }
         payload = Object.assign({}, payload, { _chargeToken: tok });
       }
@@ -8273,12 +8417,18 @@ $('logoutBtn').onclick = async () => {
   // so the direct submit caller can attach _chargeToken to its
   // ENGINE_COMMAND params; the engine gate verifies it server-side.
   window.abcDirectSubmitToken = async function () {
-    if (typeof flushPendingFailure === 'function') await flushPendingFailure();
     var filing = S.d;
+    if (typeof flushPendingFailure === 'function') await flushPendingFailure();
+    // MONEY: same before-charge check as the bot submit — directSubmit
+    // sets flow + 'submitting' before calling this, so anything else
+    // is a flow that moved on and charges nothing.
+    var block = submitNotChargeable(filing);
+    if (block) { chargeTrace('CHARGE_SKIPPED', 'direct-' + block); return null; }
     var tok = cachedSubmitToken();
     if (tok) return tok;
     tok = await charge('submit', submitChargeKey());
-    if (!tok || S.d !== filing) return null;
+    if (!tok) return null;
+    if (S.d !== filing) { chargeTrace('CHARGE_ABANDONED', 'direct-filing-changed'); return null; }
     S._submitTok = tok; S._submitTokAt = Date.now();
     try { if (S.draftId) localStorage.setItem('bdris_submit_key_for_' + S.draftId, submitChargeKey()); } catch (e) {}
     return tok;
