@@ -94,7 +94,45 @@
       sync();
     }
   }
-  form.addEventListener('input', () => {
+  // Import a single, explicitly labelled cell record from the user's own device.
+  function parseTower(text) {
+    const fields = {};
+    const aliases = { MCC: 'mcc', MNC: 'mnc', LAC: 'lac', TAC: 'lac', 'LAC/TAC': 'lac', CID: 'cid', CI: 'cid', ECI: 'cid', 'CELL ID': 'cid', RADIO: 'radio', NETWORK: 'radio' };
+    for (const line of text.trim().split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const match = /^\s*([a-z /]+)\s*[:=]\s*(.+?)\s*$/i.exec(line);
+      if (!match) return null;
+      const field = aliases[match[1].trim().toUpperCase().replace(/\s*\/\s*/g, '/')];
+      if (!field || Object.hasOwn(fields, field)) return null;
+      fields[field] = match[2];
+    }
+    const radioNames = { GSM: 'gsm', '2G': 'gsm', UMTS: 'umts', WCDMA: 'umts', '3G': 'umts', LTE: 'lte', '4G': 'lte', CDMA: 'cdma' };
+    const mnc = /^\d{1,2}$/.test(fields.mnc || '') ? fields.mnc.padStart(2, '0') : '';
+    const radio = radioNames[fields.radio?.toUpperCase()];
+    if (fields.mcc !== '470' || !['01', '02', '03', '04', '07'].includes(mnc)
+        || !radio || !/^\d{1,5}$/.test(fields.lac || '') || Number(fields.lac) > 65535
+        || !/^\d{1,10}$/.test(fields.cid || '') || Number(fields.cid) > 268435455) return null;
+    return { mnc, radio, lac: String(Number(fields.lac)), cid: String(Number(fields.cid)) };
+  }
+
+  byId('applyTower').addEventListener('click', () => {
+    if (busy || priceFor(selected()) === null) return;
+    const input = parseTower(byId('towerImport').value);
+    if (!input) {
+      byId('towerImportStatus').textContent = 'একটি সেলের MCC 470, MNC, LAC/TAC, CID ও সমর্থিত Radio সঠিকভাবে লিখুন।';
+      return;
+    }
+    for (const [id, value] of Object.entries(input)) byId(id).value = value;
+    byId('towerImport').value = '';
+    byId('towerImportStatus').textContent = 'তথ্য ফর্মে বসেছে। মিলিয়ে দেখে টাওয়ার খুঁজুন চাপুন।';
+    form.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+  form.addEventListener('input', event => {
+    if (event.target === byId('towerImport')) {
+      byId('towerImportStatus').textContent = '';
+      return;
+    }
     attempt = null;
     resetCopy();
     byId('result').hidden = true;

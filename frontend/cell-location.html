@@ -27,6 +27,13 @@
 .cell-copy:hover{background:#dcfce7;border-color:#15803d}.cell-copy:focus-visible{outline:2px solid #15803d;outline-offset:3px}
 .cell-copy svg{width:18px;height:18px;flex-shrink:0}.cell-copy-status{font-size:14px;color:#145343;margin:0}
 @media(max-width:480px){.cell-result-tools .cell-copy{width:100%}}
+.cell-import{margin:0 0 18px;border:1px solid #b7d8c6;border-radius:14px;background:#f8fcfa;padding:14px 16px}
+.cell-import summary{cursor:pointer;color:#145343;font-weight:700;font-size:16px}
+.cell-import p{margin:10px 0;color:#475569;font-size:14px}
+.cell-import label{display:block;color:#145343;font-weight:700}
+.cell-import textarea{display:block;width:100%;box-sizing:border-box;min-height:110px;resize:vertical;padding:12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;font:inherit;margin:6px 0 10px}
+.cell-import .cell-copy{margin-bottom:4px}
+.cell-import [role="status"]{margin:6px 0 0;overflow-wrap:anywhere}
 </style></head>
 <body class="has-tabbar flagship-app service-workspace engine-form-page ansc-page">
   <div class="desktop">
@@ -60,6 +67,14 @@
               <label class="cell-product"><input type="radio" name="product" value="cid"><span><strong>CID Location Search</strong><small>বিস্তারিত ঠিকানা ও আনুমানিক এলাকা</small><b id="quote-cid">—</b></span></label>
             </fieldset>
             <fieldset id="inputs" disabled>
+              <details class="cell-import">
+                <summary>NetMonster থেকে টাওয়ারের তথ্য বসান</summary>
+                <p>নিজের Android ফোনে NetMonster খুলে সংযুক্ত সেলের MCC, MNC, LAC/TAC, CID/CI এবং নেটওয়ার্ক দেখুন। নিচের ফরম্যাটে তথ্য লিখুন বা লেবেলসহ কপি করা তথ্য পেস্ট করুন।</p>
+                <label for="towerImport">টাওয়ারের তথ্য</label>
+                <textarea id="towerImport" maxlength="1000" spellcheck="false" placeholder="MCC: 470&#10;MNC: …&#10;LAC/TAC: …&#10;CID: …&#10;Radio: GSM/LTE/UMTS/CDMA"></textarea>
+                <button type="button" class="cell-copy" id="applyTower">ফর্মে বসান</button>
+                <p id="towerImportStatus" role="status"></p>
+              </details>
               <div class="ansc-fields">
                 <label>মোবাইল অপারেটর
                   <select id="mnc" required><option value="01">Grameenphone</option><option value="02">Robi</option><option value="03">Banglalink</option><option value="04">Teletalk</option><option value="07">Airtel</option></select>
@@ -117,6 +132,6 @@
     <a class="m-tab" href="/profile.html">প্রোফাইল</a>
   </nav>
   <script src="/js/app.js?v=27"></script>
-  <script src="/js/cell-location.js?v=3"></script>
+  <script src="/js/cell-location.js?v=4"></script>
 </body>
 </html>
