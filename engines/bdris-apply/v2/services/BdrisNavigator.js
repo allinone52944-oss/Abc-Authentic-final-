@@ -104,7 +104,13 @@ class BdrisNavigator {
   // with) /br/application — an evaluate click, so a collapsed
   // nav dropdown does not need a hover — then polls for form
   // content. Returns { foundLink, state }; never throws.
-  async gotoFormViaSite(homepageTimeout = 15000, pollIterations = 20) {
+  async gotoFormViaSite(homepageTimeout = 30000, pollIterations = 40) {
+    // CONTACT-BLANK (2026-12-21): the homepage alone took ~11s
+    // from the VM that day — a 15s domcontentloaded budget + 10s
+    // content poll gave up on a site that was merely slow, and
+    // the blank page then failed the user's code-send. Callers
+    // with a tight executor budget (geo) still pass their own
+    // short values explicitly.
     try {
       const resp = await this.page.goto(`${BDRIS_BASE}/`, {
         waitUntil: 'domcontentloaded',
@@ -167,14 +173,14 @@ class BdrisNavigator {
       if (firstVia && firstVia.state && firstVia.state.formContent) return;
       const resp = await this.page.goto(`${BDRIS_BASE}/br/application`, {
         waitUntil: 'domcontentloaded',
-        timeout: 30000,
+        timeout: 45000,
       }).catch((e) => { this._gotoError = e; return null; });
       this._recordNavigation(resp);
       await this.page.waitForSelector(
         SELECTORS.birth.division,
         { timeout: 3000 }
       ).catch(() => {});
-      let state = await this.waitForFormContent(30).catch(() => null);
+      let state = await this.waitForFormContent(40).catch(() => null);
       if (state && !state.formContent) {
         throw new Error(
           `Playwright: form content not loaded on ${BDRIS_BASE}/br/application ` +

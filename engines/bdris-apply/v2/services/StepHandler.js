@@ -911,9 +911,73 @@ class StepHandler {
     this.gatePassedNames = options.gatePassedNames || false; // 1-name gate passed (S1)
     this.userId = options.userId || null;             // charge-token verification (S4)
     // OTP send timing (tests shrink these; production defaults
-    // respect the 300s SUBMIT_S4_PREP op timeout — see the
+    // respect the 600s SUBMIT_S4_PREP op timeout — see the
     // cooldown wait's reserve).
     this._otpTiming = { cooldownMaxMs: 150000, cooldownPollMs: 2000, netGraceMs: 8000, netPollMs: 400, evidenceMs: 30000, ...(options.otpTiming || {}) };
+    // CONTACT-BLANK (2026-12-21): slow-BDRIS page waits (tests
+    // shrink these). The homepage alone took ~11s that day, yet
+    // the contact anchors got 12s and a blank page then failed
+    // the whole code-send. Generous but bounded, with a progress
+    // heartbeat so the frontend lock (150s of SILENCE) never
+    // hands over while the engine is genuinely working.
+    this._pageTiming = { contactAnchorMs: 30000, recoveryAnchorMs: 30000, heartbeatMs: 10000, reloadMs: 45000, ...(options.pageTiming || {}) };
+    // Set the moment this attempt clicks the send button. Page
+    // recovery must NEVER run after it: a proven or ambiguous
+    // send re-played in a fresh session is a second SMS.
+    this._otpSendClicked = false;
+  }
+
+  // CONTACT-BLANK: run one long navigation/step with a visible
+  // progress heartbeat. The interval is always cleared, and a
+  // progress failure can never break the work itself.
+  async _withHeartbeat(fn, message) {
+    const ms = Math.max(1, this._pageTiming.heartbeatMs || 10000);
+    const timer = setInterval(() => {
+      try { this.progress(message || '⏳ সরকারি সার্ভার ধীর, অপেক্ষা করুন — আপনার তথ্য অক্ষত আছে…'); } catch { /* progress only */ }
+    }, ms);
+    if (timer.unref) timer.unref();
+    try { return await fn(); } finally { clearInterval(timer); }
+  }
+
+  // _waitVisible in heartbeat-sized chunks: a 30s anchor wait on
+  // a slow site stays visible instead of silent. Chunk COUNT is
+  // bounded, so an instant test double still terminates.
+  async _waitVisibleHeartbeat(selectors, timeout, message) {
+    const chunk = Math.max(1, this._pageTiming.heartbeatMs || 10000);
+    let left = Math.max(0, timeout || 0);
+    while (left > 0) {
+      const el = await this._waitVisible(selectors, Math.min(chunk, left));
+      if (el) return el;
+      left -= chunk;
+      if (left > 0) this.progress(message || '⏳ সরকারি সার্ভার ধীর, অপেক্ষা করুন — আপনার তথ্য অক্ষত আছে…');
+    }
+    return null;
+  }
+
+  // The step's OWN real reasons, never a bare "submitS0 ব্যর্থ":
+  // step methods return {failed:[{field,reason}]} and usually no
+  // .message, so the old replay dropped the only diagnosis the
+  // user (and the journal) ever had (live 2026-12-21).
+  _stepFailReason(r, method) {
+    const items = (r && Array.isArray(r.failed) ? r.failed : [])
+      .map((x) => x && x.reason && ((x.field ? `${x.field}: ` : '') + x.reason)).filter(Boolean);
+    if (items.length) return [...new Set(items)].slice(0, 3).join(' | ');
+    return (r && (r.message || r.reason)) || `${method} ব্যর্থ`;
+  }
+
+  // Page/engine failure (blank, dead session, wrong step, form
+  // never loaded) vs the user's data or a genuine BDRIS block.
+  // Only the first class may start a fresh-session replay; a
+  // data error or DOCS_NEXT_BLOCKED re-filed unchanged can only
+  // fail again (and must keep its real reason).
+  _isPageMissingFailure(r) {
+    if (!r) return false;
+    const codes = [r.code, ...((r.failed || []).map((x) => x && x.code))].filter(Boolean);
+    if (codes.includes('DOCS_NEXT_BLOCKED')) return false;
+    if (codes.some((c) => ['BDRIS_PAGE_NOT_LOADED', 'CONTACT_ANCHORS_MISSING', 'DOCS_ANCHORS_MISSING', 'BDRIS_UNREACHABLE'].includes(c)
+      || /^BOT_PAGE_NOT_ON_/.test(c))) return true;
+    const text = [r.reason, r.message, ...((r.failed || []).map((x) => x && x.reason))].filter(Boolean).join(' ');
+    return /radio বাটন পাওয়া যায়নি|পেজ পাওয়া যায়নি|নতুন ফর্ম খোলা|ভিত্তি ধাপ আসেনি|পরের ধাপ আসেনি|কোনো ধাপের ঘরই|খালি\/স্টাব/.test(text);
   }
 
   // Plain progress stays a string internally (existing listeners);
@@ -1034,22 +1098,29 @@ class StepHandler {
     // Only one repair attempt: if it fails, the gate failure
     // below is honest, and the server destroys this session so
     // the next attempt starts fresh (see SUBMIT_S0 handler).
+    let _s0Renavigated = false;
+    const _s0GotoForm = async () => {
+      if (!this.navigator || typeof this.navigator.gotoForm !== 'function') return false;
+      _s0Renavigated = true;
+      try {
+        await this._withHeartbeat(() => this.navigator.gotoForm(),
+          '⏳ সরকারি সার্ভার ধীর, অপেক্ষা করুন — আবেদনের ফর্ম আবার খোলা হচ্ছে…');
+        return true;
+      } catch (e) {
+        console.log('S0-GOTOFORM-FAIL:', scrubLogText(e && e.message, 160));
+        return false;
+      }
+    };
     {
       const gate = await this._ensureBasisStep();
       if (!gate.ok) {
-        let renavOk = false;
-        try {
-          if (this.navigator && typeof this.navigator.gotoForm === 'function') {
-            await this.navigator.gotoForm();
-            renavOk = true;
-          }
-        } catch { renavOk = false; }
+        const renavOk = await _s0GotoForm();
         if (!renavOk) {
-          return { ok: false, step: 1, code: gate.code, pageState: gate.pageState, failed: [{ field: 'আবেদনের ভিত্তি', reason: 'বটের পেজ আবেদনের ভিত্তি ধাপে নেই — নতুন ফর্ম খোলা যায়নি, আবার চেষ্টা করলে নতুন সেশন নিয়ে শুরু হবে' }] };
+          return { ok: false, step: 1, code: gate.code, pageState: gate.pageState, failed: [{ field: 'আবেদনের ভিত্তি', code: 'BDRIS_PAGE_NOT_LOADED', reason: 'সরকারি সাইটের ফর্ম খোলা যায়নি — এটি আপনার তথ্যের ভুল নয়, খসড়া অক্ষত আছে' }] };
         }
         const gate2 = await this._ensureBasisStep();
         if (!gate2.ok) {
-          return { ok: false, step: 1, code: gate2.code, pageState: gate2.pageState, failed: [{ field: 'আবেদনের ভিত্তি', reason: 'বটের পেজ আবেদনের ভিত্তি ধাপে নেই — নতুন ফর্ম খোলার পরও ভিত্তি ধাপ আসেনি' }] };
+          return { ok: false, step: 1, code: gate2.code, pageState: gate2.pageState, failed: [{ field: 'আবেদনের ভিত্তি', code: 'BDRIS_PAGE_NOT_LOADED', reason: 'নতুন ফর্ম খোলার পরও ভিত্তি ধাপ আসেনি — সরকারি সার্ভার ধীর/অস্থির, আপনার তথ্যের ভুল নয়' }] };
         }
       }
     }
@@ -1079,12 +1150,32 @@ class StepHandler {
     // busy watchdog, and _waitVisible returns early when the radio appears,
     // so warm pages pay nothing extra.
     const radioId = addressType === 'PERMANENT' ? '#officePermanent' : '#officeBirthplace';
-    const radio = await this._waitVisible(
+    let radio = await this._waitVisibleHeartbeat(
       [radioId, `input[name="officeAddressType"][value="${addressType}"]`], 30000);
+    if (!radio && !_s0Renavigated) {
+      // CONTACT-BLANK root cause (live 2026-12-21): _ensureBasisStep
+      // passes a BLANK page (no basis radio, no later step — "slow
+      // render, the 30s wait is the arbiter"), so the self-repair
+      // above NEVER ran for a blank/dead/homepage page. The replay
+      // then waited 30s for a radio on a page with no form at all
+      // and died as a bare "submitS0 ব্যর্থ". The slow render has
+      // had its full 30s by now: a page still showing no radio is
+      // not booting, it is not the form — open the form once
+      // (homepage-first, content-verified) and wait again. S0 has
+      // submitted nothing and sent no code, so this cannot double
+      // anything; if the form itself will not load, the failure
+      // below is an honest server failure, never a data error.
+      this.progress('⏳ সরকারি সাইটের পেজে ফর্ম দেখা যাচ্ছে না — ফর্ম আবার খুলে এই চেষ্টাতেই এগোনো হচ্ছে…');
+      console.log('S0-BLANK-REPAIR: no radio after settle wait, opening the form once');
+      if (await _s0GotoForm()) {
+        radio = await this._waitVisibleHeartbeat(
+          [radioId, `input[name="officeAddressType"][value="${addressType}"]`], 30000);
+      }
+    }
     if (!radio) {
       const seen = await this._visibleFirstStepControls();
       console.log('S0-NO-RADIO:', JSON.stringify(seen).slice(0, 400));
-      return { ok: false, step: 1, failed: [{ field: 'আবেদনের ভিত্তি', reason: 'radio বাটন পাওয়া যায়নি' }] };
+      return { ok: false, step: 1, failed: [{ field: 'আবেদনের ভিত্তি', code: 'BDRIS_PAGE_NOT_LOADED', reason: 'সরকারি সাইটের ফর্ম আসেনি (radio বাটন পাওয়া যায়নি) — সার্ভার ধীর/অস্থির, আপনার তথ্যের ভুল নয়, খসড়া অক্ষত আছে' }] };
     }
     await radio.check().catch(async () => { await this._robustClick(radio, 'basis radio'); });
     const radioChecked = await this.page.evaluate(({ id, val }) => {
@@ -1127,10 +1218,10 @@ class StepHandler {
     if (!nxt.ok) {
       return { ok: false, step: 1, failed: [{ field: nxt.field, reason: nxt.reason }] };
     }
-    const advanced = await this._waitVisible(
-      ['#personFirstNameBn', 'input[name="personInfoForBirth.personFirstNameBn"]'], 8000);
+    const advanced = await this._waitVisibleHeartbeat(
+      ['#personFirstNameBn', 'input[name="personInfoForBirth.personFirstNameBn"]'], 20000);
     if (!advanced) {
-      return { ok: false, step: 1, failed: [{ field: 'আবেদনের ভিত্তি', reason: 'পরের ধাপ আসেনি — পাতা/সেশন যাচাই করুন' }] };
+      return { ok: false, step: 1, failed: [{ field: 'আবেদনের ভিত্তি', code: 'BDRIS_PAGE_NOT_LOADED', reason: 'পরের ধাপ আসেনি — সরকারি সার্ভার ধীর/অস্থির, আপনার তথ্যের ভুল নয়' }] };
     }
     this.progress('✔ আবেদনের ভিত্তি নির্বাচন সম্পন্ন');
     return { ok: true, step: 1 };
@@ -2775,7 +2866,7 @@ class StepHandler {
           : det.step === 1 ? 'সাইট এখনো শুরুর ধাপে আছে'
           : (!probe.form && probe.bodyLen >= 0 && probe.bodyLen < 100 ? 'খালি/স্টাব পাতা'
           : probe.form ? 'ফরম আছে কিন্তু ডকুমেন্ট ঘর দেখা যাচ্ছে না' : 'কোনো ধাপের ঘরই দেখা যাচ্ছে না');
-        const failList = [{ field: 'ডকুমেন্ট পেজ', reason: `পেজ পাওয়া যায়নি (${where})`, code: 'DOCS_ANCHORS_MISSING' }];
+        const failList = [{ field: 'ডকুমেন্ট পেজ', reason: `পেজ পাওয়া যায়নি (${where})`, code: 'DOCS_ANCHORS_MISSING', engineFailure: true }];
         if (replay && !replay.ok && replay.reason) {
           failList.push({ field: 'পুনঃচেষ্টা', reason: replay.reason, code: 'S3_REPLAY_FAILED' });
         }
@@ -3225,10 +3316,20 @@ class StepHandler {
       let args;
       if (method === 'submitS0') args = ctx.s0 || {};
       else if (method === 'submitS1') args = { ...(ctx.s1 || {}), docsAvailable: true };
-      else if (method === 'submitS2') args = { ...(ctx.s2 || {}), applicantDob: (ctx.s1 && ctx.s1.dob) || this.applicantDob };
+      else if (method === 'submitS2') args = { ...(ctx.s2 || {}), s0: ctx.s0, s1: ctx.s1, applicantDob: (ctx.s1 && ctx.s1.dob) || this.applicantDob };
       else args = ctx.s2b || {};
       this.progress(`🔄 ধাপ আবার বসানো হচ্ছে: ${method}…`);
-      const r = await this[method](args);
+      let r;
+      try {
+        r = await this._withHeartbeat(() => this[method](args));
+      } catch (e) {
+        console.log('REPLAY-STEP-THREW:', method, scrubLogText(e && e.message, 160));
+        const dead = /closed|crashed|target.*(closed|destroyed)|browser has been|context.*closed|page.*closed/i.test(String((e && e.message) || e || ''));
+        return { ok: false, code: dead ? 'BDRIS_PAGE_NOT_LOADED' : undefined,
+          failed: dead ? [{ code: 'BDRIS_PAGE_NOT_LOADED' }] : [],
+          reason: dead ? 'সরকারি সাইটের সংযোগ বন্ধ হয়ে গেছে — আপনার তথ্যের ভুল নয়, খসড়া অক্ষত আছে'
+            : 'সরকারি সাইটে ধাপ বসানো যায়নি — সার্ভার ধীর/অস্থির হতে পারে, খসড়া অক্ষত আছে' };
+      }
       if (!r || r.ok === false) {
         if (method === 'submitS2' && r && r.verifyUncertain) {
           let stillThere = null;
@@ -3238,7 +3339,7 @@ class StepHandler {
             continue;
           }
         }
-        return { ok: false, reason: (r && r.message) || `${method} ব্যর্থ`, failed: r && r.failed };
+        return { ok: false, reason: this._stepFailReason(r, method), code: r && r.code, failed: r && r.failed };
       }
     }
     return { ok: true };
@@ -3337,15 +3438,35 @@ class StepHandler {
     for (const method of plan) {
       let args;
       if (method === 'submitS0') args = ctx.s0 || {};
-      else if (method === 'submitS1') args = { ...(ctx.s1 || {}), docsAvailable: true };
-      else if (method === 'submitS2') args = { ...(ctx.s2 || {}), applicantDob: (ctx.s1 && ctx.s1.dob) || this.applicantDob };
-      else if (method === 'submitS2B') args = ctx.s2b || {};
+      else if (method === 'submitS1') args = { ...(ctx.s1 || {}), s0: ctx.s0, docsAvailable: true };
+      // Pre-2013 / no-BRN replay shape: applicantDob rides along so
+      // submitS2 takes its names-only exemption exactly as the
+      // first filing did — no parent BRN is ever assumed here, and
+      // s0/s1 let its step gate repair a slow advance itself.
+      else if (method === 'submitS2') args = { ...(ctx.s2 || {}), s0: ctx.s0, s1: ctx.s1, applicantDob: (ctx.s1 && ctx.s1.dob) || this.applicantDob };
+      else if (method === 'submitS2B') args = { ...(ctx.s2b || {}), s1: ctx.s1 };
       else args = {
-        relation: data.relation, docs: data.docs || (data.s3 && data.s3.docs) || [],
-        s1: ctx.s1 || {}, applicantDob: (ctx.s1 && ctx.s1.dob) || this.applicantDob,
+        // The EXACT draft: chosen relation (নিজ included), the other
+        // block, and the saved documents with their exact types —
+        // the old args dropped `other` and the ctx submitS3's own
+        // catch-up/office checks read.
+        s0: ctx.s0, s1: ctx.s1 || {}, s2: ctx.s2, s2b: ctx.s2b,
+        relation: data.relation, other: data.other,
+        docs: data.docs || (data.s3 && data.s3.docs) || [],
+        applicantDob: (ctx.s1 && ctx.s1.dob) || this.applicantDob,
       };
       this.progress(`🔄 ধাপ আবার বসানো হচ্ছে: ${method}…`);
-      const r = await this[method](args);
+      let r;
+      try {
+        r = await this._withHeartbeat(() => this[method](args));
+      } catch (e) {
+        console.log('REPLAY-STEP-THREW:', method, scrubLogText(e && e.message, 160));
+        const dead = /closed|crashed|target.*(closed|destroyed)|browser has been|context.*closed|page.*closed/i.test(String((e && e.message) || e || ''));
+        return { ok: false, code: dead ? 'BDRIS_PAGE_NOT_LOADED' : undefined,
+          failed: dead ? [{ code: 'BDRIS_PAGE_NOT_LOADED' }] : [],
+          reason: dead ? 'সরকারি সাইটের সংযোগ বন্ধ হয়ে গেছে — আপনার তথ্যের ভুল নয়, খসড়া অক্ষত আছে'
+            : 'সরকারি সাইটে ধাপ বসানো যায়নি — সার্ভার ধীর/অস্থির হতে পারে, খসড়া অক্ষত আছে' };
+      }
       if (!r || r.ok === false) {
         // Replay non-block (2026-10-29, point 7): ধাপ ৩-এ
         // Verify-অনিশ্চয়তা একা রিপ্লে আটকাবে না — সাইট আসলেই
@@ -3361,10 +3482,72 @@ class StepHandler {
         }
         const docsItem = r && (r.failed || []).find((x) => x && x.code === 'DOCS_NEXT_BLOCKED');
         if (docsItem) return { ok: false, reason: docsItem.reason, code: 'DOCS_NEXT_BLOCKED', failed: r.failed };
-        return { ok: false, reason: (r && r.message) || `${method} ব্যর্থ`, failed: r && r.failed };
+        return { ok: false, reason: this._stepFailReason(r, method), code: r && r.code, failed: r && r.failed };
       }
     }
     return { ok: true, replayed: 'catch-up' };
+  }
+
+  /**
+   * CONTACT-BLANK (2026-12-21): fresh-session replay to contact.
+   * The page has no step fields at all (blank / stub / dead session
+   * / homepage), or the in-page replay died on a page-missing
+   * failure — retrying steps on THAT page can only fail identically
+   * (the live "কোনো ধাপের ঘরই দেখা যাচ্ছে না + submitS0 ব্যর্থ").
+   * Bounded: at most TWO fresh sessions, each a brand-new browser
+   * context when the server wired the factory (the old page is
+   * closed there, session.page swapped), the form opened
+   * homepage-first and content-verified, then the EXACT draft
+   * replayed through the same step methods (documents included,
+   * exact types — uploads from a dead session never ride along).
+   * A data error or a genuine BDRIS documents block stops at once
+   * with its real reason: re-filing it unchanged proves nothing.
+   * NEVER after this attempt's send click (proven or ambiguous):
+   * a fresh-session re-send would be a second SMS.
+   */
+  async _freshReplayToContact(data = {}) {
+    if (this._otpSendClicked) {
+      return { ok: false, code: 'OTP_SEND_ALREADY_CLICKED', reason: 'এই চেষ্টায় কোড পাঠানো ইতিমধ্যে চাপা হয়েছে — দ্বিতীয় কোড পাঠানো হবে না' };
+    }
+    let last = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      this.progress(`⏳ সরকারি সাইটের পেজ খালি/অচল — নতুন সংযোগে আপনার থাকা তথ্যই আবার বসানো হচ্ছে (${attempt}/২)…`);
+      console.log('S4PREP-FRESH-RECOVERY: attempt=' + attempt);
+      if (this.navigator && typeof this.navigator.createFreshPage === 'function') {
+        try {
+          const fresh = await this.navigator.createFreshPage();
+          if (fresh) { this.navigator.page = fresh; this.page = fresh; }
+        } catch (e) {
+          console.log('S4PREP-FRESH-PAGE-FAIL:', scrubLogText(e && e.message, 120));
+        }
+      }
+      let loaded = false;
+      if (this.navigator && typeof this.navigator.gotoForm === 'function') {
+        try {
+          await this._withHeartbeat(() => this.navigator.gotoForm(),
+            '⏳ সরকারি সার্ভার ধীর, অপেক্ষা করুন — আবেদনের ফর্ম খোলা হচ্ছে…');
+          loaded = true;
+        } catch (e) {
+          console.log('S4PREP-FRESH-GOTOFORM-FAIL:', scrubLogText(e && e.message, 160));
+          last = { ok: false, code: 'BDRIS_PAGE_NOT_LOADED', failed: [{ code: 'BDRIS_PAGE_NOT_LOADED' }],
+            reason: 'সরকারি সাইটের ফর্ম খুলছে না — সার্ভার ধীর/অস্থির, আপনার তথ্যের ভুল নয়, খসড়া অক্ষত আছে' };
+          continue;
+        }
+      }
+      if (!loaded) {
+        last = { ok: false, code: 'BDRIS_PAGE_NOT_LOADED', reason: 'সরকারি সাইটের ফর্ম খোলার পথ পাওয়া যায়নি — আপনার তথ্যের ভুল নয়, খসড়া অক্ষত আছে' };
+        break;
+      }
+      const det = await this._detectSiteStep().catch(() => ({ step: 0 }));
+      const from = (det.step >= 1 && det.step <= 4) ? det.step : 0;
+      const replay = await this._replayToContact(from, data);
+      console.log('S4PREP-FRESH-RECOVERY:', replay.ok ? 'ok attempt=' + attempt
+        : 'fail attempt=' + attempt + ' ' + scrubLogText(replay.reason || ''));
+      if (replay.ok) return { ok: true, replayed: 'fresh-session', attempts: attempt };
+      last = replay;
+      if (!this._isPageMissingFailure(replay)) break; // real data/BDRIS reason stands
+    }
+    return last || { ok: false, code: 'BDRIS_PAGE_NOT_LOADED', reason: 'সরকারি সাইটের ফর্ম আসেনি — আপনার তথ্যের ভুল নয়, খসড়া অক্ষত আছে' };
   }
 
   /**
@@ -3405,7 +3588,7 @@ class StepHandler {
 
     this.progress('🔄 যোগাযোগের তথ্য বসানো হচ্ছে...');
     const CONTACT_ANCHORS = ['#email', 'input[name="email"]', '#phone', 'input[name="phone"]'];
-    let anchor = await this._waitVisible(CONTACT_ANCHORS, 12000);
+    let anchor = await this._waitVisibleHeartbeat(CONTACT_ANCHORS, this._pageTiming.contactAnchorMs);
     // S4PREP silent-timeout fix (2026-10-28): journal stage lines.
     // progress() is socket-only, so a pre-send replay in progress
     // was journal-invisible — a hang left no trace at all. Every
@@ -3429,16 +3612,45 @@ class StepHandler {
           message: '🔄 তথ্য আবার বসিয়ে ওটিপি পাঠানো হবে — একটু অপেক্ষা করুন।',
         };
       }
-      console.log('S4PREP-REPLAY: start step=' + det.step);
-      const replay = await this._replayToContact(det.step, data);
-      console.log('S4PREP-REPLAY:', replay.ok ? 'ok ' + (replay.replayed || '') : 'fail ' + scrubLogText(replay.reason || ''));
-      s4prepReplay = { siteStep: det.step, ok: replay.ok, replayed: replay.replayed || null, reason: replay.reason || null, code: replay.code || null };
-      if (replay.ok) {
-        anchor = await this._waitVisible(CONTACT_ANCHORS, 12000);
-      } else {
-        // A step failure can still leave the page on contact (flaky
-        // advance check) — one short re-check before failing honestly.
-        anchor = await this._waitVisible(CONTACT_ANCHORS, 3000);
+      // CONTACT-BLANK (2026-12-21): no step fields at all. The
+      // generous anchor wait above already gave a slow render its
+      // time; one reload, then the in-page replay (submitS0 now
+      // opens the form itself on a blank page), and only then a
+      // bounded fresh-session replay — all inside THIS code-send
+      // press, before any send click, with visible progress. A
+      // page sitting on a real step is never reloaded: seated data
+      // there is worth more than a guess.
+      let siteStep = det.step;
+      if (siteStep === 0 && this.page && typeof this.page.reload === 'function') {
+        this.progress('⏳ সরকারি সার্ভার ধীর, অপেক্ষা করুন — পেজ আবার লোড করা হচ্ছে…');
+        console.log('S4PREP-BLANK-RELOAD: once');
+        await this._withHeartbeat(() => this.page.reload({ waitUntil: 'domcontentloaded', timeout: this._pageTiming.reloadMs }))
+          .catch((e) => console.log('S4PREP-BLANK-RELOAD-FAIL:', scrubLogText(e && e.message, 120)));
+        anchor = await this._waitVisibleHeartbeat(CONTACT_ANCHORS, this._pageTiming.recoveryAnchorMs);
+        if (!anchor) siteStep = (await this._detectSiteStep().catch(() => ({ step: 0 }))).step || 0;
+      }
+      if (!anchor) {
+        console.log('S4PREP-REPLAY: start step=' + siteStep);
+        let replay = await this._replayToContact(siteStep, data);
+        console.log('S4PREP-REPLAY:', replay.ok ? 'ok ' + (replay.replayed || '') : 'fail ' + scrubLogText(replay.reason || ''));
+        anchor = replay.ok
+          ? await this._waitVisibleHeartbeat(CONTACT_ANCHORS, this._pageTiming.recoveryAnchorMs)
+          : await this._waitVisible(CONTACT_ANCHORS, 3000);
+        if (!anchor && hasCtx && replay.code !== 'DOCS_NEXT_BLOCKED') {
+          const nowStep = replay.ok
+            ? (await this._detectSiteStep().catch(() => ({ step: 0 }))).step || 0 : siteStep;
+          // Fresh session only for a blank/dead page or a
+          // page-missing failure — a data error or a genuine BDRIS
+          // block keeps its real reason and is never re-filed.
+          if ((replay.ok && nowStep === 0) || this._isPageMissingFailure(replay)) {
+            const fresh = await this._freshReplayToContact(data);
+            if (fresh.ok || fresh.reason) replay = fresh;
+            anchor = fresh.ok
+              ? await this._waitVisibleHeartbeat(CONTACT_ANCHORS, this._pageTiming.recoveryAnchorMs)
+              : await this._waitVisible(CONTACT_ANCHORS, 3000);
+          }
+        }
+        s4prepReplay = { siteStep, ok: replay.ok, replayed: replay.replayed || null, reason: replay.reason || null, code: replay.code || null, failed: replay.failed || null };
       }
     }
     if (!anchor) {
@@ -3463,7 +3675,13 @@ class StepHandler {
       const where = probe.docs ? 'কাগজপত্রের ধাপেই আছে (পরবর্তী চাপা হয়নি/আটকেছে)'
         : (!probe.form && probe.bodyLen >= 0 && probe.bodyLen < 100 ? 'খালি/স্টাব পাতা'
         : probe.form ? 'ফরম আছে কিন্তু যোগাযোগের ঘর দেখা যাচ্ছে না' : 'কোনো ধাপের ঘরই দেখা যাচ্ছে না');
-      failed.push({ field: 'যোগাযোগ ধাপ', reason: `পেজ পাওয়া যায়নি (${where})`, code: 'CONTACT_ANCHORS_MISSING' });
+      // Engine/server failure only when the PAGE is the problem:
+      // a data error or a genuine BDRIS block below must keep the
+      // data heading and its real reason, never a server alibi.
+      const _engineFail = !s4prepReplay || s4prepReplay.ok || this._isPageMissingFailure(s4prepReplay);
+      failed.push(_engineFail
+        ? { field: 'সরকারি সাইট', reason: `পেজ পাওয়া যায়নি (${where}) — নতুন সংযোগে আবার বসানোর পরও সার্ভার ফর্ম দিচ্ছে না। এটি আপনার তথ্যের ভুল নয়, খসড়া ও কাগজ অক্ষত আছে; কিছুক্ষণ পর আবার কোড পাঠান চাপুন`, code: 'CONTACT_ANCHORS_MISSING', engineFailure: true }
+        : { field: 'যোগাযোগ ধাপ', reason: `পেজ পাওয়া যায়নি (${where}) — নিচের আসল কারণটি দেখুন`, code: 'CONTACT_ANCHORS_MISSING' });
       if (s4prepReplay && !s4prepReplay.ok && s4prepReplay.reason) {
         // DOCS_NEXT_BLOCKED must survive replay so the frontend shows the real documents reason + retry, not a generic replay failure.
         failed.push({ field: s4prepReplay.code === 'DOCS_NEXT_BLOCKED' ? 'ডকুমেন্ট ধাপ' : 'পুনঃচেষ্টা', reason: s4prepReplay.reason, code: s4prepReplay.code === 'DOCS_NEXT_BLOCKED' ? 'DOCS_NEXT_BLOCKED' : 'S4PREP_REPLAY_FAILED' });
@@ -3621,6 +3839,7 @@ class StepHandler {
             } else {
               const net = this._tapOtpSendNet();
               _sendNet = net;
+              this._otpSendClicked = true; // no page recovery may re-send after this
               const clickedOk = await this._robustClick(sendBtn, 'ওটিপি পাঠান', 8000);
               console.log('S4-SENDOTP-CLICK:', clickedOk ? 'ok' : 'fail', JSON.stringify({ phoneTail: _phoneTail }));
               if (!clickedOk) {
@@ -3695,7 +3914,9 @@ class StepHandler {
       code: _topCode, // first coded failure (OTP_SEND_DISABLED / _NO_REQUEST / _REJECTED / …), not undefined
       s4prepReplay,
       message: otpSent ? '📲 ওটিপি পাঠানো হয়েছে! কোডটি বসিয়ে জমা দিন।'
-        : `⚠️ ওটিপি পাঠানো যায়নি — ${failed.length}টি কারণে।`,
+        : (!anchor && failed.some((f) => f && f.engineFailure)
+          ? '⚠️ সরকারি সাইট খুলছে না/ধীর — আপনার তথ্যের ভুল নয়, খসড়া অক্ষত আছে। কিছুক্ষণ পর আবার চেষ্টা করুন।'
+          : `⚠️ ওটিপি পাঠানো যায়নি — ${failed.length}টি কারণে.`),
       failed,
       warnings,
       blocked: failed.length > 0,
@@ -3801,7 +4022,7 @@ class StepHandler {
   // up to cooldownMaxMs (~150s); disabled with NO countdown is
   // treated as transient and gets a short wait only. Either way
   // the wait ends early enough to leave click + evidence + grace
-  // inside the 300s op timeout. The evidence baseline is
+  // inside the 600s op timeout. The evidence baseline is
   // re-snapshotted every poll, so only evidence fresh against
   // the moment of the click can prove the send. No force-enable,
   // no fresh session around the site's rate limit.
@@ -3811,7 +4032,7 @@ class StepHandler {
     if (!state.disabled) return { disabled: false, waitedMs: 0, beforeEv };
     const cap = (beforeEv && beforeEv.interval) ? t.cooldownMaxMs : Math.min(15000, t.cooldownMaxMs);
     const begin = Date.now();
-    const until = Math.min(begin + cap, (startedAt || begin) + 240000);
+    const until = Math.min(begin + cap, (startedAt || begin) + 540000); // 600s op: recovery + cooldown + evidence
     let polls = 0;
     const maxPolls = Math.ceil(Math.max(0, until - begin) / Math.max(1, t.cooldownPollMs)) + 2;
     while (state.disabled && Date.now() < until && polls++ < maxPolls) {
@@ -4647,7 +4868,10 @@ class StepHandler {
           try { if (await el.isVisible()) return el; } catch { /* next */ }
         }
       }
-      await this.page.waitForTimeout(350);
+      // A closed/crashed page rejects waitForTimeout — that is a
+      // dead session to recover from, never an exception that
+      // kills the whole code-send with a generic executor error.
+      try { await this.page.waitForTimeout(350); } catch { return null; }
     }
     return null;
   }

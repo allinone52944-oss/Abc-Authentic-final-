@@ -93,7 +93,7 @@ function load() {
     showBanner: (c, t, fn, label) => calls.banner.push({ t, fn, label }) };
   vm.createContext(ctx);
   vm.runInContext((html.match(/const FAMILY_180_BN = '[^']+';/) || [''])[0] + '\n' +
-    ['san','isParentBrnExemptClient','isOtpCapReason','parentDataComplete','parentSyncPending',
+    ['san', 'isEngineFailure','isParentBrnExemptClient','isOtpCapReason','parentDataComplete','parentSyncPending',
      'isFamily180Client','syncReasonText','markParentSyncBlocked','clearParentSyncPending',
      'parentSyncPendingHtml','continueOwnFlowAfterParentBlock','advanceLocalIfParentPending',
      'handleParentSyncPrepFailure','normVerifyState'].map(extractFn).join('\n'), ctx);

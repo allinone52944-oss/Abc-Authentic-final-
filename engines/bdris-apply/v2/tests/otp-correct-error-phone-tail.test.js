@@ -31,7 +31,7 @@ function load(elsMap = {}) {
     defaultRelation: () => 'পিতা', draftWriteScope: () => ({ id: 'd1' }),
     docsMetaOf: d => d || [] };
   vm.createContext(ctx);
-  vm.runInContext(['san', 'isOtpCapReason', 'phoneTailOf', 'paintContactPhone',
+  vm.runInContext(['san', 'isEngineFailure', 'isOtpCapReason', 'phoneTailOf', 'paintContactPhone',
     'bnDigits', 'normalizePhoneBd', 'syncContactFromDom', 'otpSendFailItem', 'otpErrorText', 'payloadFor', 'draftPayload']
     .map(extractFn).join('\n'), ctx);
   return { ctx, S };

@@ -52,7 +52,7 @@ function load() {
   vm.runInContext(
     (html.match(/const FAMILY_180_BN = '[^']+';/) || [''])[0] + '\n' +
     (html.match(/const OPS = \[[\s\S]*?\n\];/) || [''])[0] + '\n' +
-    ['san', 'isFamily180Client', 'syncReasonText', 'parentSyncPending', 'clearParentSyncPending',
+    ['san', 'isEngineFailure', 'isFamily180Client', 'syncReasonText', 'parentSyncPending', 'clearParentSyncPending',
      'isOtpCapReason', 'handleParentSyncPrepFailure',
      'docsSyncPending', 'docsNextBlockedItem', 'docsReasonText', 'markDocsSyncBlocked',
      'clearDocsSyncPending', 'docsSyncPendingLine', 'docsSyncPendingHtml', 'paintDocsSyncPending',
