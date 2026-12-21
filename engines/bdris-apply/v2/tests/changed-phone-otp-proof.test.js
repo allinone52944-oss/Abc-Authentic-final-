@@ -58,13 +58,14 @@ function load(opts = {}) {
   vm.runInContext(
     (html.match(/const FAMILY_180_BN = '[^']+';/) || [''])[0] + '\n' +
     (html.match(/const OPS = \[[\s\S]*?\n\];/) || [''])[0] + '\n' +
+    (html.match(/const OTP_SENT_AT_WINDOW_MS = [^;]+;/) || [''])[0] + '\n' +
     ['san', 'isEngineFailure', 'isFamily180Client', 'syncReasonText', 'parentSyncPending', 'clearParentSyncPending',
      'isOtpCapReason', 'handleParentSyncPrepFailure',
      'docsSyncPending', 'docsNextBlockedItem', 'docsReasonText', 'markDocsSyncBlocked',
      'clearDocsSyncPending', 'docsSyncPendingLine', 'docsSyncPendingHtml', 'paintDocsSyncPending',
      'showDocsBlockedBanner', 's2InFlight', 'docsPartialHash', 'docsMetaSig', 'docsReadyForResend',
      'documentsReturnAction', 'sigOf', 'dropSent', 'takeQueuedPrep', 'takeQueuedOtp', 'opLabel',
-     'otpProofPhone', 'recordOtpProof', 'inFlightPrepPhone', 'phoneTailOf', 'paintContactPhone', 'bnDigits', 'normalizePhoneBd', 'syncContactFromDom', 'otpSendFailItem', 'otpErrorText', 'unexpiredIsOurProof', 'otpReturnAction',
+     'otpProofPhone', 'recordOtpProof', 'freshOtpProof', 'holdFreshOtpResend', 'inFlightPrepPhone', 'phoneTailOf', 'paintContactPhone', 'bnDigits', 'normalizePhoneBd', 'syncContactFromDom', 'otpSendFailItem', 'otpErrorText', 'unexpiredIsOurProof', 'otpReturnAction',
      'clearTypedOtp', 'emitStep', 'pumpOpQ', 'opFinish', 'opAbort', 'payloadFor', 'collectStep6',
      'sendOtp', 'renderOtpCode', 'showPvOtp', 'showAutoOtpOnPreview', 'otpPrepAck', 'manualStepAck']
     .map(extractFn).join('\n'), ctx);
