@@ -7898,13 +7898,18 @@ function showUnconfirmedSocketSubmission(msg) {
   hideFail();
   noteOff();
   const kept = markSubmitUnknown(msg || 'সাইট সময়মতো উত্তর দেয়নি — আবেদন জমা হয়ে থাকতে পারে, আবার নাও হতে পারে; এটা কোড ভুল বা ব্যর্থতা নয়।');
+  // SUBMIT-NETWORK-CONFIRM (2026-12-22): the engine watches this
+  // same session for the result and a late number lands here as
+  // DONE — the BDRIS login wall is no longer the first thing the
+  // user is handed. Status check stays, secondary.
   showBody('<div class="sec" role="status"><div class="sub-h">জমার ফল এখনও নিশ্চিত হয়নি</div>' +
     '<p>' + esc((kept && kept.reason) || 'আবেদনটি জমা হয়ে থাকতে পারে।') + '</p>' +
-    '<p>খসড়া রাখা হয়েছে (মোছা হয়নি)। <b>অন্ধভাবে আবার জমা দেবেন না — ডুপ্লিকেট আবেদন হতে পারে।</b> ' +
-    'আগে নিচের বোতামে BDRIS অ্যাকাউন্টে “আবেদনের অবস্থা” যাচাই করুন; আবেদন হয়ে থাকলে সেখানেই নম্বর পাবেন, ' +
-    'না হয়ে থাকলে তবেই ফর্মে ফিরে আবার জমা দিন।</p><p>কাটা টাকা এখনই ফেরত দেওয়া হয়নি, কারণ আবেদন জমা হয়ে থাকতেও পারে — জমা না হওয়া নিশ্চিত হলে টাকা ওয়ালেটে ফেরত যাবে।</p></div>');
+    '<p id="submitWatchLine">⏳ <b>আমরাই সরকারি সাইটে ফল খুঁজছি</b> — এই পেজটি খোলা রাখুন, নম্বর পেলেই এখানেই দেখাব। ' +
+    'খসড়া রাখা হয়েছে। <b>আবার জমা দেবেন না — ডুপ্লিকেট আবেদন হতে পারে।</b></p>' +
+    '<p>কাটা টাকা এখনই ফেরত দেওয়া হয়নি, কারণ আবেদন জমা হয়ে থাকতেও পারে — জমা না হওয়া নিশ্চিত হলে টাকা ওয়ালেটে ফেরত যাবে।</p></div>');
   setBtns([
-    { html: '📋 আবেদনের অবস্থা যাচাই করুন', fn: () => renderStatusLogin() },
+    { html: '⏳ ফল খোঁজা হচ্ছে — পেজ খোলা রাখুন', fn: () => note('⏳ সরকারি সাইটে ফল খোঁজা হচ্ছে — নম্বর পেলেই এখানে দেখাব', 'warn') },
+    { html: '📋 আবেদনের অবস্থা যাচাই করুন', cls: 'ghost', fn: () => renderStatusLogin() },
     { html: 'যাচাই করেছি — আবেদন হয়নি, ফর্মে ফিরুন', cls: 'ghost', fn: () => { clearSubmitUnknown(); returnToSubmitReview(); } }
   ]);
 }
@@ -8197,6 +8202,12 @@ socket.on('BOT_STATUS', (d) => {
     } else {
       note(smsg, 'err');
     }
+    return;
+  }
+  if (st === 'SUBMIT_WATCHING') {
+    // Engine-side watch after an unknown submit: visible life on
+    // the unknown screen only, never a state change by itself.
+    if (S.otpStage === 'unknown') note(san(d.message || '⏳ সরকারি সাইটে জমার ফল খোঁজা হচ্ছে…'), 'warn');
     return;
   }
   if (st === 'COMPLETED') {

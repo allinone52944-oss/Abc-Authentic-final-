@@ -209,9 +209,12 @@ describe('frontend: no DONE without a real number', () => {
     assert.match(calls.body[0], /ডুপ্লিকেট/);
     assert.ok(!calls.view.includes('done'));
     const btns = calls.btns[0];
-    assert.match(btns[0].html, /আবেদনের অবস্থা যাচাই/);
-    btns[0].fn(); assert.equal(calls.status, 1, 'existing BDRIS status view is the check path');
-    btns[1].fn();
+    // SUBMIT-NETWORK-CONFIRM: the engine watch is primary, the
+    // BDRIS login/status wall only secondary.
+    assert.match(btns[0].html, /ফল খোঁজা হচ্ছে/);
+    assert.match(btns[1].html, /আবেদনের অবস্থা যাচাই/);
+    btns[1].fn(); assert.equal(calls.status, 1, 'existing BDRIS status view stays as the secondary check path');
+    btns[2].fn();
     assert.equal(S.d.submitSync, undefined, 'only the user confirming not-filed clears it');
     assert.equal(calls.returned, true);
   });
