@@ -18,6 +18,7 @@ const path = require('path');
 const fs = require('fs');
 const { signApplication, signFilingFailure } = require('../../../../shared/bdrisApplicationProof');
 const { scrubLogText, scrubLogReason } = require('../core/logScrub');
+const { tapSubmitNetwork, classifySubmitError, cleanSentence } = require('./submitNetwork');
 
 // ═══════════════════════════════════════════════════════════════
 // Charge receipt verification — copied faithfully from v1
@@ -283,7 +284,7 @@ function extractAckNumber(bodyText) {
   const m = String(bodyText || '').match(/\b\d{17}\b/);
   return m ? m[0] : '';
 }
-const SUBMIT_UNKNOWN_BN = 'সাইট সময়মতো উত্তর দেয়নি — আবেদন জমা হয়ে থাকতে পারে, আবার নাও হতে পারে; এটা কোড ভুল বা ব্যর্থতা নয়। খসড়া রাখা হয়েছে। অন্ধভাবে আবার জমা দেবেন না (ডুপ্লিকেট আবেদন হতে পারে) — আগে “আবেদনের অবস্থা” যাচাই করুন; আবেদন হয়নি নিশ্চিত হলেই আবার জমা দিন।';
+const SUBMIT_UNKNOWN_BN = 'আবেদন জমা হয়ে থাকতে পারে, আবার নাও হতে পারে — আমরাই এই সেশনেই ফল খুঁজছি, পেজটি খোলা রাখুন; নম্বর পেলেই এখানে দেখাব। অন্ধভাবে আবার জমা দেবেন না (ডুপ্লিকেট আবেদন হতে পারে)। ফল না এলে তবেই “আবেদনের অবস্থা” দেখুন।';
 
 // ═══════════════════════════════════════════════════════════════
 // Pure helpers — copied faithfully from v1 (engines/bdris-apply/server.js)
@@ -925,6 +926,15 @@ class StepHandler {
     // recovery must NEVER run after it: a proven or ambiguous
     // send re-played in a fresh session is a second SMS.
     this._otpSendClicked = false;
+    // SUBMIT-NETWORK-CONFIRM (2026-12-22): the final wait is bound
+    // to the NETWORK, not a fixed 50s of DOM silence (live: clickOk,
+    // 53s, unknown — and nothing had ever been sent). Tests shrink
+    // these; production fits inside the 600s SUBMIT_S4_OTP op with
+    // the receipt/attachments still to come after an acceptance.
+    this._submitTiming = { pollMs: 600, noRequestMs: 12000, verifyPostGraceMs: 30000,
+      postSettleMs: 20000, maxWaitMs: 480000, progressEveryMs: 10000,
+      transientDelayMs: 4000, unknownWatchMs: 300000, unknownWatchPollMs: 5000,
+      ...(options.submitTiming || {}) };
   }
 
   // CONTACT-BLANK: run one long navigation/step with a visible
@@ -4214,7 +4224,6 @@ class StepHandler {
         const key = t || ('\u0000' + String(el.id || el.className || 'success'));
         if (!succTexts.includes(key)) succTexts.push(key);
       });
-      const succ = succTexts.length > 0;
       const errs = [];
       const push = (t) => { const x = String(t || '').trim().replace(/\s+/g, ' ').slice(0, 160); if (x && !errs.includes(x)) errs.push(x); };
       document.querySelectorAll('.text-danger, .invalid-feedback').forEach((e) => {
@@ -4224,17 +4233,48 @@ class StepHandler {
         if (!vis(t)) return;
         const isErr = /jq-icon-error/.test(String(t.className || ''))
           || !!(t.querySelector && t.querySelector('.jq-icon-error, .jq-icon-error-circle'));
-        if (isErr) push(t.innerText || '');
+        if (isErr) { push(t.innerText || ''); return; }
+        // SUBMIT-NETWORK-CONFIRM: a SUCCESS toast counts only when
+        // its own words are about the application/submit — a green
+        // "code verified" toast is not a filing accepted.
+        const isOk = /jq-icon-success/.test(String(t.className || ''))
+          || !!(t.querySelector && t.querySelector('.jq-icon-success, .jq-icon-success-circle'));
+        const txt = String(t.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 200);
+        if (isOk && /(আবেদন|সাবমিট|submit)/i.test(txt) && !succTexts.includes(txt)) succTexts.push(txt);
       });
+      // The success page's own shape (DESIGN.md, verified): the
+      // exact phrase in the body and the print link. Either used to
+      // be invisible here when it sat outside .alert-success, so a
+      // filing the site HAD taken read as silence. Markers ride
+      // succTexts so the pre-click baseline filter still applies.
+      const bodyText = document.body ? String(document.body.innerText || '') : '';
+      const successPhrase = bodyText.includes('আবেদনপত্রটি সফল ভাবে সাবমিট করা হয়েছে');
+      if (successPhrase && !succTexts.some((x) => x.includes('সফল ভাবে সাবমিট'))) {
+        succTexts.push('আবেদনপত্রটি সফল ভাবে সাবমিট করা হয়েছে');
+      }
+      let printLink = false;
+      document.querySelectorAll('a[href]').forEach((a) => {
+        if (String(a.getAttribute ? a.getAttribute('href') : a.href || '').includes('/admin/br/application/print')) printLink = true;
+      });
+      if (printLink && !succTexts.includes('\u0000print-link')) succTexts.push('\u0000print-link');
       const otpEl = document.querySelector('#otp, input[name="otp"]');
-      return { succ, succTexts, errs: errs.slice(0, 5), hasOtp: !!otpEl, otpVisible: vis(otpEl) };
+      return { succ: succTexts.length > 0, succTexts, errs: errs.slice(0, 5), hasOtp: !!otpEl,
+        otpVisible: vis(otpEl), successPhrase, printLink,
+        urlPath: (typeof location !== 'undefined' && location && location.pathname) || '' };
     }).catch(() => ({ succ: false, succTexts: [], errs: [], hasOtp: false, otpVisible: false }));
+    let urlPath = (st && st.urlPath) || '';
+    if (!urlPath && this.page && typeof this.page.url === 'function') {
+      try { urlPath = new URL(this.page.url()).pathname; } catch { urlPath = ''; }
+    }
     return {
       succ: !!(st && st.succ),
       succTexts: (st && Array.isArray(st.succTexts)) ? st.succTexts : [],
       errs: (st && Array.isArray(st.errs)) ? st.errs : [],
       hasOtp: !!(st && st.hasOtp),
       otpVisible: !!(st && st.otpVisible),
+      successPhrase: !!(st && st.successPhrase),
+      printLink: !!(st && st.printLink),
+      urlPath: String(urlPath || '').slice(0, 120),
     };
   }
 
@@ -4380,6 +4420,151 @@ class StepHandler {
     };
   }
 
+  // ── SUBMIT-NETWORK-CONFIRM bridges (2026-12-22) ──
+  // User rule: even when BDRIS gives an error, our site should
+  // still get the submission taken — for the errors that are the
+  // SITE/session/seating failing, never by forcing a substantive
+  // rejection or changing one true value. Every bridge below is
+  // bounded, named in S4OTP-OUTCOME, and only ever runs when the
+  // network tap proves the application POST has not landed (or was
+  // answered with an explicit recoverable rejection).
+
+  // Nothing was sent: find out why on the page itself and re-seat
+  // exactly what did not seat — declaration, the CHOSEN relation,
+  // the filer's name, the exact phone, and the established
+  // single-name / backtick-dot logics when the site's own
+  // validateForm() is the blocker. Returns what it found; the
+  // caller decides the one re-click.
+  async _submitReseatBridge({ data = {}, fd = {}, cinnos = [] } = {}) {
+    const notes = [];
+    let withCinno = true;
+    try { await this._ensureDocsAttestation({
+      wantRelation: relationSiteValue(data.relation || (fd.s3 && fd.s3.relation)) || null,
+      otherRelation: isOtherPersonRelation(data.relation),
+      applicantNameFallback: applicantNameTransit(data),
+    }); notes.push('attestation'); } catch { /* probe below decides */ }
+    const phone = (data.s4prep && data.s4prep.phone) || data.phone || '';
+    if (phone) {
+      const exact = await this._ensureExactPhone(phone).catch(() => ({ ok: false }));
+      if (exact && exact.ok) notes.push('phone-exact');
+    }
+    let probe = await this._validateFormProbe().catch(() => ({ valid: null, errs: [] }));
+    if (probe.valid === false && fd.singleName && !fd.gatePassedNames) {
+      // Same established bridge as prep/submit-restore: the joined
+      // record name stays single, only the gate field is filled.
+      await fillDoubledLast(this.page, fd.s1 || {}, fd.singleName).catch(() => {});
+      await relaxEmptyLast(this.page, fd.singleName).catch(() => {});
+      notes.push('single-name');
+      probe = await this._validateFormProbe().catch(() => probe);
+    }
+    if (probe.valid === false && cinnos.length) {
+      withCinno = false; // mark-free site form; draft keeps the exact name
+      notes.push('cinno-mark-free');
+      await applyCinnos(this.page, cinnos, false).catch(() => {});
+      probe = await this._validateFormProbe().catch(() => probe);
+    }
+    return { withCinno, notes, valid: probe.valid,
+      errs: (probe.errs || []).map((t) => cleanSentence(t)).filter(Boolean).slice(0, 3) };
+  }
+
+  // Session/CSRF/blank/dead page, or a POST the site answered by
+  // refusing the session or the seating: rebuild the EXACT draft
+  // through the existing replay machinery (same step methods, exact
+  // documents and types, ward/geo matchers, docs re-upload — never
+  // a second implementation), re-seat the contact, and hand back
+  // only if the code field is really there. No code is re-sent
+  // here: the code the user already holds is typed by the caller,
+  // and if the site will not show the field without a new send,
+  // that is said plainly instead of guessed around.
+  async _replayForSubmit(data = {}, { fresh = false } = {}) {
+    const ctx = { ...data,
+      docs: (Array.isArray(data.docs) && data.docs.length) ? data.docs : ((data.s3 && data.s3.docs) || []),
+      relation: data.relation || (data.s3 && data.s3.relation),
+      other: data.other || (data.s3 && data.s3.other) };
+    if (!ctx.s1 || !Object.keys(ctx.s1).length) {
+      return { ok: false, reason: 'খসড়ার তথ্য এই চেষ্টায় হাতে নেই — খসড়া খুলে আবার জমা দিন, তথ্য অক্ষত আছে' };
+    }
+    let replay = null;
+    if (fresh) {
+      replay = await this._freshReplayToContact(ctx);
+    } else {
+      const det = await this._detectSiteStep().catch(() => ({ step: 0 }));
+      replay = (det.step === 6)
+        ? await this._freshReplayToContact(ctx)
+        : await this._replayToContact(det.step || 0, ctx);
+      if (!replay.ok && this._isPageMissingFailure(replay)) replay = await this._freshReplayToContact(ctx);
+    }
+    if (!replay || !replay.ok) {
+      return { ok: false, reason: cleanSentence((replay && replay.reason) || 'সরকারি সাইটে তথ্য আবার বসানো যায়নি — খসড়া অক্ষত আছে, কিছুক্ষণ পর আবার জমা দিন', 300) };
+    }
+    const email = (data.s4prep && data.s4prep.email) || data.email || '';
+    if (email) await this._typeInto(['#email', 'input[name="email"]'], email, 'ইমেইল', {}).catch(() => {});
+    const phone = (data.s4prep && data.s4prep.phone) || data.phone || '';
+    if (phone) {
+      const exact = await this._ensureExactPhone(phone).catch(() => ({ ok: false }));
+      if (!exact || !exact.ok) return { ok: false, rebuilt: true, reason: (exact && exact.reason) || 'মোবাইল নম্বর হুবহু বসেনি — জমা দেওয়া হয়নি, খসড়া অক্ষত আছে' };
+    }
+    const otpEl = await this._waitVisible(['#otp', 'input[name="otp"]', 'input[placeholder="OTP"]'], 8000);
+    if (!otpEl) {
+      return { ok: false, rebuilt: true,
+        reason: 'তথ্য নতুন করে বসানো হয়েছে, কিন্তু সাইট নতুন কোড ছাড়া কোডের ঘর দিচ্ছে না — আবার কোড পাঠিয়ে জমা দিন, খসড়া অক্ষত আছে' };
+    }
+    return { ok: true, replayed: replay.replayed || 'replay' };
+  }
+
+  // Still unknown after the network-bound wait (the POST may have
+  // landed): the ENGINE keeps watching this same session for a
+  // bounded few minutes instead of sending the user to a BDRIS
+  // login wall. A late number completes through the same success
+  // record path (token consumed once, signed proof, original
+  // record, COMPLETED); silence changes nothing — money stays
+  // held, the draft stays, no success is invented. Read-only
+  // probes only, and it stops the moment the page is swapped.
+  _startSubmitUnknownWatch({ net, data = {}, fd = {}, baselineAck = '', trace = {} } = {}) {
+    const t = this._submitTiming;
+    if (!t.unknownWatchMs || trace._watching) return null;
+    trace._watching = true;
+    const page = this.page;
+    const started = Date.now();
+    let stopped = false;
+    const finish = () => { stopped = true; trace._watching = false; if (net) net.detach(); };
+    const tick = async () => {
+      if (stopped) return;
+      try {
+        if (this.page !== page || Date.now() - started > t.unknownWatchMs) { finish(); return; }
+        const netAck = net && net.post.ackNum && net.post.ackNum !== baselineAck ? net.post.ackNum : '';
+        const domAck = netAck || await this._readLabelledAck().catch(() => '');
+        const ackNum = String(netAck || (domAck && domAck !== baselineAck ? domAck : ''))
+          .replace(/[০-৯]/g, (c) => String(c.charCodeAt(0) - 0x09E6));
+        if (/^\d{4,20}$/.test(ackNum) && !isSubmitTokenConsumed(data._chargeToken)) {
+          consumeSubmitToken(data._chargeToken);
+          let originalSaved = false;
+          try {
+            const rec = buildOriginalRec(fd, ackNum);
+            if (rec) originalSaved = this.saveOriginalRecord?.(ackNum, rec) === true;
+          } catch { /* receipt still stands */ }
+          console.log('S4OTP-WATCH:', JSON.stringify({ found: true, ackTail: ackNum.slice(-4),
+            stage: net ? net.stage() : null, afterMs: Date.now() - started }));
+          this.emit('BOT_STATUS', {
+            status: 'COMPLETED', message: '🎉 BDRIS আবেদন সফলভাবে জমা হয়েছে!',
+            level: 'ok', ackId: 'আবেদন নম্বর: ' + ackNum, ackNum,
+            submissionProof: signApplication(this.userId, ackNum),
+            chargeRef: chargeTokenRef(data._chargeToken),
+            screenshot: null, pdf: null, original: originalSaved ? { appId: ackNum } : null,
+          });
+          finish();
+          return;
+        }
+        this.emit('BOT_STATUS', { status: 'SUBMIT_WATCHING',
+          message: '⏳ সরকারি সাইটে জমার ফল খোঁজা হচ্ছে — পেজটি খোলা রাখুন, আবার জমা দেবেন না…' });
+      } catch { /* one bad probe never ends the watch early */ }
+      if (!stopped) { const h = setTimeout(tick, Math.max(1, t.unknownWatchPollMs)); if (h.unref) h.unref(); }
+    };
+    const first = setTimeout(tick, Math.max(1, t.unknownWatchPollMs));
+    if (first.unref) first.unref();
+    return { stop: finish };
+  }
+
   // S4OTP-OUTCOME (2026-12-22): the final submit used to be
   // journal-invisible — progress() is socket-only, so a live
   // SUBMIT_S4_OTP that failed in ~18s left NO lines between EMIT
@@ -4402,6 +4587,7 @@ class StepHandler {
       exit: null, clicked: false, submitClicks: 0, clickOk: null,
       confirmSeen: false, confirmClicked: false,
       freshError: false, freshErrorCount: 0, sawSuccess: false,
+      bridges: [], urlPath: null, _net: null, _watching: false, _startedAt: startedAt,
     };
     let result = null;
     let thrown = null;
@@ -4451,7 +4637,17 @@ class StepHandler {
             phoneTail: phoneDigits.length >= 7 ? phoneDigits.slice(-4) : '',
             failedField: failed0 && failed0.field ? scrubLogReason(failed0.field, 60) : null,
             reason: scrubLogReason(reason, 300),
+            // SUBMIT-NETWORK-CONFIRM: the stage the filing actually
+            // reached, the tap's scrubbed summary (counts/status/
+            // timing/booleans/number last-4/site sentence only),
+            // every bridge taken, and the page PATH (never a query).
+            stage: trace._net && trace._net.attached ? trace._net.stage() : null,
+            network: trace._net && trace._net.attached ? trace._net.summary() : null,
+            bridges: (trace.bridges || []).slice(0, 6),
+            urlPath: trace.urlPath || null,
+            watching: trace._watching || undefined,
           }));
+          if (trace._net && !trace._watching) trace._net.detach();
         } catch { /* journal only — never the filing */ }
       }
     }
@@ -4552,7 +4748,7 @@ class StepHandler {
       this.progress('❌ ' + otpExact.reason);
       return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, code: 'OTP_READBACK_MISMATCH', message: '❌ ' + otpExact.reason, failed: [{ field: 'OTP কোড', reason: otpExact.reason }] });
     }
-    const btn = await this._waitVisible([
+    let btn = await this._waitVisible([
       'button:has-text("সাবমিট")', 'button[type="submit"]',
     ], 12000);
     if (!btn) {
@@ -4560,6 +4756,16 @@ class StepHandler {
       this.progress('❌ জমা দেওয়ার বাটন পাওয়া যায়নি — আবার চেষ্টা করুন।');
       return definitiveSubmitFailure(data._chargeToken, this.userId, { ok: false, message: '❌ জমা দেওয়ার বাটন পাওয়া যায়নি — আবার চেষ্টা করুন।' });
     }
+
+    // SUBMIT-NETWORK-CONFIRM: tap BEFORE the first click, so
+    // "nothing was sent" is a proven fact, not an absence of DOM.
+    const net = tapSubmitNetwork(this.page);
+    trace._net = net;
+    // Automatic re-clicks (the established cinno/single/BRN
+    // branches below) may only run when the network proves the
+    // click sent nothing; with no tap their old DOM guards stand.
+    const canRetrySubmit = async (p) => (!net.attached || net.nothingSent())
+      && await this._canRetrySubmit(p, btn);
 
     // ═══ cinno (`) নীতি — 2026-10-11 live-verified ═══
     const cinnos = buildCinnos(fd);
@@ -4596,6 +4802,7 @@ class StepHandler {
       return (n && n !== baselineAck) ? n : '';
     };
     const cleanPost = (post, preErrs) => {
+      if (post && post.urlPath) trace.urlPath = post.urlPath;
       // SUBMIT-CONFIRM: the warning is never a validation error
       // and never feeds a retry branch.
       post.errs = (post.errs || []).filter((t) => !isSubmitConfirmWarning(t));
@@ -4662,6 +4869,7 @@ class StepHandler {
         baselineSucc = pre.succTexts || [];
         baselineAck = await this._readLabelledAck();
       }
+      if (net.attached && net.nothingSent()) confirmClicked = false; // a modal for a click that sent nothing may confirm the next
       trace.clicked = true; trace.submitClicks = (trace.submitClicks || 0) + 1;
       const _clickOk = await this._robustClick(btn, withCinno ? 'চূড়ান্ত সাবমিট' : 'চূড়ান্ত সাবমিট (cinno-বাদ)', 8000);
       trace.clickOk = typeof _clickOk === 'boolean' ? _clickOk : null;
@@ -4681,7 +4889,7 @@ class StepHandler {
     if (post.succ) {
       this.progress('✔ চূড়ান্ত সাবমিট গৃহীত হয়েছে');
     } else if ((post.freshErrs || []).some(t => /অক্ষর/.test(t)) && cinnos.length
-        && await this._canRetrySubmit(post, btn)) {
+        && await canRetrySubmit(post)) {
       // সাইট cinno নামে নিচ্ছে না — নাগরিক আটকাবে না: cinno বাদ দিয়ে সাথে সাথে আবার।
       // Guarded re-click only: still on the OTP step, this click's
       // FRESH error, button enabled, exact code back on the page.
@@ -4697,7 +4905,7 @@ class StepHandler {
     // সাবমিট (join-নাম trim থাকায় রেকর্ডে নাম একবারই থাকবে)
     if (!post.succ && !singleRestored && fd.singleName && !fd.gatePassedNames
         && (post.freshErrs || []).some(t => /আবশ্য|পূরণ|নাম|required|last/i.test(t))
-        && await this._canRetrySubmit(post, btn)) {
+        && await canRetrySubmit(post)) {
       singleRestored = true;
       if (await otpStillExact()) {
         await fillDoubledLast(this.page, fd.s1, fd.singleName);
@@ -4720,7 +4928,7 @@ class StepHandler {
     let s4BrnNote = null;
     const s4BrnAction = parentBrnSubmitAction(post.freshErrs || [], fd.s1.dob || data.applicantDob || this.applicantDob);
     if (!post.succ && s4BrnAction && s4BrnAction !== 'surface-only'
-        && await this._canRetrySubmit(post, btn) && await otpStillExact()) {
+        && await canRetrySubmit(post) && await otpStillExact()) {
       const landedF = await this._readParentLanded('father');
       const landedM = await this._readParentLanded('mother');
       console.log(`S4-PARENT-BRN-LANDED father-brn=${landedF.brn === null ? 'unknown' : (landedF.brn ? 'present' : 'empty')} mother-brn=${landedM.brn === null ? 'unknown' : (landedM.brn ? 'present' : 'empty')}`);
@@ -4751,7 +4959,169 @@ class StepHandler {
     let freshAckNum = '';
     let sawSuccess = !!post.succ;
     trace.sawSuccess = sawSuccess;
-    {
+    // SUBMIT-NETWORK-CONFIRM: with the tap attached the wait is
+    // bound to the NETWORK. A POST in flight is waited out (never
+    // reloaded, never re-clicked, visible progress so the frontend
+    // silence guard stays fed); nothing sent is repaired in this
+    // same press; a recoverable site error takes its bounded
+    // bridge; a substantive rejection stops with the site's own
+    // sentence. Virtual waited-ms (the polls we actually slept)
+    // bounds everything, so an instant test double travels minutes
+    // and a real slow page can never loop.
+    let terminal = null;
+    if (net.attached && !sawSuccess) {
+      const T = this._submitTiming;
+      let waited = 0; let sinceAction = 0; let settle = 0; let lastProgress = -T.progressEveryMs;
+      let reseatErrs = [];
+      const used = new Set();
+      const siteErr = () => cleanSentence(net.post.errorText || freshAccumulated[0] || reseatErrs[0] || '', 300);
+      const definitive = (reason) => { terminal = { kind: 'definitive', reason }; };
+      const unknown = (reason) => { terminal = { kind: 'unknown', reason: reason || SUBMIT_UNKNOWN_BN }; };
+      const reclick = async (withCinno = true) => {
+        const freshBtn = await this._waitVisible(['button:has-text("সাবমিট")', 'button[type="submit"]'], 8000).catch(() => null);
+        if (freshBtn) btn = freshBtn;
+        if (!btn || (await this._buttonState(btn)).disabled) return false;
+        if (!(await otpStillExact())) return false;
+        submitBlockReason = '';
+        post = await clickSubmit(withCinno);
+        sinceAction = 0; settle = 0;
+        return true;
+      };
+      const bridge = async (name, fn) => {
+        if (used.has(name)) return false;
+        used.add(name); trace.bridges.push(name);
+        console.log('S4OTP-BRIDGE:', JSON.stringify({ bridge: name, stage: net.stage() }));
+        return !!(await fn());
+      };
+      const replayBridge = async (fresh) => {
+        this.progress('🔄 সরকারি সাইটে সমস্যা হয়েছে — আপনার থাকা তথ্যই আবার বসিয়ে এই চাপেই জমা দেওয়া হচ্ছে…');
+        const r = await this._replayForSubmit(data, { fresh });
+        net.reattach(this.page);
+        if (!r.ok) { definitive(r.reason); return false; }
+        net.newAttempt();
+        return reclick(true);
+      };
+      while (!sawSuccess && !terminal) {
+        if (net.post.ackNum && net.post.ackNum !== baselineAck) {
+          sawSuccess = true; trace.sawSuccess = true;
+          freshAckNum = net.post.ackNum; ackText = 'আবেদন নম্বর: ' + freshAckNum; break;
+        }
+        if (post.succ) { sawSuccess = true; trace.sawSuccess = true; break; }
+        // Real clock too: a long replay plus a slow POST must still
+        // end inside the 600s op (receipt/watch, never a timeout
+        // that destroys the session under a landed filing).
+        if (waited >= T.maxWaitMs || Date.now() - (trace._startedAt || Date.now()) > 520000) {
+          if (net.postSent()) unknown();
+          else definitive(siteErr() || 'সরকারি সাইট জমার অনুরোধ নেয়নি — আবেদন জমা হয়নি, খসড়া অক্ষত আছে; কিছুক্ষণ পর আবার জমা দিন');
+          break;
+        }
+        await this.page.waitForTimeout(T.pollMs).catch(() => {});
+        waited += T.pollMs; sinceAction += T.pollMs;
+        post = cleanPost(await this._probeSubmitPost(), baselineErrs || []);
+        post = await maybeConfirm(post, baselineErrs || [], 0);
+        const labelled = await readFreshAck();
+        if (labelled) { sawSuccess = true; trace.sawSuccess = true; freshAckNum = labelled; ackText = 'আবেদন নম্বর: ' + labelled; break; }
+        if (post.succ || (net.post.ackNum && net.post.ackNum !== baselineAck)) continue;
+        const stage = net.stage();
+        if (waited - lastProgress >= T.progressEveryMs) {
+          lastProgress = waited;
+          this.progress(stage === 'post_in_flight'
+            ? '⏳ আবেদন সরকারি সাইটে যাচ্ছে — সার্ভার ধীর, পেজ বন্ধ করবেন না, আবার চাপবেন না…'
+            : '⏳ সরকারি সাইটের উত্তর আসার অপেক্ষায় — পেজ বন্ধ করবেন না, আবার চাপবেন না…');
+        }
+        if (stage === 'no_verify_request') {
+          // The click sent NOTHING (the live 53s case): proven not
+          // submitted, so repair is safe and owed in this press.
+          if (sinceAction < T.noRequestMs) continue;
+          if (!used.has('reseat')) {
+            await bridge('reseat', async () => {
+              this.progress('🔄 সাইট জমা নেয়নি — যা বসেনি তা হুবহু বসিয়ে এই চাপেই আবার দেওয়া হচ্ছে…');
+              const r = await this._submitReseatBridge({ data, fd, cinnos });
+              reseatErrs = r.errs || [];
+              return reclick(r.withCinno);
+            });
+          } else if (!used.has('replay')) {
+            await bridge('replay', () => replayBridge(false));
+          } else {
+            definitive(siteErr() || 'সরকারি সাইট জমার অনুরোধ নেয়নি — আবেদন জমা হয়নি, খসড়া অক্ষত আছে; কিছুক্ষণ পর আবার জমা দিন');
+          }
+        } else if (stage === 'verify_in_flight' || stage === 'post_in_flight') {
+          continue; // travelling: wait it out, touch nothing
+        } else if (stage === 'verify_rejected' || stage === 'verify_failed') {
+          const status = net.verify.status;
+          const cls = classifySubmitError(siteErr(), status);
+          if (cls === 'cap') {
+            definitive('এই মোবাইল নম্বরে আজকের কোডের সীমা শেষ — অন্য একটি মোবাইল নম্বর দিয়ে কোড পাঠান, খসড়া অক্ষত আছে');
+          } else if (net.verifyEverOk) {
+            definitive('কোড যাচাই হলেও সাইট আবেদন পাঠায়নি — আবেদন জমা হয়নি, নতুন কোডে আবার জমা দিন');
+          } else if (cls === 'session' && !used.has('replay')) {
+            await bridge('replay', () => replayBridge(true));
+          } else if (cls === 'reseat' && !used.has('reseat')) {
+            // Formatting/seating refusal, no POST landed: re-seat
+            // the exact data (mark-free name form included) once.
+            await bridge('reseat', async () => {
+              const r = await this._submitReseatBridge({ data, fd, cinnos });
+              reseatErrs = r.errs || reseatErrs;
+              return reclick(r.withCinno);
+            });
+          } else if ((stage === 'verify_failed' || (status && status >= 500)) && !used.has('transient-verify')) {
+            await bridge('transient-verify', async () => {
+              this.progress('🔄 সরকারি সার্ভার সাময়িক সমস্যা দিয়েছে — একটু থেমে এই চাপেই আবার জমা দেওয়া হচ্ছে…');
+              await this.page.waitForTimeout(T.transientDelayMs).catch(() => {});
+              waited += T.transientDelayMs;
+              return reclick(true);
+            });
+          } else if (stage === 'verify_failed' && !used.has('replay')) {
+            await bridge('replay', () => replayBridge(true));
+          } else {
+            definitive(siteErr() || (stage === 'verify_failed'
+              ? 'সরকারি সাইটে সংযোগ ছিঁড়ে গেছে — আবেদন জমা হয়নি, খসড়া অক্ষত আছে; কিছুক্ষণ পর আবার জমা দিন'
+              : 'কোডটি সাইট গ্রহণ করেনি — মোবাইলে আসা সর্বশেষ কোডটি বসিয়ে আবার জমা দিন'));
+          }
+        } else if (stage === 'verify_ok_no_post') {
+          // Code accepted, application never sent. The POST is
+          // PROVEN absent, so one careful completion click cannot
+          // duplicate; if the spent code is then refused, that exit
+          // is named honestly above (verifyEverOk), never blamed.
+          if (sinceAction < T.verifyPostGraceMs) continue;
+          if (!used.has('verify-ok-complete')) {
+            await bridge('verify-ok-complete', async () => {
+              this.progress('🔄 কোড যাচাই হয়েছে, জমাটি শেষ করা হচ্ছে…');
+              const r = await this._submitReseatBridge({ data, fd, cinnos });
+              reseatErrs = r.errs || reseatErrs;
+              return reclick(r.withCinno);
+            });
+            if (!terminal && net.stage() === 'verify_ok_no_post' && sinceAction === 0) continue;
+          } else {
+            definitive('কোড যাচাই হলেও সাইট আবেদন পাঠায়নি — আবেদন জমা হয়নি, নতুন কোডে আবার জমা দিন');
+          }
+        } else if (stage === 'post_failed') {
+          unknown(); // the POST left; it may have landed — watch, never re-send
+        } else if (stage === 'post_response') {
+          if (net.post.successPhrase || net.post.printLink) { sawSuccess = true; trace.sawSuccess = true; break; }
+          const status = net.post.status;
+          const err = siteErr();
+          const cls = classifySubmitError(err, status);
+          if (status && status >= 500) {
+            unknown(); // a 5xx can follow a saved record
+          } else if (cls === 'cap') {
+            definitive('এই মোবাইল নম্বরে আজকের কোডের সীমা শেষ — অন্য একটি মোবাইল নম্বর দিয়ে কোড পাঠান, খসড়া অক্ষত আছে');
+          } else if ((cls === 'session' || cls === 'reseat') && !used.has('replay')) {
+            // Explicit recoverable refusal: the site answered and
+            // did not take it, so rebuilding the exact draft once
+            // cannot duplicate a filing.
+            await bridge('replay', () => replayBridge(cls === 'session'));
+          } else if (err) {
+            definitive(err); // duplicate / substantive / unrecognised explicit refusal: the site's own sentence
+          } else if (settle < T.postSettleMs) {
+            settle += T.pollMs; // success shape may still be rendering
+          } else {
+            unknown();
+          }
+        }
+      }
+    }
+    if (!net.attached) {
       let deadline = Date.now() + 50000;
       let polls = 0;
       let maxPolls = 88;
@@ -4836,6 +5206,26 @@ class StepHandler {
     //      the site's own account status view is the check path;
     //  (3) fresh success + real labelled number -> DONE below.
     if (!sawSuccess || !/^\d{4,20}$/.test(ackNum)) {
+      // SUBMIT-NETWORK-CONFIRM terminal: definitive only when the
+      // tap PROVED the POST never landed or was explicitly refused
+      // (that, and only that, carries the signed refund proof);
+      // unknown only when a POST may have landed, and then the
+      // engine watches this session instead of handing the user a
+      // login wall. One direct Bengali reason, no codes or wrappers.
+      if (terminal && !sawSuccess) {
+        if (terminal.kind === 'definitive') {
+          this.progress('❌ ' + terminal.reason);
+          trace.exit = 'DEFINITIVE_FAILURE';
+          return definitiveSubmitFailure(data._chargeToken, this.userId,
+            { ok: false, message: '❌ ' + terminal.reason, failed: [{ field: 'চূড়ান্ত সাবমিট', reason: terminal.reason }] });
+        }
+        this._startSubmitUnknownWatch({ net, data, fd, baselineAck, trace });
+        this.progress('⚠️ ' + terminal.reason);
+        trace.exit = 'SUBMIT_OUTCOME_UNKNOWN';
+        return { ok: false, code: 'SUBMIT_OUTCOME_UNKNOWN', submitUnknown: true, watching: true,
+          message: '⚠️ ' + terminal.reason,
+          failed: [{ field: 'চূড়ান্ত সাবমিট', code: 'SUBMIT_OUTCOME_UNKNOWN', reason: terminal.reason }] };
+      }
       if (!sawSuccess) {
         const perr = cleanPost(await this._probeSubmitPost(), baselineErrs || []);
         const why = submitBlockReason || freshAccumulated[0] || (perr.errs || [])[0]
@@ -4859,10 +5249,11 @@ class StepHandler {
       const why = sawSuccess
         ? 'সাইট সাফল্যের বার্তা দেখিয়েছে কিন্তু আবেদন নম্বর পাওয়া যায়নি — নম্বর ছাড়া জমা নিশ্চিত বলা যায় না। ' + SUBMIT_UNKNOWN_BN
         : SUBMIT_UNKNOWN_BN;
+      if (net.attached) this._startSubmitUnknownWatch({ net, data, fd, baselineAck, trace });
       this.progress('⚠️ ' + why);
       trace.exit = 'SUBMIT_OUTCOME_UNKNOWN';
       return {
-        ok: false, code: 'SUBMIT_OUTCOME_UNKNOWN', submitUnknown: true,
+        ok: false, code: 'SUBMIT_OUTCOME_UNKNOWN', submitUnknown: true, watching: net.attached || undefined,
         message: '⚠️ ' + why,
         failed: [{ field: 'চূড়ান্ত সাবমিট', code: 'SUBMIT_OUTCOME_UNKNOWN', reason: why }],
       };

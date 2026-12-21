@@ -277,7 +277,7 @@ function mergeStepParams(params = {}, session = {}, cmdName = '') {
       };
     }
   }
-  if (cmdName === 'SUBMIT_S4_PREP' && (!merged.docs || !merged.docs.length) && session.docs && session.docs.length) {
+  if ((cmdName === 'SUBMIT_S4_PREP' || cmdName === 'SUBMIT_S4_OTP') && (!merged.docs || !merged.docs.length) && session.docs && session.docs.length) { // submit too: a session/seating bridge replays the EXACT documents
     merged.docs = session.docs;
   }
   return merged;
@@ -666,7 +666,7 @@ class BdrisEngineV2 {
       // heartbeats keep the frontend lock fed (it measures silence,
       // not total time); 300s would destroy the session mid-recovery.
       ['SUBMIT_S4_PREP', 'submitS4Prep', 600000],
-      ['SUBMIT_S4_OTP', 'submitS4', 180000], // submit-honesty: 50s outcome poll (+confirm extension/number poll/attachments) must finish inside the op, not race out as TIMEOUT,
+      ['SUBMIT_S4_OTP', 'submitS4', 600000], // SUBMIT-NETWORK-CONFIRM: the wait is bound to the network (a slow POST is waited out, recoverable errors take their bridge in the same press), so the op gets the same window as prep; progress heartbeats keep the frontend silence guard fed,
     ];
 
     for (const [cmdName, methodName, timeoutMs] of stepCommands) {
