@@ -28,7 +28,7 @@ const { isOriginalPending } = require('../../shared/originalsDir');
 const { verifyPdfChargeToken } = require('../middleware/originalPdfGate');
 const { mintOriginalLink } = require('../lib/originalLink');
 const { verifyApplication, verifyFilingFailure, validSubmitRef } = require('../../shared/bdrisApplicationProof');
-const { resolveSubmitRef, refundFailedFilingOrder } = require('../lib/bdrisFilingRefund');
+const { resolveSubmitRef, refundFailedFilingOrder, heldSubmitCharge } = require('../lib/bdrisFilingRefund');
 const { loadAddresses } = require('../../shared/bdrisAddressBook');
 
 const router = express.Router();
@@ -74,6 +74,13 @@ function canonicalAckNo(v) {
 function isAlreadyChargedError(e) {
   const m = String((e && e.message) || '');
   return /DUPLICATE_TRANSACTION/.test(m) || /duplicate key value violates unique constraint/.test(m) || e.code === '23505';
+}
+
+// One canonical client-key form for the submit charge AND its held
+// read below — the two must meet on the same ref or a held draft
+// would read as free. A dot must not break the 6-part charge token.
+function submitClientKey(v) {
+  return String(v || '').slice(0, 64).replace(/[^A-Za-z0-9_-]/g, '-');
 }
 
 // Get the bdris-apply service price (admin sets via Admin → Services).
@@ -130,7 +137,7 @@ router.post('/charge/submit', requireAuth, async (req, res) => {
     // consumes, so free service must not share one 'free' ref for
     // every filing (one success would block the next), and a dot in a
     // client key must not break the 6-part token.
-    const clientKey = ((req.body && req.body.idempotency_key) ? String(req.body.idempotency_key).slice(0, 64) : String(Date.now())).replace(/[^A-Za-z0-9_-]/g, '-');
+    const clientKey = submitClientKey((req.body && req.body.idempotency_key) || String(Date.now()));
     // FAILED-FILING REFUND: a refunded payment is spent — the retry
     // moves to the next generation ref and charges fresh, instead of
     // reading the returned debit as DUPLICATE and submitting free.
@@ -172,6 +179,42 @@ router.post('/charge/submit', requireAuth, async (req, res) => {
       });
     }
     res.status(500).json({ error: 'CHARGE_FAILED' });
+  }
+});
+
+// POST /api/bdris-apply/charge/held { idempotency_keys: [...] }
+// HELD-CHARGE READ (2026-12-22): which of the caller's drafts already
+// carry a submit charge, and exactly how much — so the draft list can
+// say "এই খসড়ায় ৳X ধরা আছে — পরের জমায় আবার কাটবে না" from server
+// truth, never a client guess. Read-only (POST only because a draft
+// list carries many keys): it charges nothing, refunds nothing and
+// writes no row. Owner-scoped by construction — the ref embeds the
+// authenticated user id and every query filters on it, so another
+// account's key reads as not held. A refunded payment is not held
+// (its generation is spent) and neither is a completed one; see
+// lib/bdrisFilingRefund.heldSubmitCharge.
+router.post('/charge/held', requireAuth, async (req, res) => {
+  const raw = req.body && req.body.idempotency_keys;
+  if (!Array.isArray(raw) || raw.length > 50) {
+    return res.status(400).json({ error: 'BAD_KEYS' });
+  }
+  try {
+    const held = [];
+    const seen = new Set();
+    for (const item of raw) {
+      const key = String(item || '');
+      const clientKey = submitClientKey(key);
+      if (!clientKey || seen.has(clientKey)) continue;
+      seen.add(clientKey);
+      const amount = await heldSubmitCharge(
+        db.query, req.user.id, 'bdris-apply-submit-' + clientKey + '-' + req.user.id);
+      if (amount > 0) held.push({ key, amount });
+    }
+    res.set('Cache-Control', 'private, no-store');
+    return res.json({ ok: true, held });
+  } catch (e) {
+    safeLog('[bdris-apply] held charge read error:', e.message);
+    return res.status(500).json({ error: 'HELD_READ_FAILED' });
   }
 });
 
