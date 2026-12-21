@@ -8210,6 +8210,17 @@ socket.on('BOT_STATUS', (d) => {
     if (S.otpStage === 'unknown') note(san(d.message || '⏳ সরকারি সাইটে জমার ফল খোঁজা হচ্ছে…'), 'warn');
     return;
   }
+  if (st === 'SUBMIT_WATCH_END') {
+    // The engine's watch ended without a number: say so on the
+    // unknown screen instead of "খোঁজা হচ্ছে" forever.
+    if (S.otpStage === 'unknown') {
+      const el = document.getElementById('submitWatchLine');
+      if (el) el.innerHTML = '<b>সরকারি সাইটে নম্বর পাওয়া যায়নি।</b> খসড়া আর ধরা টাকা অক্ষত আছে। <b>অন্ধভাবে আবার জমা দেবেন না।</b>';
+      note(san(d.message || 'সরকারি সাইটে নম্বর পাওয়া যায়নি।'), 'warn');
+      busy(false);
+    }
+    return;
+  }
   if (st === 'COMPLETED') {
     renderApplicationCompletion(d);
     return;

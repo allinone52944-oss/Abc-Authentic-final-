@@ -129,16 +129,29 @@ function startEngine() {
   });
   _procStartTime = Date.now(); // W-1 fix
   _lastProbeOk = 0; // W-1 fix: নতুন process-এর জন্য probe history রিসেট
+  let _stdoutRest = '';
   _proc.stdout.on('data', (d) => {
     const s = String(d);
     if (/listening|ready|BDRIS/i.test(s)) _ready = true;
     // Forward engine logs (2026-10-15): previously swallowed, making diagnosis impossible.
     // Filter out noisy page-console spam, keep important lines.
-    for (const line of s.split('\n')) {
+    // OUTCOME-TRUNCATION (2026-12-22, live-proven): every line was
+    // sliced to 300 chars here, so S4OTP-OUTCOME ended mid-field at
+    // exactly 300 ("phoneTa") and stage/network/bridges — the whole
+    // point of the tap — never reached the journal. Scrubbed outcome
+    // lines get room to finish; everything else keeps the 300 cap.
+    // Partial pipe chunks are buffered too, so a long line split
+    // across chunks is never forwarded as two halves.
+    _stdoutRest += s;
+    const lines = _stdoutRest.split('\n');
+    _stdoutRest = lines.pop() || '';
+    if (_stdoutRest.length > 8192) _stdoutRest = _stdoutRest.slice(-8192);
+    for (const line of lines) {
       const t = line.trim();
       if (!t) continue;
       if (/^PAGE-CONSOLE/.test(t) && !/error/i.test(t)) continue;
-      console.log('[bdris-apply:engine]', t.slice(0, 300));
+      const cap = /^(S4OTP-OUTCOME|S4OTP-WATCH|S4PREP-OUTCOME):/.test(t) ? 2000 : 300;
+      console.log('[bdris-apply:engine]', t.slice(0, cap));
     }
   });
   _proc.stderr.on('data', (d) => {

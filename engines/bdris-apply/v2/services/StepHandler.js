@@ -4527,7 +4527,20 @@ class StepHandler {
     const page = this.page;
     const started = Date.now();
     let stopped = false;
-    const finish = () => { stopped = true; trace._watching = false; if (net) net.detach(); };
+    let endSent = false;
+    const finish = (found) => {
+      stopped = true; trace._watching = false; if (net) net.detach();
+      // WATCH-END (2026-12-22): the watch used to expire in silence,
+      // so the screen said "খোঁজা হচ্ছে" forever — live, the user was
+      // still staring at it minutes after the engine had stopped.
+      if (!found && !endSent) {
+        endSent = true;
+        console.log('S4OTP-WATCH:', JSON.stringify({ found: false,
+          stage: net ? net.stage() : null, afterMs: Date.now() - started }));
+        this.emit('BOT_STATUS', { status: 'SUBMIT_WATCH_END',
+          message: 'সরকারি সাইটে নম্বর পাওয়া যায়নি — খসড়া আর ধরা টাকা অক্ষত আছে।' });
+      }
+    };
     const tick = async () => {
       if (stopped) return;
       try {
@@ -4552,7 +4565,7 @@ class StepHandler {
             chargeRef: chargeTokenRef(data._chargeToken),
             screenshot: null, pdf: null, original: originalSaved ? { appId: ackNum } : null,
           });
-          finish();
+          finish(true);
           return;
         }
         this.emit('BOT_STATUS', { status: 'SUBMIT_WATCHING',
@@ -4620,32 +4633,30 @@ class StepHandler {
             otpDigits.length >= 4 ? otpDigits.replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]) : '',
             phoneDigits.length >= 7 ? phoneDigits : ''].filter(Boolean);
           for (const v of exact) reason = reason.split(v).join('•••');
+          // Stage/network FIRST, reason last: live, a 300-char
+          // forwarder cap cut this line at "phoneTa" and the tap's
+          // whole answer was lost. The cap is fixed in the adapter;
+          // this order means no future cap can eat the cause first.
           console.log('S4OTP-OUTCOME:', JSON.stringify({
+            stage: trace._net && trace._net.attached ? trace._net.stage() : null,
             exit: safeCode(trace.exit)
               || safeCode(result && result.code)
               || (result && result.ok ? 'SUCCESS' : 'RETURNED_FAILURE'),
+            durationMs: Date.now() - startedAt,
+            submitClicks: trace.submitClicks, bridges: (trace.bridges || []).slice(0, 6),
+            network: trace._net && trace._net.attached ? trace._net.summary() : null,
+            urlPath: trace.urlPath || null, watching: trace._watching || undefined,
             ok: !!(result && result.ok),
             code: safeCode((result && result.code) || (failed0 && failed0.code)),
             definitive: !!(result && result.filingFailed),
             unknown: !!(result && result.submitUnknown),
-            clicked: trace.clicked, submitClicks: trace.submitClicks,
-            clickOk: trace.clickOk,
+            clicked: trace.clicked, clickOk: trace.clickOk,
             confirmSeen: trace.confirmSeen, confirmClicked: trace.confirmClicked,
             freshError: trace.freshError, freshErrorCount: trace.freshErrorCount,
             sawSuccess: trace.sawSuccess,
-            durationMs: Date.now() - startedAt,
             phoneTail: phoneDigits.length >= 7 ? phoneDigits.slice(-4) : '',
             failedField: failed0 && failed0.field ? scrubLogReason(failed0.field, 60) : null,
-            reason: scrubLogReason(reason, 300),
-            // SUBMIT-NETWORK-CONFIRM: the stage the filing actually
-            // reached, the tap's scrubbed summary (counts/status/
-            // timing/booleans/number last-4/site sentence only),
-            // every bridge taken, and the page PATH (never a query).
-            stage: trace._net && trace._net.attached ? trace._net.stage() : null,
-            network: trace._net && trace._net.attached ? trace._net.summary() : null,
-            bridges: (trace.bridges || []).slice(0, 6),
-            urlPath: trace.urlPath || null,
-            watching: trace._watching || undefined,
+            reason: scrubLogReason(reason, 200),
           }));
           if (trace._net && !trace._watching) trace._net.detach();
         } catch { /* journal only — never the filing */ }

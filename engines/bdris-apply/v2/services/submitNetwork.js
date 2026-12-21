@@ -72,7 +72,7 @@ function cleanSentence(s, cap = 220) {
 function postErrorSentence(html) {
   const src = String(html || '');
   if (!src) return '';
-  const re = /<(div|span|p|li|label|small)[^>]*class="[^"]*(?:alert-danger|alert-error|text-danger|invalid-feedback|jq-icon-error|error-message|has-error)[^"]*"[^>]*>([\s\S]*?)<\/\1>/gi;
+  const re = /<(div|span|p|li|label|small)[^>]*class="[^"]*(?:alert-danger|alert-error|text-danger|invalid-feedback|jq-icon-error|error-message|has-error|validation|error-summary|toast-error)[^"]*"[^>]*>([\s\S]*?)<\/\1>/gi;
   let m;
   const found = [];
   while ((m = re.exec(src)) && found.length < 3) {
@@ -85,6 +85,16 @@ function postErrorSentence(html) {
   if (labelErr) {
     const t = cleanSentence(stripTags(labelErr[1]));
     if (t && t.length >= 4) return t;
+  }
+  // AJAX/JSON answer: only the site's own message/error string.
+  if (/^\s*[{[]/.test(src)) {
+    try {
+      const j = JSON.parse(src);
+      const cand = [j && j.message, j && j.error,
+        j && j.errors && Object.values(j.errors).flat()[0],
+        j && j.data && j.data.message].find((v) => typeof v === 'string' && v.trim());
+      if (cand) return cleanSentence(cand);
+    } catch { /* not JSON after all */ }
   }
   if (!/<form[\s>]/i.test(src)) {
     const h = src.match(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/i) || src.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -138,9 +148,10 @@ function tapSubmitNetwork(firstPage, opts = {}) {
   const now = typeof opts.now === 'function' ? opts.now : () => Date.now();
   const state = {
     attached: !!(page && typeof page.on === 'function'),
-    verify: { requests: 0, pending: 0, status: null, isVerified: null, failed: false, durationMs: null, startedAt: null, answeredAt: null },
+    verify: { requests: 0, pending: 0, status: null, isVerified: null, failed: false, durationMs: null, startedAt: null, answeredAt: null, reading: false },
     post: { requests: 0, pending: 0, status: null, failed: false, durationMs: null, startedAt: null, answeredAt: null,
-      successPhrase: false, printLink: false, ackNum: '', errorText: '', bodyRead: false },
+      successPhrase: false, printLink: false, ackNum: '', errorText: '', bodyRead: false,
+      reading: false, bodyBytes: null, hasForm: null, locationPath: null, finalStatus: null, finalPath: null },
     // A verify the site once accepted stays accepted, even if a
     // later careful re-click is refused because the code is spent.
     verifyEverOk: false,
@@ -171,18 +182,53 @@ function tapSubmitNetwork(firstPage, opts = {}) {
       : (s.startedAt ? Math.max(0, s.answeredAt - s.startedAt) : null);
     return kind;
   };
+  const applyPostBody = (s, body) => {
+    if (!body) return;
+    s.bodyRead = true; s.bodyBytes = body.length; s.hasForm = /<form[\s>]/i.test(body);
+    s.successPhrase = s.successPhrase || body.includes(SUCCESS_PHRASE);
+    s.printLink = s.printLink || body.includes(PRINT_PATH);
+    if (!s.ackNum) s.ackNum = (s.successPhrase || s.printLink) ? labelledNumber(stripTags(body)) || labelledNumber(body) : '';
+    if (!s.successPhrase && !s.errorText) s.errorText = postErrorSentence(body);
+  };
   const onResponse = async (res) => {
     try {
       const req = typeof res.request === 'function' ? res.request() : null;
       const hint = kindOf(req && req.method && req.method(), pathnameOf(res.url && res.url()));
+      // REDIRECT-FINAL (2026-12-22): a form POST commonly answers
+      // 302 with an empty body and the REAL answer (success page or
+      // the form again with its errors) is the document GET that
+      // follows. The tap watched only the POST, so that shape read
+      // as "answered, nothing recognisable" and settled to unknown
+      // in ~31s live. After a POST, the next document response is
+      // this filing's final page and is read the same scrubbed way.
+      if (!hint && state.post.requests > 0 && req
+          && String((req.method && req.method()) || '').toUpperCase() === 'GET'
+          && (!req.resourceType || req.resourceType() === 'document')) {
+        const s = state.post;
+        s.finalStatus = typeof res.status === 'function' ? res.status() : null;
+        s.finalPath = pathnameOf(res.url && res.url()) || null;
+        s.reading = true;
+        try { applyPostBody(s, typeof res.text === 'function' ? await res.text() : ''); }
+        catch { /* DOM probe still stands */ } finally { s.reading = false; }
+        return;
+      }
       const kind = settle(req, hint);
       if (!kind) return;
       const s = state[kind];
       s.status = typeof res.status === 'function' ? res.status() : null;
+      if (kind === 'post') {
+        try {
+          const h = (typeof res.headers === 'function' && res.headers()) || {};
+          if (h.location) s.locationPath = pathnameOf(new URL(h.location, 'https://bdris.gov.bd').href) || null;
+        } catch { /* no headers on a test double */ }
+      }
+      // pending dropped at settle(); body still travelling must not
+      // read as an answered-but-empty response.
+      s.reading = true;
       let body = '';
       try { body = typeof res.text === 'function' ? await res.text() : ''; } catch { body = ''; }
+      finally { s.reading = false; }
       if (kind === 'verify') {
-        // ONLY the boolean. The rest of that body is never read.
         s.isVerified = null;
         try {
           const j = JSON.parse(body);
@@ -192,12 +238,7 @@ function tapSubmitNetwork(firstPage, opts = {}) {
         if (s.isVerified === true) state.verifyEverOk = true;
         return;
       }
-      s.bodyRead = !!body;
-      if (!body) return;
-      s.successPhrase = body.includes(SUCCESS_PHRASE);
-      s.printLink = body.includes(PRINT_PATH);
-      s.ackNum = (s.successPhrase || s.printLink) ? labelledNumber(stripTags(body)) || labelledNumber(body) : '';
-      if (!s.successPhrase) s.errorText = postErrorSentence(body);
+      applyPostBody(s, body);
       if (!s.successPhrase && s.status && s.status < 500) state.postEverRejected = true;
     } catch { /* a tap never breaks the filing */ }
   };
@@ -233,9 +274,10 @@ function tapSubmitNetwork(firstPage, opts = {}) {
   // What was ever proven (code accepted, POST refused) is kept.
   state.newAttempt = () => {
     state.attempts++;
-    state.verify = { requests: 0, pending: 0, status: null, isVerified: null, failed: false, durationMs: null, startedAt: null, answeredAt: null };
+    state.verify = { requests: 0, pending: 0, status: null, isVerified: null, failed: false, durationMs: null, startedAt: null, answeredAt: null, reading: false };
     state.post = { requests: 0, pending: 0, status: null, failed: false, durationMs: null, startedAt: null, answeredAt: null,
-      successPhrase: false, printLink: false, ackNum: '', errorText: '', bodyRead: false };
+      successPhrase: false, printLink: false, ackNum: '', errorText: '', bodyRead: false,
+      reading: false, bodyBytes: null, hasForm: null, locationPath: null, finalStatus: null, finalPath: null };
     inflight.clear();
   };
   state.nothingSent = () => state.verify.requests === 0 && state.post.requests === 0;
@@ -244,9 +286,9 @@ function tapSubmitNetwork(firstPage, opts = {}) {
   // The one stage name the journal and the outcome logic share.
   state.stage = () => {
     const v = state.verify; const p = state.post;
-    if (p.pending > 0) return 'post_in_flight';
+    if (p.pending > 0 || p.reading) return 'post_in_flight';
     if (p.requests > 0) return p.failed ? 'post_failed' : 'post_response';
-    if (v.pending > 0) return 'verify_in_flight';
+    if (v.pending > 0 || v.reading) return 'verify_in_flight';
     if (v.requests === 0) return 'no_verify_request';
     if (v.failed) return 'verify_failed';
     if (v.isVerified === true) return 'verify_ok_no_post';
@@ -266,7 +308,10 @@ function tapSubmitNetwork(firstPage, opts = {}) {
       failed: state.post.failed || undefined, durationMs: state.post.durationMs,
       successPhrase: state.post.successPhrase || undefined, printLink: state.post.printLink || undefined,
       ackTail: state.post.ackNum ? state.post.ackNum.slice(-4) : undefined,
-      error: state.post.errorText || undefined },
+      error: state.post.errorText || undefined,
+      bodyBytes: state.post.bodyBytes, hasForm: state.post.hasForm,
+      locationPath: state.post.locationPath || undefined,
+      finalStatus: state.post.finalStatus, finalPath: state.post.finalPath || undefined },
   });
   return state;
 }
