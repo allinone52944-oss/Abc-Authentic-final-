@@ -34,7 +34,7 @@ function load() {
     showBanner: (cls, htmlText, fn, label) => calls.banner.push({ cls, htmlText, fn, label }),
   };
   vm.createContext(ctx);
-  vm.runInContext((html.match(/const FAMILY_180_BN = '[^']+';/)||[''])[0] + '\n' + ['san', 'isEngineFailure','isParentBrnExemptClient','isOtpCapReason','parentDataComplete','parentSyncPending',
+  vm.runInContext((html.match(/const FAMILY_180_BN = '[^']+';/)||[''])[0] + '\n' + ['san', 'cleanErrorText', 'isEngineFailure','isParentBrnExemptClient','isOtpCapReason','parentDataComplete','parentSyncPending',
     'isFamily180Client','syncReasonText','markParentSyncBlocked','clearParentSyncPending','parentSyncPendingHtml',
     'continueOwnFlowAfterParentBlock','advanceLocalIfParentPending','handleParentSyncPrepFailure']
     .map(extractFn).join('\n'), ctx);
@@ -53,7 +53,7 @@ describe('BDRIS Next blocked, own flow continues', () => {
     assert.deepEqual(calls.go, [4]); assert.equal(S.d.bdrisSync.parents, 'pending');
     assert.equal(JSON.stringify(S.d.s2), before);
     assert.equal(S._passedOps.SUBMIT_S2, undefined, 'never fake BDRIS advance');
-    assert.match(ctx.parentSyncPendingHtml(), /BDRIS sync বাকি/);
+    assert.ok(ctx.parentSyncPendingHtml().includes(reason), 'pending line carries the exact reason alone');
     assert.ok(!ctx.parentSyncPendingHtml().includes('✔'));
   });
 
@@ -75,7 +75,8 @@ describe('BDRIS Next blocked, own flow continues', () => {
     ];
     assert.equal(ctx.handleParentSyncPrepFailure({ blocked: true }, failed, () => retries++), true);
     assert.match(S.d.bdrisSync.reason, /একাধিক/);
-    assert.match(calls.banner[0].htmlText, /কোনো কোড পাঠানো বা জমা হয়নি/);
+    assert.match(calls.banner[0].htmlText, /একাধিক/);
+    assert.doesNotMatch(calls.banner[0].htmlText, /কোড পাঠানো হয়েছে|জমা হয়েছে/, 'exact reason alone, no fake OTP/submit claim');
     calls.banner[0].fn(); assert.equal(retries, 1);
   });
 

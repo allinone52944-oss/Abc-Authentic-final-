@@ -203,11 +203,12 @@ describe('contact-blank recovery', () => {
     assert.strictEqual(radioWaits, 2);
   });
 
-  it('frontend: engine failure heading is not data blame; timeouts wired', () => {
+  it('frontend: engine failure is never data blame (no heading at all); timeouts wired', () => {
     const root = path.join(__dirname, '..', '..', '..', '..');
     const html = fs.readFileSync(path.join(root, 'frontend/bdris-apply.html'), 'utf8');
     assert.match(html, /function isEngineFailure/);
-    assert.match(html, /সরকারি সাইটে সমস্যা — আপনার তথ্যের ভুল নয়/);
+    assert.ok(!html.includes('অনুগ্রহ করে নিচের তথ্যগুলো ঠিক করুন:<ul>'), 'premium errors: no fix-your-fields heading for a blank page');
+    assert.match(html, /সরকারি সাইটের ফর্ম খোলা যায়নি/);
     assert.match(html, /showFail\(_failLines, isEngineFailure\(failed\)\)/);
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     assert.ok(server.includes("['SUBMIT_S4_PREP', 'submitS4Prep', 600000]"));

@@ -494,8 +494,9 @@ describe('zone/ward failure visibility (2026-10-25 zone fix)', () => {
     // SESSION_EXPIRED names the session refresh, other errors keep
     // the original "list did not arrive" wording. Both are error
     // banners on the kept select, never a degrade to text.
-    expect(m[1]).toMatch(/showBanner\('err', \/SESSION_EXPIRED\/\.test\(zoneErr\)/);
-    expect(m[1]).toContain("L.lbl + ' তালিকা আসেনি ('");
+    expect(m[1]).toMatch(/\/SESSION_EXPIRED\/\.test\(zoneErr\)/);
+    expect(m[1]).toContain("showBanner('err', zoneBn");
+    expect(m[1]).toContain("L.lbl + ' তালিকা আসেনি।'"); // premium errors: no raw code in parens
     expect(m[1]).toContain('geoLoad(k, Ls, data, wantOv).catch(warmFailNote)');
     expect(m[1]).toMatch(/setGeoState\(k, Ls, 'error'\)/);
     // The degradeToText call must not be on the zone/ward empty path:
@@ -564,12 +565,15 @@ describe('ALL-BUGS cycle (2026-10-30): OTP view, real errors, PDF path, step-1, 
     // OTP prep: the coded OTP item + submitted tail (never failed[0]
     // noise); other ops keep the first real reason.
     expect(html).toMatch(/otpErrorText\(d\.phoneTail \|\| _prepPhone, failed\)/);
-    expect(html).toMatch(/san\(_firstReason \|\| 'একটি ধাপে সমস্যা হয়েছে'\)/);
+    expect(html).toMatch(/cleanErrorText\(_firstReason \|\| 'সমস্যা হয়েছে।'\)/);
   });
 
   test('(b) S4_PREP 400-cap shows the real reason + number-change recovery, never a resend trap', () => {
     expect(html).toMatch(/সর্বোচ্চ ৫ বার\|maximum 5 times/);
-    expect(html).toMatch(/এই নম্বরে আর কোড আসবে না, অন্য নম্বর ব্যবহার করুন/);
+    // Premium errors (2026-12-22): exact cap reason alone; the
+    // number-change recovery is the card's button, never a resend.
+    expect(html).toMatch(/'নম্বর বদলান'\)/);
+    expect(html).not.toMatch(/পরের কাজ: অন্য fresh নম্বর/);
   });
 
   test('(d) original-PDF retries wait for a connection and surface server failures', () => {
@@ -614,7 +618,7 @@ describe('ALL-BUGS cycle (2026-10-30): OTP view, real errors, PDF path, step-1, 
 
   test('(h) S4_OTP failure branches on the machine-readable OTP-step code with true bot-path recovery', () => {
     expect(html).toMatch(/d\.code === 'BOT_PAGE_NOT_ON_OTP_STEP'/);
-    expect(html).toMatch(/বটের পথে আবার কোড পাঠান/);
+    expect(html).toMatch(/সরকারি সাইট কোডের ধাপে নেই/);
   });
 
   test('(i) submitted record links its original PDF; pending reports flush; draft delete survives a dead socket', () => {

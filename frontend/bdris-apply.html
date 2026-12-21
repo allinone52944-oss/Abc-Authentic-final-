@@ -454,7 +454,7 @@ input.bad, select.bad{border-color:var(--status-danger); box-shadow:0 0 0 3px rg
 <link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
 <script src="/js/service-navigation.js?v=20261222-services-1" defer></script>
 <script src="/js/engine-feedback.js?v=20261211-1" defer></script>
-<link rel="stylesheet" href="/css/bdris-application-clean.css?v=20261212-2">
+<link rel="stylesheet" href="/css/bdris-application-clean.css?v=20261222-1">
 <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
   <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
   <script src="/js/service-success.js?v=20261201-1" defer></script>
@@ -571,12 +571,12 @@ socket.on('connect_error', (err) => {
     refreshAccessToken().then((st) => {
       if (st === 'ok') { try { socket.connect(); } catch (e) {} }
       else if (st === 'expired') showBanner('err',
-        'সেশন শেষ হয়ে গেছে — আবার লগইন করুন, তারপর পেজটি রিলোড করুন।',
+        'সেশন শেষ হয়ে গেছে।',
         () => { location.href = '/login.html?next=' + encodeURIComponent(location.pathname); },
         'লগইন করুন');
       else if (!_netWarnShown) { // DRAFTS/AUTH (C5): transient, NOT session-over
         _netWarnShown = true;
-        showBanner('warn', 'সার্ভারের সাথে সংযোগে সমস্যা হচ্ছে… স্বয়ংক্রিয়ভাবে আবার চেষ্টা চলছে।');
+        showBanner('warn', 'সংযোগে সমস্যা হচ্ছে — আবার চেষ্টা চলছে।');
       }
     });
     return;
@@ -585,7 +585,7 @@ socket.on('connect_error', (err) => {
   // transient warning so a dead backend is never mistaken for a silent hang
   if (!socket.connected && !_netWarnShown) {
     _netWarnShown = true;
-    showBanner('warn', 'সার্ভারের সাথে সংযোগে সমস্যা হচ্ছে… স্বয়ংক্রিয়ভাবে আবার চেষ্টা চলছে।');
+    showBanner('warn', 'সংযোগে সমস্যা হচ্ছে — আবার চেষ্টা চলছে।');
   }
 });
 socket.on('connect', () => {
@@ -1097,9 +1097,17 @@ function note(msg, cls = '', fromBusy = false) {
   // নীরব মোড: চলমান-কাজের (info) বার্তা দেখানো হয় না — ক্লিকের সাথে সাথে পেছনে কাজ হয়ে
   // পরের পর্দা আসে, যেন একজনই কাজ করছে। শুধু সফলতা/সতর্কতা/ভুল দেখানো হয়।
   if (cls !== 'ok' && cls !== 'warn' && cls !== 'err') return;
+  // PREMIUM ERRORS (2026-12-22): one failure = one card. While the
+  // error card is on screen a warn/err note is that same failure
+  // said again (live: cap banner + fail box + note, three boxes for
+  // one 400) — it never renders. Waiting notes come through busy(),
+  // which clears the card first, so progress is never swallowed.
+  if ((cls === 'warn' || cls === 'err') && !fromBusy && S._errCard) return;
   const n = $('liveNote');
   if (!n) return;
-  n.innerHTML = '<span>' + esc(san(msg)) + '</span>';
+  const _txt = (cls === 'warn' || cls === 'err') && !fromBusy && typeof cleanErrorText === 'function'
+    ? cleanErrorText(msg) : san(msg);
+  n.innerHTML = '<span>' + esc(_txt) + '</span>';
   n.className = 'livenote on ' + sanitizeCls(cls);
   S._busyNoteOn = !!fromBusy; // only busy()'s own waiting note is busy()'s to clear
 }
@@ -1126,6 +1134,8 @@ function busy(on, msg, watchdogMs) {
   // send, submit…) — it must be VISIBLE, not dropped by note()'s info
   // filter. 'warn' (amber) is the waiting state; 'ok' would lie that the
   // work already succeeded. The watchdog's own late message is 'warn' too.
+  // A new attempt starting retires the last failure's card.
+  if (on && typeof clearErrorCard === 'function') clearErrorCard();
   if (on && msg) note(msg, 'warn', true);
   // SESSION-FRESH/draft banner (audit item 5): busy(false) never
   // cleared its own waiting note, so 'খসড়া প্রস্তুত হচ্ছে…' stayed
@@ -1259,7 +1269,7 @@ function normVerifyState(v) {
   return undefined;
 }
 function parentBadgeHtml(v, r) {
-  const reason = r ? '<div class="vreason">' + esc(r) + '</div>' : '';
+  const reason = r ? '<div class="vreason">' + esc(cleanErrorText(r)) + '</div>' : '';
   if (v === true) return '<span class="vbadge ok">✔ যাচাই সফল</span>';
   if (v === false) return '<span class="vbadge warn">✖ যাচাই মেলেনি</span>' + reason;
   if (v === 'inconclusive') return '<span class="vbadge warn">⚠️ যাচাই নিশ্চিত হয়নি</span>' + reason;
@@ -1355,8 +1365,7 @@ function clearParentSyncPending() {
 function parentSyncPendingHtml() {
   const x = parentSyncPending();
   if (!x) return '';
-  return '<p class="hint" id="bdrisSyncPending">ℹ️ <b>BDRIS sync বাকি</b> — ' + esc(x.reason || 'পিতামাতার ধাপ BDRIS-এ এখনো এগোয়নি') +
-    ' আপনার তথ্য অপরিবর্তিত আছে; বাকি তথ্য এখানে শেষ করুন, কোড পাঠানোর আগে ইঞ্জিন আবার BDRIS sync চেষ্টা করবে।</p>';
+  return '<p class="hint" id="bdrisSyncPending">' + esc(cleanErrorText(x.reason || 'পিতামাতার ধাপ এগোয়নি।')) + '</p>';
 }
 function continueOwnFlowAfterParentBlock(d, failed) {
   if (!markParentSyncBlocked(d, failed)) return false;
@@ -1390,8 +1399,7 @@ function handleParentSyncPrepFailure(d, failed, retryFn) {
   dropSent('SUBMIT_S4_PREP');
   opAbort(); busy(false); hideFail();
   autoSaveDraft(6);
-  showBanner('warn', 'ℹ️ BDRIS sync এখনো বাকি — ' + esc(S.d.bdrisSync.reason) +
-    ' পূর্ণ খসড়া এখানেই আছে, কোনো কোড পাঠানো বা জমা হয়নি।', () => { hideBanner(); retryFn(); }, 'আবার sync চেষ্টা করুন');
+  showBanner('warn', esc(cleanErrorText(S.d.bdrisSync.reason)), () => { hideBanner(); retryFn(); }, 'আবার চেষ্টা করুন');
   return true;
 }
 /* Documents-step Next blocked on BDRIS (DOCS_NEXT_BLOCKED, after the
@@ -1432,8 +1440,7 @@ function clearDocsSyncPending() {
 function docsSyncPendingLine() {
   const x = docsSyncPending();
   if (!x) return '';
-  return '<p class="hint" id="docsSyncPending">ℹ️ <b>কাগজপত্র BDRIS-এ বাকি</b> — ' + esc(x.reason || 'কাগজপত্রের ধাপ BDRIS-এ এখনো এগোয়নি') +
-    ' আপনার তথ্য ও কাগজ অপরিবর্তিত আছে; কোড পাঠানো হয়নি।</p>';
+  return '<p class="hint" id="docsSyncPending">' + esc(cleanErrorText(x.reason || 'কাগজপত্রের ধাপ এগোয়নি।')) + '</p>';
 }
 function docsSyncPendingHtml() {
   return '<div id="docsSyncPendingWrap">' + docsSyncPendingLine() + '</div>';
@@ -1448,7 +1455,7 @@ function paintDocsSyncPending() {
 function showDocsBlockedBanner() {
   const x = docsSyncPending();
   if (!x) return;
-  showBanner('warn', '⚠️ ' + esc(x.reason) + ' — কাগজপত্র BDRIS-এ এখনো এগোয়নি, তাই কোড পাঠানো হয়নি। আপনার পূর্ণ তথ্য ও কাগজ এখানেই অপরিবর্তিত আছে।',
+  showBanner('warn', esc(cleanErrorText(x.reason)),
     documentsReturnAction, docsReadyForResend() ? '📎 কাগজ আবার পাঠান' : '📎 কাগজপত্রে ফিরুন');
 }
 function s2InFlight() {
@@ -1494,25 +1501,178 @@ function isEngineFailure(failed) {
     || ['DOCS_ANCHORS_MISSING', 'BDRIS_PAGE_NOT_LOADED', 'BDRIS_UNREACHABLE'].includes(x.code)
     || /^BOT_PAGE_NOT_ON_/.test(x.code || '')));
 }
-function showFail(list, engineFailure) {
+/* ═══════════ PREMIUM ERRORS (2026-12-22, user's direct order) ═══════════
+   "error gula primium vabe dik sojasuji — 'একই মোবাইল নম্বর সর্বোচ্চ
+   ৫ বার ব্যবহার করতে পারবেন।' erokom extra kono kico na diye".
+   Live, ONE OTP 400 rendered as a warning box ("6500-এ শেষ হওয়া
+   নম্বরে কোড পাঠানোর চেষ্টা হয়েছে। BDRIS বলছে: সাইটের সেন্ড-জবাব:
+   400 — … পরের কাজ: …") AND an error box ("অনুগ্রহ করে নিচের
+   তথ্যগুলো ঠিক করুন: • ওটিপি পাঠান — সাইটের সেন্ড-জবাব: 400 — …"),
+   each under a সতর্কতা/সমস্যা হয়েছে heading. Now:
+   (1) ONE card per failure — showFail, warn/err showBanner and the
+       warn/err note all arbitrate into S._errCard; a later banner for
+       a failure already on screen contributes only its recovery
+       BUTTON, never a second box or a second wording;
+   (2) the text is the exact site reason ALONE — wrappers, status
+       codes, op/field prefixes, machine codes, DOM field paths and
+       reassurance tails are stripped HERE, at display only. Engine
+       reasons, classifiers, failure_reason and the journal
+       (S4OTP-OUTCOME / OTP-SEND-NET) keep the full diagnostic text
+       untouched; no logic, charge, proof or submit path reads this;
+   (3) no heading, no bullet for a single reason — the scoped CSS in
+       bdris-application-clean.css also drops the shared feedback
+       adapter's সতর্কতা/সমস্যা হয়েছে ::before on this page.
+   A genuine field name survives when the reason does not name it
+   ("পিতার জন্ম নিবন্ধন — …"), and several real problems stay several
+   short lines. Submit-outcome-unknown keeps its money/duplicate
+   lines: that is safety information, not wrapper. */
+function cleanErrorText(raw) {
+  const OP_PREFIX = /^(ওটিপি পাঠান|OTP কোড|চূড়ান্ত সাবমিট|কোড পাঠানো|কোড জমা দেওয়া|ডকুমেন্ট ধাপ|ডকুমেন্ট পেজ|ডকুমেন্ট|কাগজপত্র|পুনঃচেষ্টা|ফরম যাচাই|সরকারি সাইট|যোগাযোগ ধাপ|ব্যক্তির ধাপ|পিতামাতার ধাপ|পিতামাতার তথ্য|ঠিকানার ধাপ|ঠিকানা|আবেদনের ভিত্তি|ব্যক্তির পরিচিতি|পেমেন্ট|পরবর্তী \(ধাপ [0-9০-৯]+\)|পরবর্তী)\s*(?:—|:)\s*/;
+  // Banner callers pass esc()ed text; the card escapes on render.
+  let t = String(raw == null ? '' : raw)
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  if (!t) return 'সমস্যা হয়েছে।';
+  t = t.replace(/^(?:[⚠❌ℹ⏸🔄📎⏳×✖•]\uFE0F?\s*)+/, '');
+  if (/^[A-Z][A-Z0-9_]*$/.test(t)) {
+    return /SESSION/.test(t) ? 'সেশন শেষ হয়ে গেছে।'
+      : /TIMEOUT/.test(t) ? 'সরকারি সাইট সময়মতো উত্তর দেয়নি।'
+      : 'সরকারি সাইটে সমস্যা হয়েছে।';
+  }
+  // Our own next-action / attempt narration never rides the reason.
+  t = t.replace(/\s*পরের কাজ:.*$/, '')
+    .replace(/^[0-9০-৯]{4}-এ শেষ হওয়া নম্বরে কোড পাঠানোর চেষ্টা হয়েছে।\s*/, '');
+  // Wrappers can stack ("BDRIS বলছে: সাইটের সেন্ড-জবাব: 400 — …",
+  // "BDRIS এগোতে দিচ্ছে না — × Error …") — strip until stable.
+  for (let i = 0; i < 6; i++) {
+    const before = t;
+    t = t.replace(/^(?:[⚠❌ℹ⏸🔄📎⏳×✖•]\uFE0F?\s*)+/, '')
+      .replace(/^Error\s*[:—-]?\s*/i, '')
+      .replace(/^BDRIS বলছে\s*:?\s*/, '')
+      .replace(/^(?:সরাসরি পাঠানো যায়নি — )?সাইটের (?:সেন্ড-জবাব|জবাব|বার্তা)\s*:\s*(?:\d{3}\s*—\s*)?/, '')
+      .replace(/^(?:BDRIS|সাইট) এগোতে দিচ্ছে না\s*—\s*/, '')
+      .replace(/^সাইটের নিজস্ব যাচাইয়ে বাকি\s*:\s*/, '')
+      .replace(/^(?:OTP send|Submit) returned status \d+\s*:\s*/i, '')
+      .replace(/^\d{3}\s*—\s*/, '')
+      .replace(OP_PREFIX, '');
+    // "লিঙ্গ — লিঙ্গ বেছে নিন": a prefix the reason itself repeats.
+    const m = t.match(/^(.{2,34}?)\s*(?:—|:)\s+(.+)$/);
+    if (m && m[2].startsWith(m[1])) t = m[2];
+    if (t === before) break;
+  }
+  t = t.replace(/\.\s*(?:Previous code still valid|Number capped, change number)\.?$/i, '')
+    .replace(/\s*\(Difference of age[^)]*\)/i, '')
+    .replace(/\s*\[[A-Za-z][\w.]*\]/g, '')            // [officeAddressType], [personInfo….ubrn]
+    .replace(/(লুকানো ঘরে ভুল আছে)\s*:.*$/, '$1।')
+    .replace(/\s*\((?:[A-Z][A-Z0-9]*_)+[A-Z0-9]+\)/g, '') // (MESSAGE_SENT)
+    .replace(/\b(?:[A-Z][A-Z0-9]*_)+[A-Z0-9]+\b/g, '')    // OTP_SEND_REJECTED …
+    .replace(/\b(?:submitS\d\w*|validateForm\(\)|captcha)\b/gi, '')
+    .replace(/ক্যাপচা/g, '')
+    .replace(/\s*\(সার্ভার জবাব \d+\)/g, '').replace(/\s*—\s*সার্ভার জবাব \d+$/, '')
+    .replace(/বটের পেজ/g, 'সরকারি সাইট').replace(/বটের পথে/g, 'আবার')
+    .replace(/\s{2,}/g, ' ').replace(/\s+([।,;])/g, '$1').trim();
+  // Page-missing diagnostics name our probes, not a customer problem.
+  if (/^পেজ পাওয়া যায়নি|^চেনা যায়নি এমন সাইট ধাপ/.test(t)) return 'সরকারি সাইটের ফর্ম খোলা যায়নি।';
+  if (/^ক্লিকের পর সাইট কোনো/.test(t)) return 'কোড পাঠানো হয়নি।';
+  if (/^(?:ব্যর্থ|সরকারি সাইটে সমস্যা)$/.test(t)) return 'সরকারি সাইটে সমস্যা হয়েছে।';
+  // A bare machine/English diagnostic (no Bengali in it) is never
+  // shown raw; a real site sentence in English still is.
+  if (!/[\u0980-\u09FF]/.test(t)
+      && (/^[A-Z0-9_]+$/.test(t) || /\bstatus \d{3}\b|Playwright|Element not found|net::|ERR_|ECONN|ENOTFOUND|success-shaped|failed at\b|HTTP \w+ failed|returned status|timed out|Timeout \d|page\.|locator|undefined|null/i.test(t))) {
+    if (/session/i.test(t)) return 'সেশন শেষ হয়ে গেছে।';
+    if (/timeout|timed out/i.test(t)) return 'সরকারি সাইট সময়মতো উত্তর দেয়নি।';
+    if (/upload|file/i.test(t)) return 'কাগজ আপলোড হয়নি।';
+    if (/otp|code|verify/i.test(t)) return 'কোডটি গ্রহণ হয়নি।';
+    if (/submit/i.test(t)) return 'আবেদন জমা হয়নি।';
+    return 'সরকারি সাইটে সমস্যা হয়েছে।';
+  }
+  if (!t) return 'সমস্যা হয়েছে।';
+  return t.replace(/।\.$/, '।').replace(/[\s—:;,]+$/, '');
+}
+function cleanErrorLines(list) {
+  let lines = [];
+  const parts = [];
+  (list || []).forEach(x => String(x == null ? '' : x).split(' | ').forEach(part => parts.push(part)));
+  parts.filter(part => parts.length < 2 || !/নিচের আসল কারণটি দেখুন/.test(part))
+    .forEach(part => { const c = cleanErrorText(part); if (c) lines.push(c); });
+  // Same reason with/without its full stop is still one reason.
+  const seen = new Set();
+  lines = lines.filter(x => { const k = x.replace(/[।.]+$/, ''); if (seen.has(k)) return false; seen.add(k); return true; });
+  // Consequences/pointers/reassurance beside a real reason are the
+  // "extra" the user ordered out; alone, a line still stands.
+  const extra = /নিচের আসল কারণটি দেখুন|ব্যর্থতার কারণে পাঠানো যায়নি|^আপনার তথ্য হারায়নি|bot replay চালানো হয়নি|replay চালানো হয়নি/;
+  const kept = lines.filter(x => !extra.test(x));
+  return kept.length ? kept : lines;
+}
+function renderErrorCard() {
   const f = $('failBox');
   if (!f) return;
-  if (!list || !list.length) { f.className = 'failbox'; f.innerHTML = ''; return; }
-  f.innerHTML = (engineFailure
-    ? 'সরকারি সাইটে সমস্যা — আপনার তথ্যের ভুল নয়, খসড়া অক্ষত আছে:<ul>'
-    : 'অনুগ্রহ করে নিচের তথ্যগুলো ঠিক করুন:<ul>') +
-    list.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>';
+  const c = S._errCard;
+  if (!c || !c.lines.length) { f.className = 'failbox'; f.innerHTML = ''; return; }
+  const body = c.lines.length === 1
+    ? '<p class="errline">' + esc(c.lines[0]) + '</p>'
+    : '<ul class="errlines">' + c.lines.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>';
+  f.innerHTML = '<div class="errcard ' + sanitizeCls(c.cls) + '">' +
+    '<span class="errico" aria-hidden="true">!</span>' +
+    '<div class="errbody">' + body + '</div>' +
+    (c.actionFn ? '<button class="btn ghost small errbtn" id="bnAct">' + esc(c.label || 'আবার চেষ্টা করুন') + '</button>' : '') +
+    '</div>';
   f.className = 'failbox on';
+  if (c.actionFn) { const b = $('bnAct'); if (b) b.onclick = c.actionFn; }
+}
+function clearErrorCard() {
+  S._errCard = null;
+  if (typeof document !== 'undefined' && document.body) document.body.classList.remove('errcard-on');
+  renderErrorCard();
+}
+function setErrorCard(lines, cls, actionFn, label, source) {
+  S._errCard = { lines, cls: cls === 'warn' ? 'warn' : 'err', actionFn: actionFn || null, label: label || null, source };
+  // The card replaces the note and the sync-pending hint for the
+  // same failure (CSS hides the hints while it is on; they return,
+  // with the reason, when it clears — a resumed draft still says why).
+  if (typeof document !== 'undefined' && document.body) document.body.classList.add('errcard-on');
+  const n = $('liveNote'); if (n) { n.className = 'livenote'; n.innerHTML = ''; }
+  S._busyNoteOn = false;
+  renderErrorCard();
+}
+function showFail(list, engineFailure) {
+  if (!list || !list.length) { clearErrorCard(); return; }
+  const lines = cleanErrorLines(list);
+  if (!lines.length) { clearErrorCard(); return; }
+  // A banner that arrived first may already hold the recovery button.
+  const prev = S._errCard;
+  setErrorCard(lines, engineFailure ? 'warn' : 'err',
+    prev && prev.actionFn, prev && prev.label, 'fail');
 }
 function hideFail() { showFail(null); }
 function showBanner(cls, html, actionFn, label) {
+  if (cls === 'warn' || cls === 'err') {
+    const cur = S._errCard;
+    if (cur && cur.source === 'fail') {
+      // Same failure, already on screen: take only a LABELLED
+      // recovery button (an unlabelled dismiss, e.g. BUSY, is not
+      // this failure's recovery and must not hijack the card).
+      if (actionFn && label) { cur.actionFn = actionFn; cur.label = label; renderErrorCard(); }
+      return;
+    }
+    setErrorCard(cleanErrorLines([html]), cls, actionFn, label, 'banner');
+    return;
+  }
+  if (S._errCard && actionFn) {
+    // e.g. the outcome-unknown retry: the button joins the one card.
+    S._errCard.actionFn = actionFn; S._errCard.label = label || null; renderErrorCard();
+    return;
+  }
   const b = $('sysBanner');
   b.innerHTML = '<span class="bmsg">' + html + '</span>' +
     (actionFn ? '<button class="btn ghost small" id="bnAct">' + esc(label || 'ঠিক করুন') + '</button>' : '');
   b.className = 'banner ' + sanitizeCls(cls);
   if (actionFn) $('bnAct').onclick = actionFn;
 }
-function hideBanner() { $('sysBanner').className = 'banner hidden'; $('sysBanner').innerHTML = ''; }
+function hideBanner() {
+  const b = $('sysBanner'); if (b) { b.className = 'banner hidden'; b.innerHTML = ''; }
+  clearErrorCard();
+}
 function copyText(txt) {
   const t = String(txt || '');
   const done = () => note('✔ কপি হয়েছে', 'ok');
@@ -3574,18 +3734,15 @@ function otpSendFailItem(failed) {
     || null;
 }
 function otpErrorText(phoneOrTail, failed) {
+  // PREMIUM ERRORS (2026-12-22): the coded OTP item's exact site
+  // reason ALONE — no tail narration, no "BDRIS বলছে", no status
+  // code, no next-action sentence (the card's button is the action:
+  // নম্বর বদলান / আবার কোড পাঠান). Which number was submitted is
+  // still provable where it belongs: the journal's OTP-SEND-NET tail
+  // and the visible phone field itself. Item selection is unchanged,
+  // so pre-click noise still never outranks the coded OTP verdict.
   const item = otpSendFailItem(failed) || (failed || [])[0] || {};
-  const reason = san(item.reason || 'কোড পাঠানো যায়নি');
-  const tail = /^\d{4}$/.test(String(phoneOrTail || '')) ? String(phoneOrTail) : phoneTailOf(phoneOrTail);
-  const action = isOtpCapReason(reason)
-    ? 'অন্য fresh নম্বর দিন — এই নম্বরে আর কোড আসবে না, অন্য নম্বর ব্যবহার করুন।'
-    : item.code === 'OTP_SEND_DISABLED'
-    ? 'সাইটের অপেক্ষা শেষ হলে আবার কোড পাঠান।'
-    : /মেয়াদ শেষ হয়নি|not expired/i.test(reason)
-    ? 'নতুন কোড আসবে না — আগের কোডটাই বসান, নয়তো অন্য নম্বর দিন।'
-    : 'নম্বর মিলিয়ে আবার কোড পাঠান।';
-  return (tail ? tail + '-এ শেষ হওয়া নম্বরে কোড পাঠানোর চেষ্টা হয়েছে। ' : '')
-    + 'BDRIS বলছে: ' + reason + ' পরের কাজ: ' + action;
+  return cleanErrorText(item.reason || 'কোড পাঠানো যায়নি।');
 }
 /* The site's "previous code not expired" is proof ONLY for the
    number we already hold proof for, sent in THIS payload, still
@@ -4066,12 +4223,12 @@ async function geoLoad(k, Ls, data, wantOv) {
         // AUDIT #17: the customer reads the real reason in Bengali,
         // never a bare English code (TIMEOUT / EXECUTION_FAILED).
         const zoneBn = /SESSION_EXPIRED/.test(zoneErr)
-          ? 'সেশন শেষ হয়ে গেছে — আবার লগইন করে তারপর উপরের ঘরটা আবার বাছুন'
+          ? 'সেশন শেষ হয়ে গেছে।'
           : /TIMEOUT|সময়মতো উত্তর|timed out/i.test(zoneErr)
-            ? L.lbl + ' তালিকা আসেনি — সরকারি সাইট সময়মতো উত্তর দেয়নি। সংরক্ষিত মান অক্ষত আছে।'
+            ? L.lbl + ' তালিকা আসেনি — সরকারি সাইট সময়মতো উত্তর দেয়নি।'
             : /BDRIS_UNREACHABLE|খুলছে না|net::|ERR_|ECONN|ENOTFOUND/i.test(zoneErr)
-              ? L.lbl + ' তালিকা আসেনি — সরকারি সাইট এখন এই সার্ভার থেকে খুলছে না। সংরক্ষিত মান অক্ষত আছে।'
-              : L.lbl + ' তালিকা আসেনি (' + esc(zoneErr) + ')';
+              ? L.lbl + ' তালিকা আসেনি — সরকারি সাইট খুলছে না।'
+              : L.lbl + ' তালিকা আসেনি।';
         showBanner('err', zoneBn, () => {
             hideBanner();
             geoLoad(k, Ls, data, wantOv).catch(warmFailNote);
@@ -4110,7 +4267,7 @@ async function geoLoad(k, Ls, data, wantOv) {
     // আটকে যেত। অন্য level-এর পুরনো আচরণ অপরিবর্তিত।
     if (k === 'division' || k === 'district' || k === 'cityCorpUpazila') {
       setGeoState(k, Ls, 'error');
-      showBanner('err', 'ঠিকানার তালিকা আসেনি — সরকারি সাইট থেকে তালিকা পাওয়া যাচ্ছে না। সংরক্ষিত মান অক্ষত আছে।', () => {
+      showBanner('err', 'ঠিকানার তালিকা আসেনি।', () => {
         hideBanner(); geoLoad(k, Ls, data, wantOv).catch(warmFailNote);
       }, 'আবার চেষ্টা করুন');
       return;
@@ -4242,9 +4399,9 @@ async function warmFromData() {
       // Phase 1: silent swallow নয় — division আসলেই খালি থাকলে
       // banner দেখাও, যাতে ব্যবহারকারী বুঝে আবার চেষ্টা করতে পারে।
       if (current() && divNode && divNode.tagName === 'SELECT' && divNode.options.length <= 1) {
-        showBanner('err', 'বিভাগের তালিকা আসেনি — উপরের ঘরটা আবার বাছলে চেষ্টা হবে');
+        showBanner('err', 'বিভাগের তালিকা আসেনি।');
       }
-    } catch (e) { if (current()) showBanner('err', 'বিভাগের তালিকা লোডে সমস্যা — উপরের ঘরটা আবার বাছলে চেষ্টা হবে'); }
+    } catch (e) { if (current()) showBanner('err', 'বিভাগের তালিকা আসেনি।'); }
   })();
   try {
     const withTimeout = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
@@ -4329,10 +4486,10 @@ async function warmFromData() {
       });
       if (current() && mismatched.length && !unfilled.length && !sessionMsg) {
         showBanner('err', mismatched.map(L => L.lbl + ': "' + String(data[L.k]).trim() + '"').join(', ')
-          + ' — তালিকায় ঠিকমতো মেলেনি, কাছাকাছি মান বসানো হয়নি। তালিকা থেকে সঠিকটা বাছুন — সংরক্ষিত তথ্য অপরিবর্তিত আছে।');
+          + ' — তালিকা থেকে সঠিকটা বাছুন।');
       }
       if (current() && unfilled.length && !sessionMsg) {
-        showBanner('err', 'ঠিকানার তালিকা আসেনি: ' + unfilled.map(L => L.lbl).join(', ') + ' — সংরক্ষিত মান বসানো যায়নি', () => { hideBanner(); warmFromData().catch(warmFailNote); }, 'আবার চেষ্টা করুন');
+        showBanner('err', 'ঠিকানার তালিকা আসেনি: ' + unfilled.map(L => L.lbl).join(', ') + '।', () => { hideBanner(); warmFromData().catch(warmFailNote); }, 'আবার চেষ্টা করুন');
       }
     } catch (e) {}
   }
@@ -4584,7 +4741,6 @@ function renderStep3(firstChildConflict = false) {
       ? '<div class="parent-conflict" id="firstChildConflict" role="alert" tabindex="-1" aria-labelledby="firstChildTitle">' +
         '<span class="conflict-icon" aria-hidden="true">!</span><div>' +
         '<h3 id="firstChildTitle">মায়ের নামে প্রথম সন্তান আগে থেকেই নিবন্ধিত</h3>' +
-        '<p>BDRIS এই সন্তানক্রমে আবেদন এগোতে দিচ্ছে না। খসড়ার সন্তানক্রম ও নিবন্ধনের তথ্য মিলিয়ে দেখুন।</p>' +
         '<button type="button" class="btn ghost small" id="reviewChildOrder">সন্তানক্রম দেখুন</button></div></div>'
       : '') +
     person('father', f, vf, rf) + person('mother', m, vm, rm)
@@ -5497,7 +5653,7 @@ function directSendAck(r, payloadPhone) {
   if (r && r.sessionDead === true) {
     S._directOtp = false;
     autoSaveDraft(6);
-    showFail(['সেশন শেষ হয়ে গেছে — আবার লগইন করে সেশন refresh করুন, তারপর আবার “কোড পাঠান” চাপুন।']);
+    showFail(['সেশন শেষ হয়ে গেছে — আবার লগইন করুন।']);
     note('⚠️ সেশন refresh দরকার — bot replay চালানো হয়নি (একই dead session-এ যেত)', 'warn');
     return;
   }
@@ -5510,7 +5666,7 @@ function directSendAck(r, payloadPhone) {
     // Changed/unknown number: the unexpired code may belong to
     // the old number — real reason, never a sent claim here.
     S._directOtp = false;
-    showFail([san((r.httpReason || '').trim() || 'আগের কোডের মেয়াদ এখনো আছে — কিন্তু এই নম্বরের কোড বলে নিশ্চিত নয়। মেয়াদ শেষ হলে আবার পাঠান, বা আগের নম্বরটি ফিরিয়ে দিন।')]);
+    showFail([san((r.httpReason || '').trim() || 'আগের কোডের মেয়াদ এখনো আছে।')]);
     note('⚠️ এই নম্বরে নতুন কোড পাঠানো হয়নি', 'warn');
     return;
   }
@@ -5536,7 +5692,7 @@ function directSendAck(r, payloadPhone) {
   if (r && r.otpCapped === true) {
     S._directOtp = false;
     autoSaveDraft(6);
-    showBanner('warn', '⚠️ ' + san((r.httpReason || '').trim() || 'এই নম্বরে সর্বোচ্চ বার কোড পাঠানো হয়ে গেছে') + ' — এই নম্বরে আর কোড আসবে না, অন্য নম্বর ব্যবহার করুন।', () => {
+    showBanner('warn', esc(cleanErrorText((r.httpReason || '').trim() || 'এই নম্বরে সর্বোচ্চ বার কোড পাঠানো হয়ে গেছে।')), () => {
       hideBanner(); hideFail(); goStep(6);
     }, 'নম্বর বদলান');
     return;
@@ -5617,7 +5773,7 @@ function directSendAck(r, payloadPhone) {
   if (r.ok === true && r.sent === true) {
     // ok+sent but NO server code — not proof, never "sent".
     S._directOtp = false;
-    showFail(['কোড পাঠানো যাচাই হয়নি — সার্ভারের নিশ্চিত জবাব (MESSAGE_SENT) আসেনি, তাই “পাঠানো হয়েছে” দেখানো হচ্ছে না। আবার চেষ্টা করুন।']);
+    showFail(['কোড পাঠানো যাচাই হয়নি।']);
     note('⚠️ কোড পাঠানো যাচাই হয়নি — আবার চেষ্টা করুন', 'warn');
     return;
   }
@@ -5715,7 +5871,7 @@ function directSubmitAck(r, otp) {
   if (r.otpVerifyFailed === true) {
     if (r.failureProof && !S._failReported) { S._failReported = true; reportApplicationFailure('কোডের মেয়াদ শেষ হয়েছে বা কোডটি ভুল', r); }
     S._directOtp = false; S.otpStage = 'code';
-    showFail(['কোডের মেয়াদ শেষ হয়েছে বা কোডটি ভুল — আবার কোড পাঠিয়ে নতুন কোড বসান।']);
+    showFail(['কোডের মেয়াদ শেষ হয়েছে বা কোডটি ভুল।']);
     note('⚠️ কোডের মেয়াদ শেষ বা ভুল কোড — “আবার কোড পাঠান” চাপুন', 'warn');
     return;
   }
@@ -6912,10 +7068,10 @@ function submitAuto() {
   console.log('[bdris] submitAuto called, S.ready=' + S.ready);
   // Preview থেকে আসলে S.d আগেই ভরা আছে — collectAuto() form field খুঁজে throw করবে
   if (!S.pvMode) {
-    try { collectAuto(); } catch (e) { console.log('[bdris] collectAuto failed: ' + e.message); showFail(['ফর্মের তথ্য পড়া যায়নি — কোনো আবেদন পাঠানো হয়নি। তথ্য মিলিয়ে আবার চেষ্টা করুন।']); return; }
+    try { collectAuto(); } catch (e) { console.log('[bdris] collectAuto failed: ' + e.message); showFail(['ফর্মের তথ্য পড়া যায়নি।']); return; }
   }
   let bad = [];
-  try { bad = validateAuto(); } catch (e) { console.log('[bdris] validateAuto threw: ' + e.message); showFail(['ফর্ম যাচাই করা যায়নি — কোনো আবেদন পাঠানো হয়নি। আবার চেষ্টা করুন।']); return; }
+  try { bad = validateAuto(); } catch (e) { console.log('[bdris] validateAuto threw: ' + e.message); showFail(['ফর্ম যাচাই করা যায়নি।']); return; }
   if (bad.length) {
     console.log('[bdris] validation failed: ' + bad.join(', '));
     showFail(bad); note('⚠️ কিছু ঘর পূরণ করুন', 'warn');
@@ -7162,7 +7318,7 @@ function otpPrepAck(d) {
   // never a resend (resending a capped number can never work).
   if (failed.some(x => isOtpCapReason(x.reason || ''))) {
     hideFail();
-    showBanner('warn', '⚠️ ' + esc(otpErrorText(d.phoneTail || _prepPhone, failed)), () => {
+    showBanner('warn', esc(otpErrorText(d.phoneTail || _prepPhone, failed)), () => {
       renderAuto();
       $('a_phone')?.focus();
     }, 'নম্বর বদলান');
@@ -7212,7 +7368,7 @@ function otpPrepAck(d) {
     // ALL-BUGS (a): no proof, no OTP view — a 'sending' view
     // here used to hang forever for a code that may never come.
     // Truthful failure at the send step with a deliberate retry.
-    showFail(['কোড পাঠানো যাচাই হয়নি — সার্ভারের নিশ্চিত জবাব (কোড পাঠানো হয়েছে) আসেনি। আবার চেষ্টা করুন।']);
+    showFail(['কোড পাঠানো যাচাই হয়নি।']);
     note('⚠️ কোড পাঠানো যাচাই হয়নি — আবার চেষ্টা করুন', 'warn');
     setBtns([
       { html: '🔁 আবার চেষ্টা করুন', fn: () => { hideFail(); note('⏳ আবার চেষ্টা করা হচ্ছে…', 'info'); autoPrep(); } },
@@ -7294,7 +7450,7 @@ function sessionLost() {
   const _lostFailed = _lostDropped.slice();
   if (_lostSavedPrep && _lostInFlight === 'SUBMIT_S4_PREP') _lostFailed.push('SUBMIT_S4_PREP');
   if (_lostFailed.length) showFail(_lostFailed.map(op => opLabel(op) + ' — সংযোগ হারানোয় পাঠানো যায়নি'), true);
-  showBanner('warn', '⚠️ সংযোগটি একটু দুর্বল হয়ে গেছে — আপনার তথ্য নিরাপদে আছে। “আবার চেষ্টা করুন” চাপলেই বাকিটা এগিয়ে যাবে।', () => retrySession(), 'আবার চেষ্টা করুন');
+  showBanner('warn', 'সংযোগ হারিয়েছে।', () => retrySession(), 'আবার চেষ্টা করুন');
   note('⏸️ সংযোগ প্রস্তুত করা দরকার', 'warn');
 }
 function retrySession() {
@@ -7384,15 +7540,13 @@ function manualStepAck(d) {
       // resent directly when present; only missing docs go to step 5.
       dropSent('SUBMIT_S3_DOCS'); // পুরনো রেকর্ড বাতিল — একই ছবি আবার দিলেও যেন সাইটে যায়
       note('🔄 সংযোগ নতুন — কাগজপত্রের ধাপ থেকে আবার এগোনো দরকার', 'warn');
-      showBanner('warn', docsReadyForResend()
-        ? '⚠️ নতুন সংযোগ হয়েছে — থাকা কাগজ আবার সাইটে পাঠিয়ে যোগাযোগে ফেরানো হচ্ছে।'
-        : '⚠️ নতুন সংযোগ হয়েছে — আপনার তথ্য সব হাতেই আছে। কাগজপত্রের ধাপ থেকে আবার এগোলেই বাকিটা নিজে থেকে বসে যাবে।',
+      showBanner('warn', 'সংযোগ নতুন হয়েছে।',
         documentsReturnAction, docsReadyForResend() ? '📎 কাগজ আবার পাঠান' : '📎 কাগজপত্রে ফিরুন');
       return;
     }
     if (op) {
       note('🔄 সংযোগ নতুন — তথ্য আপনার হাতেই আছে', 'info');
-      showBanner('warn', '⚠️ সংযোগ নতুন করে সাজানো দরকার — এক চাপে আগের ধাপটি আবার বসবে।', () => {
+      showBanner('warn', 'সংযোগ নতুন হয়েছে।', () => {
         hideBanner();
         if (op === 'SUBMIT_S2' && S.cur === 3 && $('father_brn') && !isParentBrnExemptClient(S.d.s1?.dob)) beginParentVerifyUi();
         emitStep(op, payloadFor(op)); // payload at CLICK time, never the ack-time copy
@@ -7538,9 +7692,7 @@ function manualStepAck(d) {
     // resends the saved docs directly when present.
     if (op === 'SUBMIT_S4_PREP' && failed.some(x => x && x.code === 'CONTACT_ANCHORS_MISSING')) {
       dropSent('SUBMIT_S3_DOCS'); // পুরনো রেকর্ড বাতিল — একই ছবি আবার দিলেও যেন সাইটে যায়
-      showBanner('warn', docsReadyForResend()
-        ? '⚠️ সাইট এখন যোগাযোগের ধাপে নেই — থাকা কাগজ আবার সাইটে পাঠিয়ে যোগাযোগে ফেরানো হচ্ছে।'
-        : '⚠️ সাইট এখন যোগাযোগের ধাপে নেই — কাগজপত্রের ধাপ থেকে আবার এগোলেই বাকিটা নিজে থেকে বসে যাবে।',
+      showBanner('warn', 'সরকারি সাইট যোগাযোগের ধাপে নেই।',
         documentsReturnAction, docsReadyForResend() ? '📎 কাগজ আবার পাঠান' : '📎 কাগজপত্রে ফিরুন');
       return;
     }
@@ -7567,7 +7719,7 @@ function manualStepAck(d) {
     // the true recovery (change the number) is the banner.
     // (Shared classifier — see otpPrepAck.)
     if (op === 'SUBMIT_S4_PREP' && isOtpCapReason(_allReasons)) {
-      showBanner('warn', '⚠️ ' + esc(otpErrorText(d.phoneTail || _prepPhone, failed)), () => {
+      showBanner('warn', esc(otpErrorText(d.phoneTail || _prepPhone, failed)), () => {
         hideBanner(); hideFail();
         if (S.mode === 'auto') {
           renderAuto();
@@ -7588,15 +7740,15 @@ function manualStepAck(d) {
     // the fallback plan, which walks the page properly.)
     if (op === 'SUBMIT_S4_OTP' && (d.code === 'BOT_PAGE_NOT_ON_OTP_STEP' || failed.some(x => x && x.code === 'BOT_PAGE_NOT_ON_OTP_STEP'))) {
       if (inlineAutoOtp) { S._otpSessionLive = false; S._sentPhone = null; }
-      showBanner('warn', '⚠️ ' + san(_firstReason || 'বটের পেজ OTP ধাপে নেই') + ' — এই কোড দিয়ে জমা হবে না। বটের পথে আবার কোড পাঠিয়ে জমা দিন।', () => {
+      showBanner('warn', esc(cleanErrorText(_firstReason || 'সরকারি সাইট কোডের ধাপে নেই।')), () => {
         hideBanner(); hideFail(); returnToSubmitReview();
-      }, 'বটের পথে আবার কোড পাঠান');
+      }, 'আবার কোড পাঠান');
       return;
     }
     // পরের ধাপ ইউজার নিজে চাপলে ব্যাকএন্ডের ensureAligned সাইটকে মেরামত করে নেবে —
     // এখানে কেবল একটি ভদ্র রিট্রাই-ব্যানার দিই (বট নিজে কিছু পাঠায় না)
     if (op && op !== 'SUBMIT_S4_OTP') {
-      showBanner('warn', '⚠️ ' + (op === 'SUBMIT_S4_PREP' && otpSendFailItem(failed) ? esc(otpErrorText(d.phoneTail || _prepPhone, failed)) : san(_firstReason || 'একটি ধাপে সমস্যা হয়েছে') + ' — ঠিক করে আবার চেষ্টা করুন।'), () => {
+      showBanner('warn', (op === 'SUBMIT_S4_PREP' && otpSendFailItem(failed) ? esc(otpErrorText(d.phoneTail || _prepPhone, failed)) : esc(cleanErrorText(_firstReason || 'সমস্যা হয়েছে।'))), () => {
         hideBanner(); hideFail();
         // NO-STOP: a Step-3 retry goes through submitStep3, so it
         // sends the CURRENT typed data with the same one-click lock
@@ -7633,7 +7785,7 @@ function manualStepAck(d) {
       S.verifyReason.father = S.verifyReason.mother = null;
       paintParentBadges();
       autoSaveDraft(3);
-      showFail(['যাচাই চলাকালীন তথ্য বদলেছে — বর্তমান তথ্যটাই পাঠাতে আবার “পরবর্তী” চাপুন। আপনার তথ্য হারায়নি।']);
+      showFail(['যাচাই চলাকালীন তথ্য বদলেছে — আবার “পরবর্তী” চাপুন।']);
       return;
     }
     clearParentSyncPending();
@@ -7704,7 +7856,7 @@ function manualStepAck(d) {
       if (S.otpStage === 'code' && (!inlineAutoOtp || S._sentPhone === S.d.phone)) {
         note('⏳ কোড পাঠানো যাচাই হয়নি — আগের কোড থাকলে সেটাই বসান, না এলে আবার চেষ্টা করুন', 'warn');
       } else {
-        showFail(['কোড পাঠানো যাচাই হয়নি — সার্ভারের নিশ্চিত জবাব (কোড পাঠানো হয়েছে) আসেনি, তাই কোডের পর্দা খোলা হয়নি। আবার চেষ্টা করুন।']);
+        showFail(['কোড পাঠানো যাচাই হয়নি।']);
         note('⚠️ কোড পাঠানো যাচাই হয়নি — আবার চেষ্টা করুন', 'warn');
       }
     }
@@ -7723,7 +7875,8 @@ function manualStepAck(d) {
    retried against the dead session from here — re-login (which
    reloads the page) is the recovery. */
 function onSessionExpired(reason) {
-  showBanner('err', '⚠️ ' + san(reason || 'সেশন শেষ হয়ে গেছে') + ' — আবার লগইন করে সেশন refresh করুন, তারপর ধাপগুলো আবার এগোলে তথ্য বসে যাবে।',
+  hideFail(); // a dead session outranks the failure on screen
+  showBanner('err', esc(cleanErrorText(reason || 'সেশন শেষ হয়ে গেছে।')),
     () => { location.href = '/login.html?next=' + encodeURIComponent(location.pathname); }, 'লগইন করুন');
 }
 
@@ -7815,7 +7968,7 @@ function handleFreshReady(d) {
     }
     if (wasOtpView) returnToSubmitReview();
     busy(false);
-    showBanner('warn', 'সংযোগ নতুন হয়েছে। তথ্য এখানেই আছে। ফোন নম্বর মিলিয়ে কোড পাঠান।');
+    showBanner('warn', 'সংযোগ নতুন হয়েছে — ফোন নম্বর মিলিয়ে কোড পাঠান।');
     return true;
   }
   if (!(S.d.uiStep > 0)) return false;
@@ -7963,7 +8116,7 @@ socket.on('BOT_STATUS', (d) => {
     S.starting = false;
     clearTimeout(S._startT);
     busy(false);
-    showBanner('warn', san(d.message || '⏳ অন্য একজন এখন আবেদন করছেন। কিছুক্ষণ পর আবার চেষ্টা করুন।'), () => { hideBanner(); });
+    showBanner('warn', esc(cleanErrorText(d.message || 'অন্য একজন এখন আবেদন করছেন — কিছুক্ষণ পর আবার চেষ্টা করুন।')), () => { hideBanner(); });
     return;
   }
   if (st === 'QUEUED') {
@@ -8116,7 +8269,7 @@ socket.on('BOT_STATUS', (d) => {
       // name + server message only reached the small note() line.
       // Now the banner itself carries both (escaped — showBanner
       // injects raw HTML), via the existing opLabel() step names.
-      showBanner('err', '⚠️ ' + esc(opLabel(diedOp)) + ' — ' + esc(san(msg)), () => {
+      showBanner('err', esc(cleanErrorText(msg)), () => {
         hideBanner();
         if (diedOp === 'SUBMIT_S2' && S.cur === 3 && $('father_brn') && !isParentBrnExemptClient(S.d.s1?.dob)) { submitStep3(); return; }
         emitStep(diedOp, payloadFor(diedOp));

@@ -96,12 +96,12 @@ describe('final-solution #6: submit-source flags', () => {
 describe('final-solution #8: session-dead detection', () => {
   test('directSendAck has a session-dead branch with no bot replay', () => {
     expect(html).toMatch(/r\.sessionDead === true/);
-    expect(html).toMatch(/সেশন শেষ হয়ে গেছে — আবার লগইন করে সেশন refresh করুন/);
+    expect(html).toMatch(/সেশন শেষ হয়ে গেছে — আবার লগইন করুন।/);
     expect(html).toMatch(/bot replay চালানো হয়নি/);
   });
-  test('zone/ward SESSION_EXPIRED banner names the session refresh', () => {
+  test('zone/ward SESSION_EXPIRED banner names the dead session', () => {
     expect(html).toMatch(/SESSION_EXPIRED\)/);
-    expect(html).toMatch(/সেশন শেষ হয়ে গেছে — আবার লগইন করে সেশন refresh করুন, তারপর উপরের ঘরটা আবার বাছুন/);
+    expect(html).toMatch(/'সেশন শেষ হয়ে গেছে।'/);
   });
 });
 
