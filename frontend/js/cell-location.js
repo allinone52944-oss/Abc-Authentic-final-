@@ -2,7 +2,11 @@
   'use strict';
   const byId = id => document.getElementById(id);
   const form = byId('lookupForm');
-  let price = null;
+  let options = {};
+  const radios = [...form.querySelectorAll('[name="product"]')];
+  const selected = () => radios.find(radio => radio.checked)?.value || 'cell';
+  const priceFor = type => options[type]?.price ?? null;
+  if (new URLSearchParams(location.search).get('type') === 'cid') radios.find(radio => radio.value === 'cid').checked = true;
   let busy = false;
   let attempt = null;
   const messages = {
@@ -19,7 +23,13 @@
     byId('error').hidden = !text;
   };
   function sync() {
+    const price = priceFor(selected());
     byId('inputs').disabled = byId('lookup').disabled = busy || price === null;
+    for (const radio of radios) {
+      radio.disabled = busy;
+      const quote = priceFor(radio.value);
+      byId('quote-' + radio.value).textContent = quote === null ? 'বর্তমানে বন্ধ' : '৳' + new Intl.NumberFormat('bn-BD').format(quote);
+    }
     byId('price').textContent = price === null ? '—' : '৳' + new Intl.NumberFormat('bn-BD').format(price);
     byId('lookup').textContent = busy ? 'অনুসন্ধান চলছে…' : 'টাওয়ার খুঁজুন';
   }
@@ -34,10 +44,10 @@
       }
       if (!response.ok) throw new Error();
       const data = await response.json();
-      price = Number.isFinite(data.price) && data.price > 0 ? data.price : null;
-      if (price === null) message(messages.SERVICE_UNAVAILABLE);
+      options = Object.fromEntries((data.options || []).filter(option => Number.isFinite(option.price) && option.price > 0).map(option => [option.type, option]));
+      if (priceFor(selected()) === null) message(messages.SERVICE_UNAVAILABLE);
     } catch {
-      price = null;
+      options = {};
       message('সেবা চার্জ আনা যায়নি।');
     } finally {
       busy = false;
@@ -47,10 +57,13 @@
   form.addEventListener('input', () => {
     attempt = null;
     byId('result').hidden = true;
-    message('');
+    message(priceFor(selected()) === null ? messages.SERVICE_UNAVAILABLE : '');
+    sync();
   });
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    const type = selected();
+    const price = priceFor(type);
     if (busy || price === null) return;
     const input = Object.fromEntries(['mnc', 'lac', 'cid', 'radio'].map(id => [id, byId(id).value.trim()]));
     attempt ||= { idempotencyKey: crypto.randomUUID(), price };
@@ -60,7 +73,7 @@
     byId('result').hidden = true;
     try {
       const response = await ABC.api('/cell-location/lookup', {
-        method: 'POST', body: { ...input, ...attempt }, timeout: 35000, retryNetwork: false,
+        method: 'POST', body: { ...input, type, ...attempt }, timeout: 35000, retryNetwork: false,
       });
       const data = await response.json();
       if (!response.ok) {
@@ -75,7 +88,11 @@
       if (!Number.isFinite(r?.latitude) || !Number.isFinite(r?.longitude)) throw new Error();
       byId('operator').textContent = r.operator + ' · ' + r.radio.toUpperCase();
       byId('address').textContent = r.address || 'ঠিকানা পাওয়া যায়নি';
-      byId('accuracy').textContent = r.accuracy === null ? 'পাওয়া যায়নি' : r.accuracy + ' মিটার';
+      byId('accuracy').textContent = r.accuracy === null ? 'মিটারে তথ্য পাওয়া যায়নি' : r.accuracy + ' মিটার';
+      for (const [id, value] of [['area', r.area], ['level', r.addressLevel], ['detail', r.detail]]) {
+        byId(id).textContent = value || '';
+        byId(id).hidden = byId(id + '-label').hidden = !value;
+      }
       byId('coordinates').textContent = r.latitude + ', ' + r.longitude;
       byId('google').href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(r.latitude + ',' + r.longitude);
       byId('osm').href = 'https://www.openstreetmap.org/?mlat=' + r.latitude + '&mlon=' + r.longitude + '#map=15/' + r.latitude + '/' + r.longitude;

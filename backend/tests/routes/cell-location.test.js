@@ -21,7 +21,7 @@ beforeEach(() => {
   db.__routeQuery([
     ['pg_try_advisory', { rows: [{ acquired: true }] }],
     ['SELECT id, service_id, idempotency_key', () => ({ rows: order ? [order] : [] })],
-    ['FROM services s', { rows: [{ id: 'service', type: 'automated', status: 'active', price: 20 }] }],
+    ['FROM services s', (_, [, engine]) => ({ rows: [{ id: engine === 'cid-location' ? 'cid-service' : 'service', type: 'automated', status: 'active', price: engine === 'cid-location' ? 35 : 20 }] })],
     ['SELECT balance', { rows: [{ balance: 100 }] }],
     ['INSERT INTO orders', (_, args) => {
       order = { id: 'order', service_id: args[1], status: args[2], data: JSON.parse(args[3]), idempotency_key: args[5] };
@@ -61,5 +61,31 @@ test('invalid coordinates and confirmed no charge leave the wallet untouched', a
     http_status: 200, charged: false, amount: 0, response: { coords_valid: false, lat: 0, lon: 0 },
   })));
   await request(app).post('/lookup').send(input).expect(422);
+  expect(payForService).not.toHaveBeenCalled();
+});
+
+test('CID uses its own admin quote and parses a documented report without inventing accuracy', async () => {
+  const options = await request(app).get('/options').expect(200);
+  expect(options.body.options).toEqual([
+    { type: 'cell', label: 'Cell Location', price: 20 },
+    { type: 'cid', label: 'CID Location Search', price: 35 },
+  ]);
+  const cidInput = { ...input, type: 'cid', price: 35 };
+  globalThis.fetch.mockResolvedValueOnce(new Response(JSON.stringify({
+    http_status: 200, charged: true, amount: 10,
+    response: { report: 'Search By CID REPORT\nAddress: Sample Area\nPremise: Sample | Postcode: 1234\nAccuracy-Safe Area: Sample Region\nAddress Level: Premise/Building\nMap: https://maps.google.com/?q=23.5,90.5\nCID Status: Success · Best Available' },
+  })));
+  const result = await request(app).post('/lookup').send(cidInput).expect(200);
+  expect(result.body.result).toMatchObject({ type: 'cid', latitude: 23.5, longitude: 90.5, address: 'Sample Area', area: 'Sample Region', addressLevel: 'Premise/Building', accuracy: null });
+  expect(globalThis.fetch.mock.calls[0][0].pathname).toBe('/api-portal/api/cid-location.php');
+  expect(payForService).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ serviceId: 'cid-service', amount: 35 }));
+  await request(app).post('/lookup').send(cidInput).expect(200, result.body);
+  expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  expect(payForService).toHaveBeenCalledTimes(1);
+});
+
+test('CID rejects a price belonging to Cell Location before any upstream call', async () => {
+  await request(app).post('/lookup').send({ ...input, type: 'cid' }).expect(409);
+  expect(globalThis.fetch).not.toHaveBeenCalled();
   expect(payForService).not.toHaveBeenCalled();
 });

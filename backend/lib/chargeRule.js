@@ -36,6 +36,7 @@ const RULES = {
   'nid-auto-server-copy': ['success', 'নির্বাচিত রিপোর্ট তৈরি হলেই'],
   'auto-tin': ['verification', 'তথ্য মিললে বা তথ্যদাতার ফি কাটা নিশ্চিত হলে'],
   'cell-location': ['verification', 'বৈধ সেল টাওয়ার লোকেশন পাওয়া গেলে'],
+  'cid-location': ['verification', 'বৈধ সেল টাওয়ার লোকেশন পাওয়া গেলে'],
   'land-scan': ['success', 'রেকর্ড পেলেই'],
   'land-verify': ['success', 'রেকর্ড পেলেই'],
   'land-mouza-value': ['success', 'রিপোর্ট তৈরি হলেই'],

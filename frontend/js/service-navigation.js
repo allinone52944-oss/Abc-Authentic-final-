@@ -10,6 +10,7 @@
   const enginePages = Object.freeze({
     'auto-tin': '/auto-tin.html',
     'cell-location': '/cell-location.html',
+    'cid-location': '/cell-location.html?type=cid',
     'bdris-apply': '/bdris-apply.html',
     'birth-final': '/birth-final.html',
     'death-final': '/death-final.html',

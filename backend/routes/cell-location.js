@@ -8,6 +8,10 @@ const { serviceAcceptsNewWork } = require('../lib/serviceAvailability');
 const router = express.Router();
 const operators = { '01': 'Grameenphone', '02': 'Robi', '03': 'Banglalink', '04': 'Teletalk', '07': 'Airtel' };
 const radios = new Set(['gsm', 'lte', 'umts', 'cdma']);
+const products = Object.freeze({
+  cell: { engineId: 'cell-location', endpoint: 'cel-location.php', label: 'Cell Location' },
+  cid: { engineId: 'cid-location', endpoint: 'cid-location.php', label: 'CID Location Search' },
+});
 const apiKey = () => process.env.BDX_CELL_API_KEY?.trim() || process.env.BDX_NID_API_KEY?.trim();
 const reject = (status, error) => ({ status, body: { error } });
 
@@ -17,21 +21,22 @@ router.use((_req, res, next) => {
 });
 
 function parseInput(body) {
-  const { mnc, lac, cid, radio, price, idempotencyKey } = body || {};
-  if (typeof mnc !== 'string' || !Object.hasOwn(operators, mnc) || !radios.has(radio)
+  const { type = 'cell', mnc, lac, cid, radio, price, idempotencyKey } = body || {};
+  if (typeof type !== 'string' || !Object.hasOwn(products, type)
+      || typeof mnc !== 'string' || !Object.hasOwn(operators, mnc) || !radios.has(radio)
       || typeof lac !== 'string' || !/^\d{1,5}$/.test(lac) || Number(lac) > 65535
       || typeof cid !== 'string' || !/^\d{1,10}$/.test(cid) || Number(cid) > 268435455
       || !Number.isFinite(price) || price <= 0
       || typeof idempotencyKey !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(idempotencyKey)) return null;
-  return { mcc: '470', mnc, lac: String(Number(lac)), cid: String(Number(cid)), radio, price, key: 'cell-location:' + idempotencyKey.toLowerCase() };
+  return { type, mcc: '470', mnc, lac: String(Number(lac)), cid: String(Number(cid)), radio, price, key: 'cell-location:' + idempotencyKey.toLowerCase() };
 }
 
-async function service(client, userId, lock = false) {
+async function service(client, userId, type, lock = false) {
   const { rows } = await client.query(
     `SELECT s.id, s.status, s.type, s.schedule, u.access_enabled,
             COALESCE(u.custom_price, s.price) AS price
        FROM services s LEFT JOIN user_services u ON u.service_id = s.id AND u.user_id = $1
-      WHERE s.engine_id = 'cell-location'${lock ? ' FOR SHARE OF s' : ''}`, [userId]);
+      WHERE s.engine_id = $2${lock ? ' FOR SHARE OF s' : ''}`, [userId, products[type].engineId]);
   if (rows.length !== 1) return null;
   const row = rows[0];
   const price = Number(row.price);
@@ -41,20 +46,46 @@ async function service(client, userId, lock = false) {
 
 function normalizeResponse(payload, input) {
   const r = payload?.response;
-  if (payload?.http_status !== 200 || r?.coords_valid !== true
-      || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)
-      || Math.abs(r.lat) > 90 || Math.abs(r.lon) > 180 || (r.lat === 0 && r.lon === 0)) return null;
+  if (payload?.http_status !== 200) return null;
+  let latitude = r?.lat;
+  let longitude = r?.lon;
+  let address = r?.address;
+  let accuracy = Number.isFinite(r?.accuracy) && r.accuracy >= 0 ? r.accuracy : null;
+  let area = '';
+  let addressLevel = '';
+  let detail = '';
+  if (input.type === 'cid') {
+    if (typeof r?.report !== 'string' || r.report.length > 16000) return null;
+    const line = label => r.report.split(/\r?\n/).find(value => value.startsWith(label + ':'))?.slice(label.length + 1).trim() || '';
+    if (!/^success\b/i.test(line('CID Status'))) return null;
+    try {
+      const map = new URL(line('Map'));
+      if (map.protocol !== 'https:' || !['maps.google.com', 'www.google.com'].includes(map.hostname)) return null;
+      const coords = /^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/.exec(map.searchParams.get('q') || '');
+      if (!coords) return null;
+      latitude = Number(coords[1]);
+      longitude = Number(coords[2]);
+    } catch { return null; }
+    address = line('Address');
+    area = line('Accuracy-Safe Area');
+    addressLevel = line('Address Level');
+    detail = line('Premise');
+    accuracy = null;
+  } else if (r?.coords_valid !== true) return null;
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
+      || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || (latitude === 0 && longitude === 0)) return null;
   return {
+    type: input.type,
     operator: operators[input.mnc], mcc: input.mcc, mnc: input.mnc,
     lac: input.lac, cid: input.cid, radio: input.radio,
-    latitude: r.lat, longitude: r.lon,
-    accuracy: Number.isFinite(r.accuracy) && r.accuracy >= 0 ? r.accuracy : null,
-    address: typeof r.address === 'string' ? r.address.trim().slice(0, 500) : '',
+    latitude, longitude, accuracy,
+    address: typeof address === 'string' ? address.trim().slice(0, 500) : '',
+    area: area.slice(0, 500), addressLevel: addressLevel.slice(0, 100), detail: detail.slice(0, 500),
   };
 }
 
 async function lookupTower(input, key) {
-  const url = new URL('https://api.bd-x.com/api-portal/api/cel-location.php');
+  const url = new URL('https://api.bd-x.com/api-portal/api/' + products[input.type].endpoint);
   url.search = new URLSearchParams({ key, mcc: input.mcc, mnc: input.mnc, lac: input.lac, cid: input.cid, radio: input.radio });
   try {
     const response = await fetch(url, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(25000) });
@@ -70,7 +101,9 @@ async function purchase(client, userId, input) {
   const { rows: [lock] } = await client.query(
     "SELECT pg_try_advisory_xact_lock(hashtextextended('cell-location:' || $1, 0)) AS acquired", [userId]);
   if (!lock?.acquired) return reject(409, 'LOOKUP_BUSY');
-  const subject = [input.mcc, input.mnc, input.lac, input.cid, input.radio].join(':');
+  // Retain legacy Cell Location subject identifiers for existing replays.
+  const tower = [input.mcc, input.mnc, input.lac, input.cid, input.radio].join(':');
+  const subject = input.type === 'cell' ? tower : 'cid:' + tower;
   const { rows: [prior] } = await client.query(
     `SELECT id, service_id, idempotency_key, status, data FROM orders WHERE user_id = $1 AND
       (idempotency_key = $2 OR (data->>'cell_subject' = $3 AND created_at >= NOW() - INTERVAL '24 hours'))
@@ -84,7 +117,7 @@ async function purchase(client, userId, input) {
     if (prior.status !== 'failed' || !prior.data.cell_result) return reject(409, 'PROVIDER_RESPONSE_UNCONFIRMED');
   }
   const key = apiKey();
-  const option = (key || prior) && await service(client, userId, true);
+  const option = (key || prior) && await service(client, userId, input.type, true);
   if (!option || (prior && prior.service_id !== option.id)) return reject(403, 'SERVICE_UNAVAILABLE');
   if (option.price !== input.price) return reject(409, 'PRICE_CHANGED');
   const { rows: [user] } = await client.query('SELECT balance FROM users WHERE id = $1 FOR UPDATE', [userId]);
@@ -112,8 +145,11 @@ async function purchase(client, userId, input) {
 
 router.get('/options', async (req, res) => {
   try {
-    const option = apiKey() && await service(db, req.user.id);
-    res.json({ price: option ? option.price : null });
+    const options = await Promise.all(Object.entries(products).map(async ([type, product]) => {
+      const option = apiKey() && await service(db, req.user.id, type);
+      return { type, label: product.label, price: option ? option.price : null };
+    }));
+    res.json({ price: options[0].price, options });
   } catch { res.status(500).json({ error: 'LOOKUP_FAILED' }); }
 });
 
