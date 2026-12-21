@@ -829,7 +829,7 @@ router.get('/unified-services', async (req, res) => {
 // Audit #67 — cap the source at offset+limit rows (see note above).
       params.push(offset + limit);
       const r = await db.query(
-        `SELECT a.id, a.created_at, a.ack_no, a.applicant_name,
+        `SELECT a.id, a.created_at, a.ack_no, a.applicant_name, a.status, a.failure_reason,
                 u.name AS user_name, u.phone AS user_phone
          FROM bdris_applications a JOIN users u ON u.id = a.user_id
          ${where} ORDER BY a.created_at DESC LIMIT $${params.length}`, params);
@@ -842,7 +842,12 @@ router.get('/unified-services', async (req, res) => {
         user_phone: row.user_phone,
         created_at: unifiedIso(row.created_at),
         price: 0,
+        // status stays null: the ?status= filter is orders-only.
+        // The record's own stored state rides separately so a
+        // failed application is never shown as submitted.
         status: null,
+        application_status: row.status || null,
+        failure_reason: row.failure_reason || '',
       }));
     }
 

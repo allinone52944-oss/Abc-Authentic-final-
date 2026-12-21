@@ -1152,9 +1152,9 @@ TABS.orders = async () => {
     for (const r of _rows) {
       const uName = r.user_name || 'গ্রাহক';
       const initials = uName.slice(0, 2).toUpperCase();
-      const status = r.kind === 'delivery' ? r.auto_status : r.status;
-      const stClass = 'st-' + (Object.hasOwn(STBN, status) ? status : 'new');
-      const stText = STBN[status] || (status === 'success' ? 'সম্পন্ন' : (r.kind === 'application' ? 'জমা হয়েছে' : '—'));
+      const status = r.kind === 'delivery' ? r.auto_status : (r.kind === 'application' ? r.application_status : r.status);
+      const stClass = status === 'submitted' ? 'st-completed' : 'st-' + (Object.hasOwn(STBN, status) ? status : 'new');
+      const stText = STBN[status] || (status === 'success' ? 'সম্পন্ন' : (status === 'submitted' ? 'জমা হয়েছে' : '—'));
       const priceHtml = (r.price === undefined || r.price === null)
         ? '<span style="color:var(--text-muted);">—</span>'
         : '<span class="adm-price-badge">৳' + bn(r.price) + '</span>';
@@ -1485,8 +1485,9 @@ window.AdmOrders = {
     if (!row) { alert('সারিটি তালিকায় পাওয়া যায়নি — পেজ রিলোড করে আবার চেষ্টা করুন'); return; }
     const isDelivery = kind === 'delivery';
     const title = isDelivery ? '📦 ডেলিভারি বিস্তারিত' : '🕘 আবেদন বিস্তারিত';
+    const recStatus = isDelivery ? row.auto_status : row.application_status;
     const stText = isDelivery ? (row.auto_status === 'failed' ? 'অটো: ব্যর্থ' : 'অটো সম্পন্ন (ইঞ্জিন)')
-      : (STBN[row.status] || (row.status === 'success' ? 'সম্পন্ন' : (row.status || '—')));
+      : (STBN[recStatus] || (recStatus === 'submitted' ? 'জমা হয়েছে' : (recStatus || '—')));
     const priceText = (row.price === undefined || row.price === null) ? '—' : ('৳' + bn(row.price));
     const note = isDelivery
       ? 'এটি একটি তাৎক্ষণিক ডেলিভারি রেকর্ড — অর্ডার পাইপলাইনের গ্রহণ/সম্পন্ন/ডেলিভার্ড বোতাম এখানে নেই।'
@@ -1502,7 +1503,8 @@ window.AdmOrders = {
         '<div>🔖 <b>নম্বর:</b> #' + esc(String(row.id).slice(0, 8)) + '</div>' +
         '<div>💰 <b>মূল্য:</b> ' + priceText + '</div>' +
         '<div>📊 <b>স্ট্যাটাস:</b> ' + esc(stText) + '</div>' +
-        '<div>🕘 <b>তারিখ:</b> ' + esc(row.created_at ? new Date(row.created_at).toLocaleString('bn-BD') : '—') + '</div>' +
+        (!isDelivery && row.failure_reason ? '<div>⚠️ <b>ব্যর্থের কারণ:</b> ' + esc(row.failure_reason) + '</div>' : '') +
+        '<div>🕘 <b>সময় (ঢাকা):</b> ' + esc(dhDateTime(row.created_at)) + '</div>' +
       '</div>' +
       '<div class="s" style="margin:10px 0 14px;">' + note + '</div>' +
       '<div style="display:flex;gap:10px;justify-content:flex-end;">' +
@@ -2112,8 +2114,13 @@ window.AdmOrders = {
     TABS._activeDetailBack = _detailBack;
 
     const submittedFields = submittedOrderFields(o);
-    const copyText = submittedFields.map(field =>
+    const _copyBody = submittedFields.map(field =>
       field.freeText ? field.text : field.label + ': ' + field.text).join('\n');
+    // Copied record carries when it happened (Asia/Dhaka) and its
+    // stored status, so a pasted log line is identifiable alone.
+    const copyText = _copyBody
+      ? 'সময় (ঢাকা): ' + dhDateTime(o.created_at) + '\nস্ট্যাটাস: ' + (STBN[o.status] || o.status || '—') + '\n' + _copyBody
+      : _copyBody;
     const dataCardsHtml = submittedFields.length
       ? '<div class="adm-fields-grid">' + submittedFields.map(field =>
         '<div class="adm-field-card' + (field.freeText ? ' adm-field-wide' : '') + '">' +

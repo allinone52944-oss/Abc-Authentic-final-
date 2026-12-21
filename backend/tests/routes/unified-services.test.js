@@ -166,7 +166,7 @@ describe('unified-services: status filter is order-rows only', () => {
     const deliveryCall = db.query.mock.calls.find((c) => c[0].includes('FROM engine_jobs j JOIN users') && !c[0].includes('COUNT'));
     expect(deliveryCall[0]).not.toContain('status');
     const appCall = db.query.mock.calls.find((c) => c[0].includes('FROM bdris_applications a JOIN users') && !c[0].includes('COUNT'));
-    expect(appCall[0]).not.toContain('status');
+    expect(appCall[0]).not.toContain('a.status =');
   });
 });
 
@@ -262,5 +262,27 @@ describe('unified-services: audit #67 — each source capped at offset+limit', (
     expect(orderCall[0]).toMatch(/LIMIT \$\d+/);
     // offset 50 + limit 50 = 100
     expect(orderCall[1][orderCall[1].length - 1]).toBe(100);
+  });
+});
+
+describe('unified-services: application record time + stored state', () => {
+  test('failed application carries created_at, application_status and reason; status stays null', async () => {
+    setFixtures({ applicationRows: [{ ...APPLICATION_ROW, created_at: '2026-12-21T18:05:16.000Z', status: 'failed', failure_reason: 'synthetic reason' }] });
+    const r = await asAdmin(request(app()).get('/api/admin/unified-services')).expect(200);
+    const application = r.body.rows.find((x) => x.kind === 'application');
+    expect(application).toMatchObject({
+      status: null, application_status: 'failed', failure_reason: 'synthetic reason',
+      created_at: '2026-12-21T18:05:16.000Z',
+    });
+    const appCall = db.query.mock.calls.find((c) => c[0].includes('FROM bdris_applications a JOIN users') && !c[0].includes('COUNT'));
+    expect(appCall[0]).toContain('a.status');
+    expect(appCall[0]).toContain('a.failure_reason');
+    expect(appCall[0]).toContain('a.created_at');
+  });
+  test('submitted application carries its stored state, empty reason', async () => {
+    setFixtures({ applicationRows: [{ ...APPLICATION_ROW, status: 'submitted', failure_reason: '' }] });
+    const r = await asAdmin(request(app()).get('/api/admin/unified-services')).expect(200);
+    expect(r.body.rows.find((x) => x.kind === 'application'))
+      .toMatchObject({ application_status: 'submitted', failure_reason: '' });
   });
 });
