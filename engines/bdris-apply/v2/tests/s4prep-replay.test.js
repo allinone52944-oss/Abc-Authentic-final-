@@ -213,13 +213,13 @@ describe('server docs carry S3 -> S4Prep (replay needs docs)', () => {
 });
 
 describe('S4Prep timeout raised for replay + OTP evidence', () => {
-  it('registers SUBMIT_S4_PREP with a 300000ms timeout', async () => {
+  it('registers SUBMIT_S4_PREP with a 600000ms timeout (contact-blank recovery)', async () => {
     let connectionCb = null;
     const io = { use: () => {}, on: (ev, cb) => { if (ev === 'connection') connectionCb = cb; } };
     const engine = new BdrisEngineV2(io, {});
     assert.ok(connectionCb, 'engine must register a connection handler');
     const reg = engine.executor.handlers.get('SUBMIT_S4_PREP');
     assert.ok(reg, 'SUBMIT_S4_PREP must be registered');
-    assert.strictEqual(reg.timeoutMs, 300000);
+    assert.strictEqual(reg.timeoutMs, 600000);
   });
 });

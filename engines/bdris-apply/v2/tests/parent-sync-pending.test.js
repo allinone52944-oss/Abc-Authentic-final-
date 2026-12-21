@@ -34,7 +34,7 @@ function load() {
     showBanner: (cls, htmlText, fn, label) => calls.banner.push({ cls, htmlText, fn, label }),
   };
   vm.createContext(ctx);
-  vm.runInContext((html.match(/const FAMILY_180_BN = '[^']+';/)||[''])[0] + '\n' + ['san','isParentBrnExemptClient','isOtpCapReason','parentDataComplete','parentSyncPending',
+  vm.runInContext((html.match(/const FAMILY_180_BN = '[^']+';/)||[''])[0] + '\n' + ['san', 'isEngineFailure','isParentBrnExemptClient','isOtpCapReason','parentDataComplete','parentSyncPending',
     'isFamily180Client','syncReasonText','markParentSyncBlocked','clearParentSyncPending','parentSyncPendingHtml',
     'continueOwnFlowAfterParentBlock','advanceLocalIfParentPending','handleParentSyncPrepFailure']
     .map(extractFn).join('\n'), ctx);

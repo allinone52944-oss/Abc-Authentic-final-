@@ -548,7 +548,7 @@ class BdrisEngineV2 {
             const oldPage = session.page;
             const fresh = await this.browserManager.newPage();
             session.page = fresh;
-            if (oldPage) {
+            if (oldPage && oldPage !== fresh) {
               await this.browserManager.closePage(oldPage).catch(() => {});
             }
             return fresh;
@@ -647,7 +647,10 @@ class BdrisEngineV2 {
     const { StepHandler } = require('./services/StepHandler');
 
     const stepCommands = [
-      ['SUBMIT_S0', 'submitS0', 60000],
+      // CONTACT-BLANK: a blank page now repairs inside S0 (30s
+      // settle + form navigation + 30s) — 60s would race that out
+      // as a timeout and destroy the session mid-recovery.
+      ['SUBMIT_S0', 'submitS0', 180000],
       ['SUBMIT_S1', 'submitS1', 120000],
       ['SUBMIT_S2', 'submitS2', 120000],
       ['SUBMIT_S2B', 'submitS2B', 300000],
@@ -657,7 +660,12 @@ class BdrisEngineV2 {
       // cap on a slow site, so raise it to 300s. The frontend guard
       // refreshes on every PROGRESS event, so a long replay does not
       // trip the 75s frontend op guard while the engine is working.
-      ['SUBMIT_S4_PREP', 'submitS4Prep', 300000],
+      // CONTACT-BLANK (2026-12-21): one press may now carry a slow
+      // anchor wait + reload + in-page replay + up to two bounded
+      // fresh-session replays + cooldown + OTP evidence. Progress
+      // heartbeats keep the frontend lock fed (it measures silence,
+      // not total time); 300s would destroy the session mid-recovery.
+      ['SUBMIT_S4_PREP', 'submitS4Prep', 600000],
       ['SUBMIT_S4_OTP', 'submitS4', 180000], // submit-honesty: 50s outcome poll (+confirm extension/number poll/attachments) must finish inside the op, not race out as TIMEOUT,
     ];
 
@@ -668,7 +676,24 @@ class BdrisEngineV2 {
           if (!session?.page) {
             throw new Error('No active session');
           }
-          const nav = new BdrisNavigator(session.page);
+          // CONTACT-BLANK: step commands get the same fresh-page
+          // factory geo always had — a blank/dead session page at
+          // code-send can be replaced by a brand-new browser
+          // context and the exact draft replayed, instead of
+          // retrying steps on a page with no form. The factory
+          // closes the old page and swaps session.page, so later
+          // ops (OTP submit included) drive the recovered page.
+          const nav = new BdrisNavigator(session.page, {
+            createFreshPage: async () => {
+              const oldPage = session.page;
+              const fresh = await this.browserManager.newPage();
+              session.page = fresh;
+              if (oldPage && oldPage !== fresh) {
+                await this.browserManager.closePage(oldPage).catch(() => {});
+              }
+              return fresh;
+            },
+          });
           const handler = new StepHandler(nav, {
             // Socket boundary: PROGRESS -> BOT_STATUS PROGRESS (op-tagged)
             emit: translateProgressEmit((ev, msg) => ctx.emit(ev, msg), cmdName, params && params._opId),

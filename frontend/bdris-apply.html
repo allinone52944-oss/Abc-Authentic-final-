@@ -1484,11 +1484,23 @@ function handleOpProgress(d) {
   applyVerifyMeta(d);
   opProgressShow(d.message || 'প্রক্রিয়া চলছে…', d.op || S._waitingAck || null);
 }
-function showFail(list) {
+/* CONTACT-BLANK (2026-12-21): an engine/server failure (blank or
+  dead BDRIS page, form never loaded) is NOT the user's data — the
+  old panel headed it "তথ্যগুলো ঠিক করুন" and sent people hunting
+  for a mistake that was never theirs. Branch on the engine's
+  machine-readable codes, never on wording. */
+function isEngineFailure(failed) {
+  return (failed || []).some(x => x && (x.engineFailure
+    || ['DOCS_ANCHORS_MISSING', 'BDRIS_PAGE_NOT_LOADED', 'BDRIS_UNREACHABLE'].includes(x.code)
+    || /^BOT_PAGE_NOT_ON_/.test(x.code || '')));
+}
+function showFail(list, engineFailure) {
   const f = $('failBox');
   if (!f) return;
   if (!list || !list.length) { f.className = 'failbox'; f.innerHTML = ''; return; }
-  f.innerHTML = 'অনুগ্রহ করে নিচের তথ্যগুলো ঠিক করুন:<ul>' +
+  f.innerHTML = (engineFailure
+    ? 'সরকারি সাইটে সমস্যা — আপনার তথ্যের ভুল নয়, খসড়া অক্ষত আছে:<ul>'
+    : 'অনুগ্রহ করে নিচের তথ্যগুলো ঠিক করুন:<ul>') +
     list.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>';
   f.className = 'failbox on';
 }
@@ -3421,7 +3433,7 @@ function guardOpBusy() {
   const failedOps = dropped.slice();
   if (stuck) failedOps.unshift(stuck);
   if (savedPrep && !repumped) failedOps.push('SUBMIT_S4_PREP');
-  if (failedOps.length) showFail(failedOps.map(op => opLabel(op) + ' — সার্ভারের জবাব আসেনি'));
+  if (failedOps.length) showFail(failedOps.map(op => opLabel(op) + ' — সার্ভারের জবাব আসেনি'), true);
   traceQ('WATCHDOG', stuck, { repump: repumped, dropped: dropped });
   note('⚠️ সংযোগ হারিয়েছে — আটকে থাকা কাজটি পাঠানো যায়নি, আবার চেষ্টা করুন', 'warn');
   busy(false);
@@ -6935,7 +6947,7 @@ function chainAck(d) {
     }
     const p = $('pr' + c.k); if (p) p.className = 'prow err';
     if (o.op) dropSent(o.op); // ব্যর্থ ধাপ সাইটে যাওয়া গণ্য নয় — রিট্রাই আবার পাঠাবে
-    showFail(failed.map(f => (f.field ? f.field + ' — ' : '') + (f.reason || 'সমস্যা হয়েছে')));
+    showFail(failed.map(f => (f.field ? f.field + ' — ' : '') + (f.reason || 'সমস্যা হয়েছে')), isEngineFailure(failed));
     note('⚠️ ' + san(d.message || 'কিছু তথ্য মিলছে না — ঠিক করে আবার চেষ্টা করুন'), 'warn');
     setBtns([
       { html: '🔁 আবার চেষ্টা করুন', fn: () => { hideFail(); note('⏳ আবার চেষ্টা করা হচ্ছে…', 'info'); chainSend(); } },
@@ -7054,7 +7066,7 @@ function otpPrepAck(d) {
     return;
   }
   if (d.blocked || failed.length) {
-    if (failed.length) showFail(failed.map(x => (x.field ? x.field + ' — ' : '') + (x.reason || 'সমস্যা হয়েছে')));
+    if (failed.length) showFail(failed.map(x => (x.field ? x.field + ' — ' : '') + (x.reason || 'সমস্যা হয়েছে')), isEngineFailure(failed));
     // ALL-BUGS (b): the note carries the first real reason, not
     // a generic sentence — the cause must be visible at a glance.
     note('⚠️ ' + (otpSendFailItem(failed) ? otpErrorText(d.phoneTail || _prepPhone, failed) : san(failed[0] ? (failed[0].reason || 'কোড পাঠানো যায়নি') : 'কোড পাঠানো যায়নি') + ' — “আবার চেষ্টা করুন” চাপুন'), 'warn');
@@ -7167,7 +7179,7 @@ function sessionLost() {
   }
   const _lostFailed = _lostDropped.slice();
   if (_lostSavedPrep && _lostInFlight === 'SUBMIT_S4_PREP') _lostFailed.push('SUBMIT_S4_PREP');
-  if (_lostFailed.length) showFail(_lostFailed.map(op => opLabel(op) + ' — সংযোগ হারানোয় পাঠানো যায়নি'));
+  if (_lostFailed.length) showFail(_lostFailed.map(op => opLabel(op) + ' — সংযোগ হারানোয় পাঠানো যায়নি'), true);
   showBanner('warn', '⚠️ সংযোগটি একটু দুর্বল হয়ে গেছে — আপনার তথ্য নিরাপদে আছে। “আবার চেষ্টা করুন” চাপলেই বাকিটা এগিয়ে যাবে।', () => retrySession(), 'আবার চেষ্টা করুন');
   note('⏸️ সংযোগ প্রস্তুত করা দরকার', 'warn');
 }
@@ -7387,7 +7399,7 @@ function manualStepAck(d) {
       _failLines.push('আপনার তথ্য হারায়নি — এই পর্দাতেই আছে। মিলিয়ে দেখে আবার “পরবর্তী” চাপুন।');
     }
     if (_docsBlocked) hideFail(); // nothing for the user to fix — the banner below carries the real reason calmly
-    else if (_failLines.length) showFail(_failLines);
+    else if (_failLines.length) showFail(_failLines, isEngineFailure(failed));
     if (!_docsBlocked) note('⚠️ ' + (op === 'SUBMIT_S4_PREP' && otpSendFailItem(failed) ? otpErrorText(d.phoneTail || _prepPhone, failed) : san(d.message || 'কিছু মিলছে না — ঠিক করে আবার চেষ্টা করুন')), 'warn');
     if (op) dropSent(op); // ব্যর্থ ধাপ সাইটে যাওয়া গণ্য নয় — রিট্রাই আবার পাঠাবে
     opAbort();

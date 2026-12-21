@@ -503,10 +503,17 @@ function busy(on, msg) {
   if (on) S._busyWdog = setTimeout(() => { busy(false); note('⏳ একটু দেরি হচ্ছে — আবার চেষ্টা করুন', 'warn'); }, 90000);
   if (on && msg) note(msg, 'info');
 }
-function showFail(list) {
+function isEngineFailure(failed) {
+  return (failed || []).some(x => x && (x.engineFailure
+    || ['DOCS_ANCHORS_MISSING', 'BDRIS_PAGE_NOT_LOADED', 'BDRIS_UNREACHABLE'].includes(x.code)
+    || /^BOT_PAGE_NOT_ON_/.test(x.code || '')));
+}
+function showFail(list, engineFailure) {
   const f = $('failBox');
   if (!list || !list.length) { f.className = 'failbox'; f.innerHTML = ''; return; }
-  f.innerHTML = 'অনুগ্রহ করে নিচের তথ্যগুলো ঠিক করুন:<ul>' +
+  f.innerHTML = (engineFailure
+    ? 'সরকারি সাইটে সমস্যা — আপনার তথ্যের ভুল নয়, খসড়া অক্ষত আছে:<ul>'
+    : 'অনুগ্রহ করে নিচের তথ্যগুলো ঠিক করুন:<ul>') +
     list.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>';
   f.className = 'failbox on';
 }
@@ -2753,7 +2760,7 @@ function otpPrepAck(d) {
     return;
   }
   if (d.blocked || failed.length) {
-    if (failed.length) showFail(failed.map(x => (x.field ? x.field + ' — ' : '') + (x.reason || 'সমস্যা হয়েছে')));
+    if (failed.length) showFail(failed.map(x => (x.field ? x.field + ' — ' : '') + (x.reason || 'সমস্যা হয়েছে')), isEngineFailure(failed));
     note('⚠️ কোড পাঠানো যায়নি — “আবার চেষ্টা করুন” চাপুন', 'warn');
     setBtns([
       { html: '🔁 আবার চেষ্টা করুন', fn: () => { hideFail(); note('⏳ আবার চেষ্টা করা হচ্ছে…', 'info'); autoPrep(); } },
@@ -2841,7 +2848,7 @@ function manualStepAck(d) {
   }
   if (d.blocked || failed.length) {
     if (staleAck) { if (op) dropSent(op); return; } // পুরনো ধাপের ব্যর্থতা — মেরামত চলছে, নীরব থাকি
-    if (failed.length) showFail(failed.map(x => (x.field ? x.field + ' — ' : '') + (x.reason || 'সমস্যা হয়েছে')));
+    if (failed.length) showFail(failed.map(x => (x.field ? x.field + ' — ' : '') + (x.reason || 'সমস্যা হয়েছে')), isEngineFailure(failed));
     note('⚠️ ' + san(d.message || 'কিছু মিলছে না — ঠিক করে আবার চেষ্টা করুন'), 'warn');
     if (op) dropSent(op); // ব্যর্থ ধাপ সাইটে যাওয়া গণ্য নয় — রিট্রাই আবার পাঠাবে
     opAbort();
