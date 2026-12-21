@@ -52,7 +52,7 @@ function load() {
   vm.runInContext(
     (html.match(/const FAMILY_180_BN = '[^']+';/) || [''])[0] + '\n' +
     (html.match(/const OPS = \[[\s\S]*?\n\];/) || [''])[0] + '\n' +
-    ['san', 'isEngineFailure', 'isFamily180Client', 'syncReasonText', 'parentSyncPending', 'clearParentSyncPending',
+    ['san', 'cleanErrorText', 'isEngineFailure', 'isFamily180Client', 'syncReasonText', 'parentSyncPending', 'clearParentSyncPending',
      'isOtpCapReason', 'handleParentSyncPrepFailure',
      'docsSyncPending', 'docsNextBlockedItem', 'docsReasonText', 'markDocsSyncBlocked',
      'clearDocsSyncPending', 'docsSyncPendingLine', 'docsSyncPendingHtml', 'paintDocsSyncPending',
@@ -85,7 +85,7 @@ describe('docsDone honesty', () => {
 });
 
 describe('DOCS_NEXT_BLOCKED, manual flow', () => {
-  it('pending + real scrubbed reason + কোড পাঠানো হয়নি + one retry; queued prep is NOT sent', async () => {
+  it('pending + real scrubbed reason alone + one retry; queued prep is NOT sent', async () => {
     const { ctx, S, calls, elsMap, docs } = load();
     S.d.bdrisSync = { parents: 'pending', reason: 'পিতামাতা বাকি' }; // must coexist
     S._heldPrep = { op: 'SUBMIT_S4_PREP', payload: {} };
@@ -101,12 +101,12 @@ describe('DOCS_NEXT_BLOCKED, manual flow', () => {
     assert.ok(!/1234567890|ক্যাপচা|captcha/i.test(S.d.docsSync.reason), 'scrubbed, no engine-side wording');
     assert.equal(calls.banner.length, 1, 'exactly one retry action');
     assert.match(calls.banner[0].htmlText, /প্রয়োজনীয় কাগজ আপলোড করুন/);
-    assert.match(calls.banner[0].htmlText, /কোড পাঠানো হয়নি/);
+    assert.doesNotMatch(calls.banner[0].htmlText, /কোড পাঠানো হয়েছে|জমা হয়েছে/, 'premium errors: exact reason alone, never a sent/submitted claim');
     assert.ok(!calls.banner[0].htmlText.includes('ক্যাপচা'));
     assert.equal(calls.banner[0].label, '📎 কাগজ আবার পাঠান');
     assert.deepEqual(calls.fail, [], 'no fix-your-fields panel for a BDRIS block');
     assert.ok(calls.save.includes(6), 'complete filing auto-saved with the pending state');
-    assert.match(elsMap.docsSyncPendingWrap.innerHTML, /কাগজপত্র BDRIS-এ বাকি/, 'pending line painted on the open preview');
+    assert.match(elsMap.docsSyncPendingWrap.innerHTML, /প্রয়োজনীয় কাগজ আপলোড করুন/, 'pending line painted on the open preview');
     assert.equal(S.d.docs, docs, 'exact saved documents untouched');
 
     // The one retry: contact typed on the preview is collected, the
@@ -144,7 +144,7 @@ describe('DOCS_NEXT_BLOCKED, manual flow', () => {
     await wait(160);
     assert.equal(S.d.docsSync.documents, 'pending', 'parent handler does not swallow the real blocker');
     assert.equal(S.d.bdrisSync.parents, 'pending');
-    assert.match(calls.banner[0].htmlText, /কোড পাঠানো হয়নি/);
+    assert.doesNotMatch(calls.banner[0].htmlText, /কোড পাঠানো হয়েছে|জমা হয়েছে/);
     assert.deepEqual(calls.emits, []);
   });
 
@@ -177,7 +177,7 @@ describe('DOCS_NEXT_BLOCKED, auto chain', () => {
     assert.equal(calls.preview, 1);
     assert.equal(S.d.docsSync.documents, 'pending');
     assert.equal(S.d.docsDone, false);
-    assert.match(calls.banner[0].htmlText, /কোড পাঠানো হয়নি/);
+    assert.doesNotMatch(calls.banner[0].htmlText, /কোড পাঠানো হয়েছে|জমা হয়েছে/);
   });
   it('chain S3 success is the proof: docsDone, pending cleared, chain completes', () => {
     const { ctx, S } = load();

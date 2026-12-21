@@ -202,3 +202,52 @@
     width: 100%;
   }
 }
+
+/* Premium errors (2026-12-22): ONE clean card, the exact reason alone.
+   The shared feedback adapter still focuses/scrolls the box, but its
+   সতর্কতা / সমস্যা হয়েছে heading never renders on this page, and the
+   sync-pending hint hides while the card for that failure is on. */
+.page-bdris-apply [data-engine-feedback="error"]::before,
+.page-bdris-apply [data-engine-feedback="warning"]::before { content: none; }
+body.page-bdris-apply.errcard-on :is(#docsSyncPendingWrap, #bdrisSyncPending) { display: none; }
+.page-bdris-apply #failBox.on {
+  display: block; margin: 16px 0 0; padding: 0; border: 0;
+  background: transparent; box-shadow: none;
+}
+.page-bdris-apply #failBox .errcard {
+  display: flex; align-items: center; gap: 14px;
+  background: var(--layout-paper); color: var(--layout-ink);
+  border: 1px solid var(--layout-line); border-radius: 14px;
+  padding: 16px 18px; box-shadow: 0 10px 28px -18px rgba(15, 23, 42, .35);
+}
+.page-bdris-apply #failBox .errico {
+  flex: none; display: grid; place-items: center;
+  width: 34px; height: 34px; border-radius: 50%;
+  font-size: 17px; font-weight: 700; line-height: 1;
+  color: #a62f42; background: #fff0f2; border: 1px solid #edbdc5;
+}
+.page-bdris-apply #failBox .errcard.warn .errico {
+  color: #8a5a0b; background: #fff8e7; border-color: #efd592;
+}
+.page-bdris-apply #failBox .errbody { flex: 1; min-width: 0; }
+.page-bdris-apply #failBox .errline {
+  margin: 0; font-size: 15.5px; font-weight: 600; line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.page-bdris-apply #failBox .errlines {
+  margin: 0; padding: 0; list-style: none;
+  font-size: 15px; font-weight: 600; line-height: 1.7;
+}
+.page-bdris-apply #failBox .errlines li { overflow-wrap: anywhere; }
+.page-bdris-apply #failBox .errlines li + li {
+  margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--layout-line);
+}
+.page-bdris-apply #failBox .errbtn { flex: none; min-height: 44px; }
+@media (max-width: 600px) {
+  .page-bdris-apply #failBox .errcard {
+    flex-wrap: wrap; gap: 10px 12px; padding: 14px 15px; border-radius: 12px;
+  }
+  .page-bdris-apply #failBox .errico { width: 30px; height: 30px; font-size: 15px; }
+  .page-bdris-apply #failBox .errline { font-size: 15px; }
+  .page-bdris-apply #failBox .errbtn { flex: 1 1 100%; width: 100%; }
+}

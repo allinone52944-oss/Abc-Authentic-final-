@@ -165,7 +165,7 @@ describe('HttpGeoService zone lookup + frontend copy', () => {
     const html = fs.readFileSync(path.join(__dirname, '../../../../frontend/bdris-apply.html'), 'utf8');
     assert.ok(html.includes(require('../http/geoMatch').exactGeoMatchIndex.toString()));
     assert.ok(!/norm\(o\.text\)\.includes\(wN\)|kN\.includes\(wN\)/.test(html));
-    assert.match(html, /তালিকায় ঠিকমতো মেলেনি, কাছাকাছি মান বসানো হয়নি/);
+    assert.match(html, /তালিকা থেকে সঠিকটা বাছুন/, 'mismatch named, dropdown is the correction — never a near value');
     // Run the frontend setSelByText itself against a fake select.
     const fn = (name, next) => html.slice(html.indexOf(`function ${name}`), html.indexOf(next, html.indexOf(`function ${name}`)));
     const nodes = {};

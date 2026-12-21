@@ -93,7 +93,7 @@ function load() {
     showBanner: (c, t, fn, label) => calls.banner.push({ t, fn, label }) };
   vm.createContext(ctx);
   vm.runInContext((html.match(/const FAMILY_180_BN = '[^']+';/) || [''])[0] + '\n' +
-    ['san', 'isEngineFailure','isParentBrnExemptClient','isOtpCapReason','parentDataComplete','parentSyncPending',
+    ['san', 'cleanErrorText', 'isEngineFailure','isParentBrnExemptClient','isOtpCapReason','parentDataComplete','parentSyncPending',
      'isFamily180Client','syncReasonText','markParentSyncBlocked','clearParentSyncPending',
      'parentSyncPendingHtml','continueOwnFlowAfterParentBlock','advanceLocalIfParentPending',
      'handleParentSyncPrepFailure','normVerifyState'].map(extractFn).join('\n'), ctx);
@@ -118,7 +118,7 @@ describe('frontend family/180 sync-pending', () => {
     assert.equal(ctx.handleParentSyncPrepFailure({ blocked: true },
       [{ reason: FAM, code: 'S4PREP_REPLAY_FAILED' }], () => retries++), true);
     assert.match(calls.banner[0].t, /১৮০ দিন/);
-    assert.match(calls.banner[0].t, /কোনো কোড পাঠানো বা জমা হয়নি/);
+    assert.doesNotMatch(calls.banner[0].t, /কোড পাঠানো হয়েছে|জমা হয়েছে|Difference of age/, 'plain Bengali reason alone, no fake OTP');
     calls.banner[0].fn(); assert.equal(retries, 1);
     ctx.clearParentSyncPending(); assert.equal(S.d.bdrisSync, undefined);
   });

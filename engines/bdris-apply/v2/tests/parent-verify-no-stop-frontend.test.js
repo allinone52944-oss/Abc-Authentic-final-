@@ -86,7 +86,7 @@ function load() {
     advanceAndSend: (n, op) => calls.advance.push([n, op]),
   };
   vm.createContext(ctx);
-  vm.runInContext(['san', 'isEngineFailure', 'opProgressTimeText', 'opProgressShow', 'opProgressClear',
+  vm.runInContext(['san', 'cleanErrorText', 'isEngineFailure', 'opProgressTimeText', 'opProgressShow', 'opProgressClear',
     'normVerifyState', 'parentBadgeHtml', 'paintParentBadges', 'applyVerifyMeta',
     'settlePendingVerify', 's2InFlight', 'lockStep3', 'unlockStep3',
     'parentSyncPending', 'beginParentVerifyUi', 'opLockActive', 'armBusyWatchdog', 'refreshOpWatchdog', 'ackMatchesInFlight', 'progressMatchesInFlight', 'handleOpProgress', 'opFinish', 'opAbort',

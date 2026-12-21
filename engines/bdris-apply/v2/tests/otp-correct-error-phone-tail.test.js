@@ -31,7 +31,7 @@ function load(elsMap = {}) {
     defaultRelation: () => 'পিতা', draftWriteScope: () => ({ id: 'd1' }),
     docsMetaOf: d => d || [] };
   vm.createContext(ctx);
-  vm.runInContext(['san', 'isEngineFailure', 'isOtpCapReason', 'phoneTailOf', 'paintContactPhone',
+  vm.runInContext(['san', 'cleanErrorText', 'isEngineFailure', 'isOtpCapReason', 'phoneTailOf', 'paintContactPhone',
     'bnDigits', 'normalizePhoneBd', 'syncContactFromDom', 'otpSendFailItem', 'otpErrorText', 'payloadFor', 'draftPayload']
     .map(extractFn).join('\n'), ctx);
   return { ctx, S };
@@ -65,23 +65,23 @@ describe('click-time field wins', () => {
 });
 
 describe('correct error', () => {
-  it('exact cap banner: submitted tail + BDRIS exact reason + one action', () => {
+  it('exact cap banner: the site reason ALONE (premium errors 2026-12-22)', () => {
     const { ctx } = load();
     const failed = [
       { field: 'ফরম যাচাই', reason: 'validateForm() false' }, // pre-click noise first
       { field: 'ওটিপি পাঠান', code: 'OTP_SEND_REJECTED', reason: `সাইটের সেন্ড-জবাব: 400 — ${CAP}` },
     ];
-    assert.equal(ctx.otpErrorText('2222', failed),
-      `2222-এ শেষ হওয়া নম্বরে কোড পাঠানোর চেষ্টা হয়েছে। BDRIS বলছে: সাইটের সেন্ড-জবাব: 400 — ${CAP} ` +
-      'পরের কাজ: অন্য fresh নম্বর দিন — এই নম্বরে আর কোড আসবে না, অন্য নম্বর ব্যবহার করুন।');
-    assert.ok(!ctx.otpErrorText(NEW, failed).includes(NEW), 'tail only, never full');
+    // No tail narration, no status, no next-action sentence: the
+    // submitted tail stays provable in the journal/ack (backend test
+    // below), the customer reads only the reason; the button acts.
+    assert.equal(ctx.otpErrorText('2222', failed), CAP);
+    assert.ok(!ctx.otpErrorText(NEW, failed).includes(NEW), 'never the full number');
   });
-  it('coded OTP item beats failed[0]; disabled gets its own action', () => {
+  it('coded OTP item beats failed[0]; disabled reason alone', () => {
     const { ctx } = load();
     const t = ctx.otpErrorText(NEW, [{ reason: 'noise' },
       { code: 'OTP_SEND_DISABLED', reason: 'বাটন নিষ্ক্রিয় (0:45)' }]);
-    assert.match(t, /2222-এ শেষ/); assert.match(t, /0:45/);
-    assert.match(t, /অপেক্ষা শেষ হলে আবার কোড পাঠান/); assert.ok(!t.includes('noise'));
+    assert.equal(t, 'বাটন নিষ্ক্রিয় (0:45)'); assert.ok(!t.includes('noise'));
   });
   it('all OTP surfaces wired; parent handler never swallows an OTP verdict', () => {
     assert.ok((html.match(/otpErrorText\(d\.phoneTail \|\| _prepPhone, failed\)/g) || []).length >= 4,
