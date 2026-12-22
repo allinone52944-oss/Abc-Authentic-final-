@@ -63,7 +63,7 @@
 'use strict';
 
 const { BdrisHttpClient, parentBrnDirectDecision, submitSummaryText, submitErrorWording, submitResponseFingerprint } = require('../http/client');
-const { verifyChargeToken, bnToArab, consumeSubmitToken, isSubmitTokenConsumed, definitiveSubmitFailure } = require('./StepHandler');
+const { verifyChargeToken, bnToArab, consumeSubmitToken, isSubmitTokenConsumed, spentSubmitTokenResult, definitiveSubmitFailure } = require('./StepHandler');
 const { scrubLogText } = require('../core/logScrub');
 
 const HTTP_CANDIDATE_LABEL = 'CANDIDATE (submit/verify shapes from the pasted form source, NOT live-verified)';
@@ -481,9 +481,10 @@ async function runHttpChain(opts = {}) {
       candidateLog(log, 'gate', 'CHARGE_REQUIRED — charge token did not verify; chain blocked, no HTTP attempt, no Playwright fallback');
       return { ...baseResult, ok: false, blocked: true, error: 'CHARGE_REQUIRED', message: '❌ পেমেন্ট যাচাই হয়নি — পেজ রিফ্রেশ করে আবার চেষ্টা করুন।' };
     }
-    if (isSubmitTokenConsumed(data._chargeToken)) {
-      candidateLog(log, 'gate', 'CHARGE_TOKEN_CONSUMED — token already used for a successful submit; chain blocked');
-      return { ...baseResult, ok: false, blocked: true, error: 'CHARGE_TOKEN_CONSUMED', message: '❌ এই পেমেন্টে ইতিমধ্যে একটি আবেদন জমা হয়েছে — নতুন করে চার্জ করে আবার চেষ্টা করুন।' };
+    const spent = spentSubmitTokenResult(data._chargeToken, userId);
+    if (spent) {
+      candidateLog(log, 'gate', spent.code + ' outcome=' + spent.spentOutcome + ' — page reconciles, no chain attempt');
+      return { ...baseResult, ...spent, error: spent.code };
     }
   } else {
     candidateLog(log, 'gate', 'skipped — send phase is not chargeable (charge precedes submit, as on the bot path)');

@@ -151,4 +151,15 @@ async function refundFailedFilingOrder(client, { orderId, userId, ref }) {
   };
 }
 
-module.exports = { resolveSubmitRef, refundFailedFilingOrder, heldSubmitCharge };
+// Definitive application for this exact payment (completed order).
+async function paymentAlreadySubmitted(query, userId, ref) {
+  const r = await query(
+    `SELECT 1 FROM orders
+      WHERE user_id = $1 AND data->>'charge_ref' = $2
+        AND status IN ('completed', 'delivered') LIMIT 1`,
+    [userId, ref]
+  );
+  return r.rows.length > 0;
+}
+
+module.exports = { resolveSubmitRef, refundFailedFilingOrder, heldSubmitCharge, paymentAlreadySubmitted };
