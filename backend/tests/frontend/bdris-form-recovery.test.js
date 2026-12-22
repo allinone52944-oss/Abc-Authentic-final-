@@ -284,3 +284,17 @@ test.each([
   expect(c.emitStep).toHaveBeenCalledTimes(resumes ? 1 : 0);
   if (resumes) expect(c.emitStep).toHaveBeenCalledWith('SUBMIT_S1', { applicant: 'fixture' });
 });
+
+test('a charge rejection clears the cached receipt and keeps the draft charge key', () => {
+  const start = html.indexOf("  if (op === 'SUBMIT_S4_OTP' && !staleAck && failed.some(item");
+  const end = html.indexOf("\n  if (op === 'SUBMIT_S4_OTP' && d.code", start);
+  expect(start).toBeGreaterThan(0);
+  const state = { _submitTok: 'spent-receipt', _submitTokAt: 123, _submitKey: 'current-draft' };
+  const context = { S: state, op: 'SUBMIT_S4_OTP', staleAck: false, failed: [{ field: 'পেমেন্ট' }] };
+  vm.runInNewContext(html.slice(start, end), context);
+  expect(state).toEqual({ _submitTok: null, _submitTokAt: 0, _submitKey: 'current-draft' });
+  state._submitTok = 'new-receipt';
+  context.staleAck = true;
+  vm.runInNewContext(html.slice(start, end), context);
+  expect(state._submitTok).toBe('new-receipt');
+});

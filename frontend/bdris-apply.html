@@ -7545,6 +7545,12 @@ function manualStepAck(d) {
   if (op === 'SUBMIT_S2') settlePendingVerify();
   const failed = Array.isArray(d.failed) ? d.failed : [];
   if (d.relationBn) S.d.relation = d.relationBn;
+  if (op === 'SUBMIT_S4_OTP' && !staleAck && failed.some(item => item?.field === 'পেমেন্ট')) {
+    // The engine refused the receipt before filing. Reconcile the same
+    // draft key on the next deliberate attempt.
+    S._submitTok = null;
+    S._submitTokAt = 0;
+  }
   if (op === 'SUBMIT_S4_OTP' && d.code === 'TIMEOUT') {
     opAbort();
     showUnconfirmedSocketSubmission();
