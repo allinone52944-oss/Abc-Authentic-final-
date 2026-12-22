@@ -1571,6 +1571,14 @@ function cleanErrorText(raw) {
     .replace(/\s*\(সার্ভার জবাব \d+\)/g, '').replace(/\s*—\s*সার্ভার জবাব \d+$/, '')
     .replace(/বটের পেজ/g, 'সরকারি সাইট').replace(/বটের পথে/g, 'আবার')
     .replace(/\s{2,}/g, ' ').replace(/\s+([।,;])/g, '$1').trim();
+  if (/multiple birth records? found with (father|mother) ubrn/i.test(t)) {
+    const parent = /father ubrn/i.test(t) ? 'বাবার' : 'মায়ের';
+    return parent + ' জন্ম নিবন্ধন নম্বরে একাধিক জন্মের রেকর্ড পাওয়া গেছে। সংশ্লিষ্ট নিবন্ধন কার্যালয়ে তথ্য যাচাই করুন।';
+  }
+  if (/একাধিক[^।]*রেকর্ড/.test(t)) {
+    t = t.replace(/^check_circle\s*Error!\s*/i, '').replace(/।$/, '');
+    return t + '। সংশ্লিষ্ট নিবন্ধন কার্যালয়ে তথ্য যাচাই করুন।';
+  }
   // Page-missing diagnostics name our probes, not a customer problem.
   if (/^পেজ পাওয়া যায়নি|^চেনা যায়নি এমন সাইট ধাপ/.test(t)) return 'সরকারি সাইটের ফর্ম খোলা যায়নি।';
   if (/^ক্লিকের পর সাইট কোনো/.test(t)) return 'কোড পাঠানো হয়নি।';

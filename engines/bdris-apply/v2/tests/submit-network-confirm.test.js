@@ -145,6 +145,8 @@ describe('tap: stages, scrubbing, classification', () => {
     assert.equal(classifySubmitError('', 500), 'transient');
     assert.equal(classifySubmitError('এই নম্বরে আজ ৫ বার কোড পাঠানো হয়েছে', 400), 'cap');
     assert.equal(classifySubmitError('শিশুটি ইতিমধ্যে নিবন্ধিত', 200), 'duplicate');
+    assert.equal(classifySubmitError('Multiple Birth Record Found With Father UBRN | required', 200), 'duplicate');
+    assert.equal(classifySubmitError('এই জন্ম নিবন্ধন নম্বর দ্বারা একাধিক জন্মের রেকর্ড পাওয়া গেছে', 200), 'duplicate');
     assert.equal(classifySubmitError('OTP সঠিক নয়', 200), 'substantive');
   });
   it('probe sees phrase, print link, application success toast, URL path only', async () => {
