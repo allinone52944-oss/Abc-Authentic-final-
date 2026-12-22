@@ -315,17 +315,33 @@ function handleUpgrade(req, socket, head) {
   delete opts.headers['authorization'];
   delete opts.headers['cookie'];
   const proxyReq = http.request(opts);
+  // A client can disconnect before the engine sends its upgrade response.
+  // Keep the transport error local to this connection, including the 101 writes.
+  socket.once('error', () => socket.destroy());
+  socket.once('close', () => proxyReq.destroy());
+
   proxyReq.on('upgrade', (proxyRes, proxySocket, proxyHead) => {
-    socket.write('HTTP/1.1 101 Switching Protocols\r\n');
-    for (const [k, v] of Object.entries(proxyRes.headers)) {
-      socket.write(`${k}: ${v}\r\n`);
+    proxySocket.once('error', () => socket.destroy());
+    socket.once('close', () => proxySocket.destroy());
+    if (socket.destroyed || !socket.writable) {
+      proxySocket.destroy();
+      return;
     }
-    socket.write('\r\n');
+
+    proxySocket.once('close', () => socket.destroy());
+    const headers = Object.entries(proxyRes.headers).map(([key, value]) => key + ': ' + value);
+    socket.write(['HTTP/1.1 101 Switching Protocols', ...headers, '', ''].join('\r\n'));
+    if (proxyHead.length) socket.write(proxyHead);
+    if (head.length) proxySocket.write(head);
     proxySocket.pipe(socket);
     socket.pipe(proxySocket);
   });
+  proxyReq.on('response', proxyRes => {
+    proxyRes.resume();
+    socket.destroy();
+  });
   proxyReq.on('error', () => socket.destroy());
-  proxyReq.end(head);
+  proxyReq.end();
   return true;
 }
 
