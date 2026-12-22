@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const html = fs.readFileSync(path.join(__dirname, '../../../frontend/bdris-apply.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '../../../frontend/bdris-apply.html'), 'utf8').replace(/\r\n/g, '\n');
 function extract(name, next) { return html.slice(html.indexOf('function ' + name + '('), html.indexOf('\n' + next, html.indexOf('function ' + name + '('))); }
 test('a form collection exception never reaches application preparation', () => {
   let prepares = 0; let errors = [];
@@ -117,7 +117,7 @@ test.each([
 test('auto paste keeps three labelled addresses separate and reads Bengali phone digits', () => {
   const c = {};
   vm.createContext(c);
-  vm.runInContext(extract('bnDigits', 'function'), c);
+  vm.runInContext(extract('bnDigits', 'function') + '\n' + extract('normalizePhoneBd', 'function normalizeBrnField'), c);
   vm.runInContext(extract('pvClean', 'function applyPaste()'), c);
   const d = { s2b: { permCopy: true, presCopy: true } };
   const raw = [
@@ -202,6 +202,8 @@ test.each(['manual', 'auto'])('%s final OTP step stays with the same filing afte
   };
   vm.createContext(c);
   vm.runInContext(extract('returnToSubmitReview', 'if (typeof socket'), c);
+  c.markSubmitUnknown = jest.fn(() => ({ reason: 'অপেক্ষা করুন' }));
+  c.esc = String;
   vm.runInContext(extract('handleFreshReady', "socket.on('BOT_STATUS'"), c);
   expect(c.handleFreshReady({ fresh: true })).toBe(true);
   expect(c.S.d).toBe(data);
@@ -242,6 +244,8 @@ test('a socket submission already sent holds the unconfirmed result on the same 
   };
   vm.createContext(c);
   vm.runInContext(extract('returnToSubmitReview', 'if (typeof socket'), c);
+  c.markSubmitUnknown = jest.fn(() => ({ reason: 'অপেক্ষা করুন' }));
+  c.esc = String;
   vm.runInContext(extract('handleFreshReady', "socket.on('BOT_STATUS'"), c);
   expect(c.handleFreshReady({ fresh: true })).toBe(true);
   expect(c.handleFreshReady({ fresh: true })).toBe(true);
@@ -251,4 +255,32 @@ test('a socket submission already sent holds the unconfirmed result on the same 
   expect(c.showBody).toHaveBeenCalledWith(expect.stringContaining('জমার ফল এখনও নিশ্চিত হয়নি'));
   expect(c.goStep).not.toHaveBeenCalled();
   expect(c.emitStep).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['SUBMIT_S1', false, true],
+  ['SUBMIT_S1', true, false],
+  ['SUBMIT_S3_DOCS', false, false],
+  ['SUBMIT_S4_PREP', false, false],
+  ['SUBMIT_S4_OTP', false, false],
+])('fresh session only restores an unchanged unsent form step (%s, edited %s)', (op, edited, resumes) => {
+  const data = { uiStep: 3, applicant: 'fixture' };
+  const S = { d: data, mode: 'manual', view: 'flow', cur: 3, otpStage: 'review', _sentAny: true,
+    _opQ: [{op, payload: { applicant: 'fixture' }}] };
+  const c = {
+    S, OPS: [{ op: 'SUBMIT_S1', step: 3 }], sigOf: JSON.stringify,
+    collectManualStep: jest.fn(), autoSaveDraft: jest.fn(),
+    payloadFor: () => ({ applicant: edited ? 'edited' : 'fixture' }),
+    emitStep: jest.fn(), showFail: jest.fn(), takeQueuedPrep: () => null,
+    resetSent() {}, opAbort() { S._opQ = []; }, restoreHeldPrep: () => false,
+    traceQ() {}, directAckClear() {}, directAckFire: () => null, note() {}, opLabel: x => x,
+  };
+  vm.createContext(c);
+  vm.runInContext(extract('takeUnsentFilingStep', 'function sessionLost()') +
+    extract('handleFreshReady', 'function sameApplicationReceipt'), c);
+  expect(c.handleFreshReady({ fresh: true })).toBe(true);
+  expect(c.S.d).toBe(data);
+  expect(c.S.cur).toBe(3);
+  expect(c.emitStep).toHaveBeenCalledTimes(resumes ? 1 : 0);
+  if (resumes) expect(c.emitStep).toHaveBeenCalledWith('SUBMIT_S1', { applicant: 'fixture' });
 });

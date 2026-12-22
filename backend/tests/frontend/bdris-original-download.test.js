@@ -5,7 +5,7 @@
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
-const html = fs.readFileSync(path.join(__dirname, '../../../frontend/bdris-apply.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '../../../frontend/bdris-apply.html'), 'utf8').replace(/\r\n/g, '\n');
 function source(name) { const i = html.indexOf('function '+name+'('); const start = html.slice(i-6,i)==='async '?i-6:i; return html.slice(start,html.indexOf('\n}\n',i)+3); }
 test('immediate acceptance and attachments wait; final saved original record is ready', () => {
  const c={};vm.createContext(c);vm.runInContext(source('originalRecordPending'),c);

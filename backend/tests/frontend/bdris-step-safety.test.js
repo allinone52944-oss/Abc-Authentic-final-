@@ -1,12 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const html = fs.readFileSync(path.join(__dirname, '../../../frontend/bdris-apply.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '../../../frontend/bdris-apply.html'), 'utf8').replace(/\r\n/g, '\n');
 function fn(name) { const i = html.indexOf('function ' + name + '('); return html.slice(i, html.indexOf('\n}\n', i) + 3); }
 const bad = { classList: { add() {} } };
 test('returning to the applicant step with a cleared name shows errors and re-sends nothing', () => {
   let resent = 0; let errs = [];
-  const c = { S: { d: { uiStep: 4, s1: { dob: '' } } }, $: () => bad, collectStep2() {}, stepChanged: () => true,
+  const c = { S: { d: { uiStep: 4, s1: { dob: '' } } }, $: () => bad, collectStep2() {}, dobErrorBn: (_, label) => label, isForeignCountryClient: () => false, stepChanged: () => true,
     resendFrom: () => { resent++; }, goStep() {}, showFail: b => { errs = b; }, note() {}, hideFail() {}, advanceAndSend() {} };
   vm.createContext(c); vm.runInContext(fn('submitStep2'), c); c.submitStep2();
   expect(resent).toBe(0); expect(errs.length).toBeGreaterThan(0);
@@ -28,7 +28,7 @@ test('the 2013 parents step waits for verification and keeps the previous step a
     OPS: [{ op: 'SUBMIT_S0' }, { op: 'SUBMIT_S1' }, { op: 'SUBMIT_S2' }],
     collectStep3() {}, isParentBrnExemptClient: () => false, hideFail() {}, note() {},
     stepChanged: () => true, payloadFor: () => payload, els: () => [], s2InFlight: () => false,
-    beginParentVerifyUi: jest.fn(), autoSaveDraft: jest.fn(),
+    beginParentVerifyUi: jest.fn(), autoSaveDraft: jest.fn(), parentSyncPending: () => false,
     goStep: jest.fn(), emitStep: jest.fn(),
   };
   vm.createContext(c);
@@ -86,11 +86,10 @@ test('a delayed document read cannot attach to another draft or unlock its contr
   let elements = { docFile: oldInput, addDoc: oldButton };
   const context = {
     S: { d: oldForm }, $: id => elements[id],
-    note: jest.fn(), noteOff: jest.fn(), renderDocRows: jest.fn(), busy: jest.fn(),
-    docTypeStatus: () => ({ has40: false }),
-    fileToDoc: file => file.name === 'old.png'
+    note: jest.fn(), noteOff: jest.fn(), hideFail: jest.fn(), els: () => [], renderDocRows: jest.fn(), busy: jest.fn(),
+    prepareDocFile: file => file.name === 'old.png'
       ? new Promise(resolve => { finishOldRead = resolve; })
-      : Promise.resolve({ name: file.name, base64: 'test', docType: '' }),
+      : Promise.resolve({ doc: { name: file.name, base64: 'test', docType: '' } }),
   };
   vm.createContext(context);
   vm.runInContext(fn('bindDocumentPicker'), context);

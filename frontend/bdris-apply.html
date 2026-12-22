@@ -7441,6 +7441,31 @@ function onSessionReady() {
   const q = S._readyQ || []; S._readyQ = [];
   q.forEach((cb) => { try { cb(); } catch (e) {} });
 }
+// Restore only a user-requested step that has yet to reach the engine.
+function takeUnsentFilingStep() {
+  const queue = S._opQ || [];
+  if (S._waitingAck || S.chain || S.mode !== 'manual' || S.view !== 'flow' ||
+      S.otpStage !== 'review' || queue.length !== 1) return null;
+  const { op, payload } = queue[0];
+  const step = S.cur;
+  if (op === 'SUBMIT_S3_DOCS' || !OPS.some(item => item.op === op && item.step === step)) return null;
+  const form = S.d;
+  const signature = sigOf(payload);
+  collectManualStep(step);
+  autoSaveDraft(step);
+  return () => {
+    if (S.d !== form || S.cur !== step || S.view !== 'flow' || S.otpStage !== 'review' ||
+        S.chain || S._opBusy || S._opQ?.length) return;
+    collectManualStep(step);
+    const current = payloadFor(op);
+    if (sigOf(current) !== signature) {
+      showFail(['তথ্য বদলেছে। মিলিয়ে আবার “পরবর্তী” চাপুন।']);
+      return;
+    }
+    emitStep(op, current);
+  };
+}
+
 function sessionLost() {
   S.ready = false; S.starting = false;
   if (S.view === 'flow' && S._directSubmitForm === S.d) return;
@@ -7466,32 +7491,11 @@ function sessionLost() {
   const _lostInFlight = S._waitingAck;
   const _lostSavedPrep = takeQueuedPrep();
   const _lostDropped = (S._opQ || []).map(j => j.op);
-  const unsentStep = !_lostInFlight && !_lostSavedPrep && !S.chain && S.mode === 'manual' &&
-    S.view === 'flow' && S.otpStage === 'review' && S._opQ?.length === 1
-    ? S._opQ[0] : null;
-  const canResume = unsentStep && OPS.some(step => step.op === unsentStep.op && step.step === S.cur)
-    && unsentStep.op !== 'SUBMIT_S3_DOCS';
+  const resumeStep = takeUnsentFilingStep();
   traceQ('SESSLOST', _lostInFlight, { saved: !!_lostSavedPrep, dropped: _lostDropped });
-  if (canResume) {
-    const form = S.d;
-    const step = S.cur;
-    const op = unsentStep.op;
-    const signature = sigOf(unsentStep.payload);
-    collectManualStep(step);
-    autoSaveDraft(step);
+  if (resumeStep) {
     opAbort();
-    // A fresh READY can reset the portal without replacing the browser draft.
-    // Only reuse the action while the customer remains on the same form and step.
-    ensureReady(() => {
-      if (S.d !== form || S.cur !== step || S.view !== 'flow' || S.chain || S._opBusy || S._opQ?.length) return;
-      collectManualStep(step);
-      const payload = payloadFor(op);
-      if (sigOf(payload) !== signature) {
-        showFail(['তথ্য বদলেছে। মিলিয়ে আবার “পরবর্তী” চাপুন।']);
-        return;
-      }
-      emitStep(op, payload);
-    });
+    ensureReady(resumeStep);
     return;
   }
   opAbort();
@@ -8034,6 +8038,9 @@ function handleFreshReady(d) {
   const pendingUnsent = (S._opQ || []).length > 0 && !S._sentAny;
   if (pendingUnsent) return true;
   // সাইটের সেশন সত্যিই নতুন (আগের ধাপগুলো সাইটে হারিয়ে গেছে) — UI ধাপ ১ থেকে সাজাই
+  const resumeStep = takeUnsentFilingStep();
+  const keepManualStep = S.mode === 'manual' && S.cur >= 2 && S.cur <= 5;
+  if (keepManualStep && !resumeStep && collectManualStep(S.cur)) autoSaveDraft(S.cur);
   const savedPrep = takeQueuedPrep();
   const heldPrep = S._heldPrep || null;
   const dropped = (S._opQ || []).map(j => j.op);
@@ -8041,6 +8048,7 @@ function handleFreshReady(d) {
   resetSent(); // সাইট খালি — ধাপ-রেকর্ডও খালি
   S._passedOps = {}; // FINAL-PACK stale-banner: site session truly new, old passes void (also covers the BOT_STATUS fresh-READY path, which routes through handleFreshReady)
   opAbort();
+  if (resumeStep) { resumeStep(); return true; }
   let repumped = false;
   if (savedPrep && inFlight !== 'SUBMIT_S4_PREP' && S.ready) {
     (S._opQ = S._opQ || []).push(savedPrep);
@@ -8080,7 +8088,7 @@ function handleFreshReady(d) {
   const _freshDirectKind = directAckFire();
   const _freshDirectFallback = _freshDirectKind === 'send' && inFlight !== 'SUBMIT_S4_PREP' && !repumped && !heldRestored;
   if (_freshDirectFallback) directFallbackToBotSend();
-  goStep(1);
+  if (!keepManualStep) goStep(1);
   // DIRECT ACK FRESHREADY (2026-10-29): post-reset note/fail must land
   // AFTER goStep(1) — goStep clears fail + notes, so anything placed
   // before it is wiped. The fallback note is shown only when a fallback
@@ -8093,7 +8101,8 @@ function handleFreshReady(d) {
   // Early steps still reset the site's progress. Report after rendering so
   // the view change cannot erase the notice.
   if (failedOps.length) showFail(failedOps.map(op => opLabel(op) + ' — সংযোগ নতুন হওয়ায় পাঠানো যায়নি'));
-  note('🔄 সংযোগ নতুন — ধাপ ১ থেকে আবার সাজানো হবে (তথ্য আপনার হাতেই আছে)', 'info');
+  if (keepManualStep) note('সংযোগ ফিরেছে। আপনার তথ্য এই ধাপেই আছে।', 'ok');
+  else note('🔄 সংযোগ নতুন — ধাপ ১ থেকে আবার সাজানো হবে (তথ্য আপনার হাতেই আছে)', 'info');
   return true;
 }
 function sameApplicationReceipt(a, b) {
@@ -8343,7 +8352,7 @@ socket.on('BOT_STATUS', (d) => {
       // name + server message only reached the small note() line.
       // Now the banner itself carries both (escaped — showBanner
       // injects raw HTML), via the existing opLabel() step names.
-      showBanner('err', esc(cleanErrorText(msg)), () => {
+      showBanner('err', esc(opLabel(diedOp) + ' — ' + cleanErrorText(msg)), () => {
         hideBanner();
         if (diedOp === 'SUBMIT_S2' && S.cur === 3 && $('father_brn') && !isParentBrnExemptClient(S.d.s1?.dob)) { submitStep3(); return; }
         emitStep(diedOp, payloadFor(diedOp));

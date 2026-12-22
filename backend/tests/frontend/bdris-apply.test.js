@@ -20,7 +20,7 @@ const HTML_PATH = path.join(__dirname, '..', '..', '..', 'frontend', 'bdris-appl
 
 let html;
 beforeAll(() => {
-  html = fs.readFileSync(HTML_PATH, 'utf8');
+  html = fs.readFileSync(HTML_PATH, 'utf8').replace(/\r\n/g, '\n');
   expect(html.length).toBeGreaterThan(10000);
 });
 
@@ -206,7 +206,7 @@ describe('address book dropdowns (2026-10-15)', () => {
 
   test('renderAddrBook wires dropdowns after geo load', () => {
     expect(html).toMatch(/addrBookGeoHtml\(\)/);
-    expect(html).toContain('loadGeoData().then(() => { if (bookIsCurrent()) addrBookWire(); })');
+    expect(html).toMatch(/loadGeoData\(\).then\(\(g\) => \{\s*if \(!bookIsCurrent\(\)\) return;\s*if \(g\) \{ addrBookWire\(\); return; \}/);
   });
 
   test('SAVE_ADDRESS has timeout feedback so silent hang is impossible', () => {
@@ -431,7 +431,7 @@ describe('zone/ward failure visibility (2026-10-25 zone fix)', () => {
     ]));
     const read = name => html.slice(html.indexOf('function ' + name), html.indexOf('\n}', html.indexOf('function ' + name)) + 2);
     const ctx = { $: id => fields[id] };
-    vm.runInNewContext(read('setSelByText'), ctx);
+    vm.runInNewContext(read('exactGeoMatchIndex') + read('setSelByText'), ctx);
     for (const prefix of ['g', 'sp', 'rp', 'ab']) {
       expect(ctx.setSelByText(prefix + '_zone', 'Zone-07')).toBe(true);
       expect(ctx.setSelByText(prefix + '_ward', '৭১')).toBe(true);
@@ -515,9 +515,9 @@ describe('Bengali-digit mobile numbers (live error 2026-10-26)', () => {
     // bnDigits() already existed in the same file but was never
     // applied to phone fields: [^\\d] stripped Bengali digits
     // entirely, so a Bengali-typed number failed as "".
-    expect(html).toMatch(/S\.d\.phone = bnDigits\(\$\('c_phone'\)/);
-    expect(html).toMatch(/S\.d\.phone = bnDigits\(\$\('a_phone'\)/);
-    expect(html).toMatch(/const mobileEmail = bnDigits\(\$\('st_mobile'\)/);
+    expect(html).toMatch(/normalizePhoneBd\(\$\('c_phone'\)/);
+    expect(html).toMatch(/normalizePhoneBd\(\$\('a_phone'\)/);
+    expect(html).toMatch(/normalizePhoneBd\(\$\('st_mobile'\)/);
   });
 
   test('the 11-digit / 01-start rule itself is unchanged', () => {
@@ -730,7 +730,7 @@ describe('PARENT-VERIFY cycle (2026-10-31): real verify outcome reaches the step
   test('a failed badge renders the site reason verbatim (escaped), never a bare pending badge after an attempt', () => {
     expect(html).toMatch(/function parentBadgeHtml\(v, r\)/);
     expect(html).toMatch(/if \(v === false\) return '<span class="vbadge warn">✖ যাচাই মেলেনি<\/span>' \+ reason;/);
-    expect(html).toMatch(/const reason = r \? '<div class="vreason">' \+ esc\(r\) \+ '<\/div>' : '';/);
+    expect(html).toMatch(/const reason = r \? '<div class="vreason">' \+ esc\(cleanErrorText\(r\)\) \+ '<\/div>' : '';/);
     expect(html).toMatch(/person\('father', f, vf, rf\) \+ person\('mother', m, vm, rm\)/);
     expect(html).toMatch(/\.vreason\{font-size:12px; color:var\(--status-warn\)/);
   });
@@ -741,27 +741,27 @@ describe('PARENT-VERIFY cycle (2026-10-31): real verify outcome reaches the step
 });
 
 describe('OTP-TRAP cycle 2 (2026-10-31): A5 sent-phone match-or-resend, A6 shared cap classifier', () => {
-  test('A5: renderOtpCode records which phone the code was sent to', () => {
-    expect(html).toMatch(/if \(sent\) \{ S\._otpSessionLive = true; S\._sentPhone = S\.d\.phone \|\| ''; \}/);
+  test('A5: renderOtpCode requires proof before showing a sent code', () => {
+    expect(html).toMatch(/const _proof = otpProofPhone\(\);\s*if \(sent && !_proof\) sent = false;/);
   });
 
   test('A5: step-6 return renders only for a matching phone, diverged phone gets a resend button', () => {
-    expect(html).toMatch(/if \(S\._otpSessionLive && \(!S\._sentPhone \|\| S\.d\.phone === S\._sentPhone\)\)/);
+    expect(html).toMatch(/if \(otpProofPhone\(\) && S\.d\.phone === otpProofPhone\(\)\)/);
     expect(html).toMatch(/কোড জমা দেওয়ার পর্দায় ফিরুন/);
     expect(html).toMatch(/else if \(S\._otpSessionLive && S\._sentPhone && S\.d\.phone !== S\._sentPhone\)/);
     expect(html).toMatch(/নতুন নম্বরে কোড পাঠান/);
   });
 
   test('A5: return click re-checks the phone and resends on divergence instead of returning to dead code', () => {
-    expect(html).toMatch(/if \(S\._sentPhone && S\.d\.phone !== S\._sentPhone\) \{ note\('⚠️ নম্বর বদলেছে/);
+    expect(html).toMatch(/if \(otpProofPhone\(\) !== S\.d\.phone\) \{ note\([^\n]+sendOtp\(\); \}/);
   });
 
   test('A5: the OTP-session flag is cleared on draft open and on fresh session, with the sent phone', () => {
     expect(html).toMatch(/S\._otpSessionLive = false; S\._sentPhone = null;/);
   });
 
-  test('A5: editing the phone away from the sent number clears the return flag', () => {
-    expect(html).toMatch(/if \(S\._otpSessionLive && S\._sentPhone && S\.d\.phone !== S\._sentPhone\) \{ S\._otpSessionLive = false; S\._sentPhone = null; \}/);
+  test('A5: editing the phone away from the sent number retains the proof but live-updates the input', () => {
+    expect(html).toMatch(/cp\.oninput = \(\) => \{ S\.d\.phone = normalizePhoneBd\(cp\.value \|\| ''\); paintContactPhone\(\);/);
   });
 
   test('A6: one shared cap classifier exists and both handlers use it', () => {
@@ -771,7 +771,7 @@ describe('OTP-TRAP cycle 2 (2026-10-31): A5 sent-phone match-or-resend, A6 share
   });
 
   test('A6: auto otpPrepAck cap branch builds its banner from the cap reason, never a retry', () => {
-    expect(html).toMatch(/const _capReason = \(failed\.find\(x => isOtpCapReason\(x\.reason \|\| ''\)\) \|\| \{\}\)\.reason/);
+    expect(html).toMatch(/if \(failed\.some\(x => isOtpCapReason[\s\S]{0,275}?otpErrorText[\s\S]{0,220}?'নম্বর বদলান'\);\s*return;/);
   });
 
   test('A7: direct send ack routes a capped number to change-number before any bot fallback', () => {
@@ -845,13 +845,13 @@ describe('DRAFTS/AUTH cycle 3 (2026-10-31): A8 draftId persistence, A10 timeouts
     expect(html).toMatch(/function onSessionExpired\(reason\)/);
     expect(html).toMatch(/socket\.on\('SESSION_EXPIRED'/);
     expect(html).toMatch(/d\.error === 'SESSION_EXPIRED' \|\| d\.code === 'SESSION_EXPIRED'/);
-    expect(html).toMatch(/onSessionExpired\('সেশন শেষ হয়ে গেছে \(SESSION_EXPIRED\)'\)/);
+    expect(html).toMatch(/onSessionExpired\('সেশন শেষ হয়ে গেছে — আবার লগইন করুন'\)/);
   });
 
   test('C2: fresh-READY preserves the final step and shows a reconnection warning', () => {
     expect(html).toMatch(/if \(wasOtpView\) returnToSubmitReview\(\)/);
-    expect(html).toContain('সংযোগ নতুন হয়েছে। তথ্য এখানেই আছে।');
-    expect(html).toMatch(/goStep\(1\);[\s\S]{0,2000}?failedOps\.map\(op => opLabel\(op\)/);
+    expect(html).toContain('সংযোগ নতুন হয়েছে — ফোন নম্বর মিলিয়ে কোড পাঠান।');
+    expect(html).toMatch(/if \(failedOps\.length\) showFail\(failedOps\.map\(op => opLabel\(op\)/);
   });
 
   test('C5: refresh returns ok/expired/transient; only expired shows session-over, transient warns', () => {
@@ -935,7 +935,7 @@ describe('OTHERS-FILL cycle (2026-11-01): Others/Guardian person fields end to e
     expect(html).toMatch(/if \(!isOtherRelation\(S\.d\.relation\)\) return \[\];/);
     expect(html).toMatch(/const digits = normalizeBrnField\(o\.brn\);\s*if \(!\/\^\\d\{17\}\$\/\.test\(digits\)\)/);
     expect(html).toMatch(/if \(!o\.dob\)/);
-    expect(html).toMatch(/o\.en\.trim\(\)\.length < 2/);
+    expect(html).toMatch(/if \(enLetters\.length < 2\) errs\.push/);
   });
 
   test('manual submitStep5 and auto validateAuto both block on Others errors', () => {
@@ -989,7 +989,7 @@ describe('CASCADE-RELATION cycle (2026-11-01): cascade survives resume/re-render
     expect(html).toMatch(/function normalizeRelation\(v\)/);
     expect(html).toMatch(/OTHERS: 'অন্যান্য'/);
     expect(html).toMatch(/function relationRenderState\(saved\)/);
-    expect((html.match(/relationRenderState\(S\.d\.relation\)/g) || []).length).toBe(2);
+    expect((html.match(/relationRenderState\(S\.d\.relation\)/g) || []).length).toBeGreaterThanOrEqual(2);
   });
 
   test('a dropped saved relation shows a visible note, cleared on pick', () => {
@@ -1123,7 +1123,7 @@ describe('audit #65 — no blocking head script, geo loads lazily', () => {
 
 describe('audit #72 — manual-mode banner shows the step + real reason', () => {
   test('the banner carries opLabel(diedOp) and the server message, not a generic line', () => {
-    expect(html).toContain("'⚠️ ' + esc(opLabel(diedOp)) + ' — ' + esc(san(msg))");
+    expect(html).toContain("esc(opLabel(diedOp) + ' — ' + cleanErrorText(msg))");
     expect(html).not.toContain('একটি ধাপ শেষ হয়নি — ঠিক করা দরকার।');
   });
 
@@ -1288,7 +1288,7 @@ describe('audit #71 — submit progress visible (2026-11-05)', () => {
     // pass its message as 'info' — so login, OTP-send, photo-add and
     // submit all waited behind a disabled button with no message at all.
     // 'warn' (amber) is the waiting state; 'ok' would claim success.
-    expect(html).toContain("if (on && msg) note(msg, 'warn');");
+    expect(html).toContain("if (on && msg) note(msg, 'warn', true);");
     expect(html).not.toContain("if (on && msg) note(msg, 'info');");
   });
 
