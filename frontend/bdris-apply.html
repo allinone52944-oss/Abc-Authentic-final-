@@ -1589,6 +1589,29 @@ function cleanErrorText(raw) {
   if (!t) return 'সমস্যা হয়েছে।';
   return t.replace(/।\.$/, '।').replace(/[\s—:;,]+$/, '');
 }
+function stepFieldMessage(item) {
+  const reason = String(item?.reason || '');
+  const path = /\[([\w.]+)\]\s*$/.exec(reason)?.[1] || '';
+  const field = String(item?.field || '');
+  const fieldKey = path || field;
+  const labels = {
+    officeAddressType: 'আবেদনের ভিত্তি',
+    'personInfoForBirth.mother.ubrn': 'মায়ের জন্ম নিবন্ধন নম্বর',
+    'personInfoForBirth.father.ubrn': 'বাবার জন্ম নিবন্ধন নম্বর',
+    'personInfoForBirth.birthDate': 'জন্ম তারিখ',
+    'personInfoForBirth.gender': 'লিঙ্গ',
+    'personInfoForBirth.birthOrder': 'সন্তানক্রম',
+  };
+  const label = Object.hasOwn(labels, fieldKey) ? labels[fieldKey]
+    : /[\u0980-\u09FF]/.test(field) ? field : '';
+  let message = cleanErrorText(reason);
+  if (/difference of age among children.*180 days/i.test(reason)) {
+    message = 'সন্তানদের জন্মতারিখের ব্যবধান অন্তত ১৮০ দিন হতে হবে।';
+  } else if (label && /^(?:.*?\s)?(?:is required|must not be empty|cannot be blank)[.!]?$/i.test(message)) {
+    message = 'ঘরটি পূরণ করুন।';
+  }
+  return label ? label + ' — ' + message : message;
+}
 function cleanErrorLines(list) {
   let lines = [];
   const parts = [];
@@ -2570,7 +2593,7 @@ function renderHome() {
       '<button type="button" class="btn danger small" data-ackdel="' + esc(a.id) + '">মুছুন</button></div></div>').join('') + '</div>') : '';
   showBody(
     '<div class="hero compact" id="applicationHome">' +
-      '<h1 class="htitle">জন্ম নিবন্ধন আবেদন</h1>' +
+      '<h1 class="htitle">সহজ জন্মনিবন্ধন আবেদন সহায়তা</h1>' +
       '<p class="hsub">ছয়টি ধাপে তথ্য পূরণ করুন এবং জমার আগে মিলিয়ে নিন।</p>' +
     '</div>' +
     '<div class="application-start">' +
@@ -2817,7 +2840,7 @@ function renderStatusResult(d) {
   if (!tbl && !txt) tbl = '<div class="draft-card"><div class="di">📭</div><div><div class="dt">কোনো আবেদন পাওয়া যায়নি</div><div class="ds">এই অ্যাকাউন্টে জমা দেওয়া আবেদন নেই অথবা তালিকা এখনো খালি।</div></div></div>';
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">📋</span> ' + esc(d.title || 'আবেদনের বর্তমান অবস্থা') + '</div>' +
-    '<p class="hint">এটি সরকারি সাইট থেকে এইমাত্র আনা সর্বশেষ অবস্থা।</p>' +
+    '<p class="hint">জমা ও নিবন্ধন অনুমোদনের সর্বশেষ অবস্থা এখানে সরকারি সাইটের তথ্য অনুযায়ী দেখানো হচ্ছে।</p>' +
     tbl +
     (tbl && txt ? '<details style="margin-top:10px"><summary style="cursor:pointer;color:var(--text-muted);font-size:13px">পুরো পাতার লেখা দেখুন</summary><pre style="white-space:pre-wrap;font-family:inherit;font-size:13px;margin-top:8px">' + esc(txt) + '</pre></details>' : '') +
     '</div>'
@@ -5281,6 +5304,7 @@ function renderStep6() {
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">৬</span> আবেদন প্রিভিউ — জমার আগেই সব দেখে নিন</div>' +
     '<p class="hint">এটাই আপনার পূর্ণ আবেদন — কাগজপত্রসহ সব তথ্য এখান থেকেই মূল সাইটে যাবে। কোনো অংশে ভুল দেখলে সেই অংশের পাশের “✏️ ঠিক করুন” চাপলেই সরাসরি সেই ধাপে গিয়ে ঠিক করতে পারবেন। সব ঠিক থাকলে নিচের নম্বর মিলিয়ে “📲 কোড পাঠান” চাপুন — মোবাইলে আসা কোডটিই শেষ ধাপ।</p></div>' +
+    '<p class="hint">আবেদন জমার পর সংশ্লিষ্ট কার্যালয় তথ্য যাচাই করে নিবন্ধনের সিদ্ধান্ত জানাবে।</p>' +
     parentSyncPendingHtml() + docsSyncPendingHtml() +
     pvSheetHtml(true, { contactInputsBelow: true }) +
     '<div class="sec"><div class="sub-h"><span class="snum">📞</span> যোগাযোগ — এই নম্বরেই কোড আসবে</div>' +
@@ -6208,7 +6232,7 @@ function renderPreview(backFn, editable, { addressReview = false } = {}) {
       ? '<p class="hint">জন্মস্থান, স্থায়ী ও বর্তমান ঠিকানা মিলিয়ে নিন। ফিরে গিয়ে আবেদন চালিয়ে যেতে পারবেন।</p></div>'
       : editable
       ? '<p class="hint">তথ্য মিলিয়ে নিন। সব ঠিক থাকলে “কোড পাঠান” চাপুন। কোডটি এই পেজেই বসাতে পারবেন।</p></div>'
-      : '<p class="hint">নিচের তথ্যগুলোই মূল জন্ম নিবন্ধন সাইটে যাবে। কিছু ভুল থাকলে “← তথ্য মিলিয়ে ফিরে যান” চেপে ঠিক করে আবার আসুন।</p></div>') +
+      : '<p class="hint">নিচের তথ্যগুলোই মূল জন্ম নিবন্ধন সাইটে যাবে। সংশ্লিষ্ট কার্যালয় পরে আবেদন যাচাই করবে। কিছু ভুল থাকলে “← তথ্য মিলিয়ে ফিরে যান” চেপে ঠিক করে আবার আসুন।</p></div>') +
     (addressReview ? '' : parentSyncPendingHtml() + docsSyncPendingHtml()) +
     pvSheetHtml(!!editable) +
     (editable ? '<div id="pvOtpSec"></div>' : '')
@@ -6444,7 +6468,7 @@ function showDone(d, restore) {
   showBody(
     '<div class="hero done-result" aria-live="polite">' +
       '<div class="done-mark" aria-hidden="true">✓</div>' +
-      '<div class="hpill">আবেদন সম্পন্ন</div>' +
+      '<div class="hpill">আবেদন জমা হয়েছে</div>' +
       (siteSms
         ? '<div class="sitesms">' + esc(siteSms) + '</div>'
         : '<h1 class="htitle"><span class="gold">আবেদন সফলভাবে জমা হয়েছে!</span></h1>') +
@@ -6453,6 +6477,7 @@ function showDone(d, restore) {
         : '<p class="hsub">জমা হয়েছে — তবে নম্বরটি পেজ থেকে পড়া যায়নি। নিচের পেজের ছবিতে নম্বরটি দেখে নিন।</p>') +
       (d.ackId && !siteSms && String(d.ackId).trim() !== no ? '<p class="hsub">“' + esc(String(d.ackId).trim().slice(0, 200)) + '”</p>' : '') +
       '<p class="hsub">' + esc(nm) + ' — নম্বরটি এখনই কপি করে রেখে দিন।</p>' +
+      '<p class="hint"><strong>নিবন্ধন অনুমোদন</strong> সংশ্লিষ্ট কার্যালয় যাচাই করে সিদ্ধান্ত জানাবে।</p>' +
       '<p class="hint">📄 আসল PDF (কার্যালয়ের কপি) — অবস্থা নিচের বোতামেই দেখাবে।</p>' +
       '<div class="copyrow2">' +
         (no ? '<button class="btn" id="akCopy">📋 নম্বর কপি</button>' : '') +
@@ -7441,7 +7466,34 @@ function sessionLost() {
   const _lostInFlight = S._waitingAck;
   const _lostSavedPrep = takeQueuedPrep();
   const _lostDropped = (S._opQ || []).map(j => j.op);
+  const unsentStep = !_lostInFlight && !_lostSavedPrep && !S.chain && S.mode === 'manual' &&
+    S.view === 'flow' && S.otpStage === 'review' && S._opQ?.length === 1
+    ? S._opQ[0] : null;
+  const canResume = unsentStep && OPS.some(step => step.op === unsentStep.op && step.step === S.cur)
+    && unsentStep.op !== 'SUBMIT_S3_DOCS';
   traceQ('SESSLOST', _lostInFlight, { saved: !!_lostSavedPrep, dropped: _lostDropped });
+  if (canResume) {
+    const form = S.d;
+    const step = S.cur;
+    const op = unsentStep.op;
+    const signature = sigOf(unsentStep.payload);
+    collectManualStep(step);
+    autoSaveDraft(step);
+    opAbort();
+    // A fresh READY can reset the portal without replacing the browser draft.
+    // Only reuse the action while the customer remains on the same form and step.
+    ensureReady(() => {
+      if (S.d !== form || S.cur !== step || S.view !== 'flow' || S.chain || S._opBusy || S._opQ?.length) return;
+      collectManualStep(step);
+      const payload = payloadFor(op);
+      if (sigOf(payload) !== signature) {
+        showFail(['তথ্য বদলেছে। মিলিয়ে আবার “পরবর্তী” চাপুন।']);
+        return;
+      }
+      emitStep(op, payload);
+    });
+    return;
+  }
   opAbort();
   if (_lostSavedPrep && _lostInFlight !== 'SUBMIT_S4_PREP') {
     (S._opQ = S._opQ || []).push(_lostSavedPrep);
@@ -7654,7 +7706,7 @@ function manualStepAck(d) {
     const _oi = op ? OPS.findIndex(o => o.op === op) : -1;
     const _opStep = _oi >= 0 ? (OPS[_oi].step || 0) : 0;
     const _late = !!(_opStep && (S.d.uiStep || 0) >= _opStep);
-    const _failLines = (_late ? ['আগের ধাপ (' + (OPS[_oi].label || op) + ') থেকে এসেছে — সেই ধাপে ফিরে ঠিক করুন'] : []).concat(failed.map(x => (x.field ? x.field + ' — ' : '') + (x.reason || 'সমস্যা হয়েছে'))).concat(_failDropped.map(o => opLabel(o) + ' — ব্যর্থতার কারণে পাঠানো যায়নি')).concat((_failSavedPrep && !_failWillRepump) ? ['কোড পাঠানো — ব্যর্থতার কারণে পাঠানো যায়নি'] : []).concat(_failHeldOtp ? ['আগের কোডটি জমা দেওয়া হয়নি — নতুন কোড এলে সেটা বসিয়ে আবার জমা দিন'] : []);
+    const _failLines = (_late ? ['আগের ধাপ (' + (OPS[_oi].label || op) + ') থেকে এসেছে — সেই ধাপে ফিরে ঠিক করুন'] : []).concat(failed.map(stepFieldMessage)).concat(_failDropped.map(o => opLabel(o) + ' — ব্যর্থতার কারণে পাঠানো যায়নি')).concat((_failSavedPrep && !_failWillRepump) ? ['কোড পাঠানো — ব্যর্থতার কারণে পাঠানো যায়নি'] : []).concat(_failHeldOtp ? ['আগের কোডটি জমা দেওয়া হয়নি — নতুন কোড এলে সেটা বসিয়ে আবার জমা দিন'] : []);
     if (op === 'SUBMIT_S2' && S.cur === 3 && $('father_brn')) {
       // NO-STOP: badges were painted in place — no re-render, so
       // typed inputs and focus survive the failure. The real reason
