@@ -2994,7 +2994,8 @@ async function openDraft(draftId) {
     email: dr.email || '', phone: dr.phone || '',
     bdrisSync: dr.bdrisSync && dr.bdrisSync.parents === 'pending' ? dr.bdrisSync : undefined,
     docsSync: dr.docsSync && dr.docsSync.documents === 'pending' ? dr.docsSync : undefined,
-    submitSync: dr.submitSync && dr.submitSync.state === 'submitted-unknown' ? dr.submitSync : undefined
+    submitSync: dr.submitSync && dr.submitSync.state === 'submitted-unknown' ? dr.submitSync : undefined,
+    otpSentProof: dr.otpSentProof && dr.otpSentProof.phone ? dr.otpSentProof : undefined
   };
   draftWriteScope().version = Number.isSafeInteger(dr.writeVersion) ? dr.writeVersion : 0;
   resetSent(); // খসড়া চালু মানে চেইন শুরু থেকেই যাবে — ধাপ-রেকর্ড নতুন
@@ -3288,7 +3289,7 @@ function draftPayload(uiStep) {
     mode: S.mode, uiStep: uiStep != null ? uiStep : (S.d.uiStep || 0),
     s0: S.d.s0 || {}, s1: S.d.s1 || {}, s2: S.d.s2 || {}, s2b: S.d.s2b || {},
     relation: S.d.relation || '', other: S.d.other || {}, docs: docsMetaOf(S.d.docs),
-    email: S.d.email || '', phone: S.d.phone || '', bdrisSync: S.d.bdrisSync || undefined, docsSync: S.d.docsSync || undefined, submitSync: S.d.submitSync || undefined
+    email: S.d.email || '', phone: S.d.phone || '', bdrisSync: S.d.bdrisSync || undefined, docsSync: S.d.docsSync || undefined, submitSync: S.d.submitSync || undefined, otpSentProof: S.d.otpSentProof || undefined
   };
 }
 const draftWrites = new WeakMap();
@@ -3701,6 +3702,9 @@ function recordOtpProof(phone, replayed) {
   if (!replayed) { S._otpSentAt = Date.now(); S._otpResendArmedAt = 0; }
   else if (!sameProof) { S._otpSentAt = 0; S._otpResendArmedAt = 0; }
   S._otpSessionLive = true; S._sentPhone = ph; S._sentForm = S.d;
+  // Persist sent-at proof in draft (phone+time only, never code)
+  // so reload/deploy does not lose code-entry state.
+  if (S.d) S.d.otpSentProof = { phone: ph, at: S._otpSentAt || 0 };
   return true;
 }
 /* SENT-AT BRIDGE (2026-12-22): no code-validity constant exists on
@@ -3720,6 +3724,24 @@ function freshOtpProof() {
   const proof = otpProofPhone();
   return !!proof && proof === S.d.phone && S._sentForm === S.d
     && !!S._otpSentAt && (Date.now() - S._otpSentAt) < OTP_SENT_AT_WINDOW_MS;
+}
+function restoreOtpProof() {
+  const pr = S.d && S.d.otpSentProof;
+  if (!pr || !pr.phone || pr.phone !== S.d.phone || !pr.at) return false;
+  if ((Date.now() - pr.at) >= OTP_SENT_AT_WINDOW_MS) { delete S.d.otpSentProof; return false; }
+  S._otpSessionLive = true; S._sentPhone = pr.phone; S._sentForm = S.d; S._otpSentAt = pr.at;
+  return true;
+}
+function adoptUnexpiredOtp(payloadPhone) {
+  const ph = String(payloadPhone || '');
+  if (!ph || ph !== S.d.phone) return false;
+  // Site itself just said previous code for THIS payload number
+  // is still valid — that is proof a live code exists to enter,
+  // even if page memory lost the original send (reload/deploy).
+  const ok = recordOtpProof(ph);
+  S._otpSentAt = Date.now(); S._otpResendArmedAt = 0;
+  if (S.d) S.d.otpSentProof = { phone: ph, at: S._otpSentAt };
+  return ok;
 }
 function holdFreshOtpResend(returnToCode) {
   if (!freshOtpProof()) return false;
@@ -5312,6 +5334,7 @@ function submitStep5() {
 
 /* ═══════════ step 6: পুরো আবেদন প্রিভিউ + যোগাযোগ + OTP — মেইন সার্ভারের মতো এক পর্দা ═══════════ */
 function renderStep6() {
+  restoreOtpProof();
   setView('flow'); S.otpStage = 'review';
   showBody(
     '<div class="sec"><div class="sub-h"><span class="snum">৬</span> আবেদন প্রিভিউ — জমার আগেই সব দেখে নিন</div>' +
@@ -5698,7 +5721,7 @@ function directSendAck(r, payloadPhone) {
   // (no fallback confusion, no bot replay — the bot send would
   // hit the same 400). The OTP view renders from the live
   // session; the existing code still submits via the direct path.
-  if (r && r.otpUnexpired === true && !unexpiredIsOurProof(payloadPhone)) {
+  if (r && r.otpUnexpired === true && !unexpiredIsOurProof(payloadPhone) && !adoptUnexpiredOtp(payloadPhone)) {
     // Changed/unknown number: the unexpired code may belong to
     // the old number — real reason, never a sent claim here.
     S._directOtp = false;
@@ -7348,10 +7371,10 @@ function otpPrepAck(d) {
     note('📲 আগের কোডের মেয়াদ এখনো আছে — নতুন কোড আসবে না, আগের কোডটাই বসান', 'ok');
     return;
   }
-  if (failed.some(x => /মেয়াদ শেষ হয়নি|not expired/i.test(x.reason || ''))) {
-    hideBanner();
-    hideFail();
-    showFail(['আগের কোডের মেয়াদ শেষ হয়নি।', 'আগের কোডের সেশন নিশ্চিত করা যায়নি। মেয়াদ শেষ হলে নতুন কোড চেয়ে আবার চেষ্টা করুন।']);
+  if (failed.some(x => /মেয়াদ শেষ হয়নি|not expired/i.test(x.reason || '')) && adoptUnexpiredOtp(_prepPhone)) {
+    hideFail(); S._directOtp = false;
+    showAutoOtpOnPreview(true);
+    note('📲 আগের কোডটি বসান।', 'ok');
     return;
   }
   // OTP-TRAP (A6): auto-mode 400-cap — the manual handler had
@@ -7794,10 +7817,13 @@ function manualStepAck(d) {
       note('📲 আগের কোডের মেয়াদ এখনো আছে — নতুন কোড আসবে না, আগের কোডটাই বসান', 'ok');
       return;
     }
-    if (op === 'SUBMIT_S4_PREP' && /মেয়াদ শেষ হয়নি|not expired/i.test(_allReasons)) {
-      hideBanner();
-      hideFail();
-      showFail([cleanErrorText(_firstReason), 'আগের কোডের সেশন নিশ্চিত করা যায়নি। সরকারি কোডের মেয়াদ শেষ হলে নতুন কোড চেয়ে আবার চেষ্টা করুন।']);
+    if (op === 'SUBMIT_S4_PREP' && /মেয়াদ শেষ হয়নি|not expired/i.test(_allReasons) && adoptUnexpiredOtp(_prepPhone)) {
+      hideBanner(); hideFail();
+      if (inlineAutoOtp) showAutoOtpOnPreview(true);
+      else if (S.otpStage !== 'code') renderOtpCode(true);
+      const h2 = document.getElementById('otpSentHint');
+      if (h2) h2.innerHTML = esc('আগের কোডটি বসান।') + ' <b>কোড কারও সাথে শেয়ার করবেন না।</b>';
+      note('📲 আগের কোডটি বসান।', 'ok');
       return;
     }
     // S4_PREP 400-cap: resending the same number can never
