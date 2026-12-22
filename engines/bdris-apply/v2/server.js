@@ -1443,6 +1443,11 @@ class BdrisEngineV2 {
       // same store as HTTP /draft-save.
       socket.on('SAVE_DRAFT', (data, callback) => {
         try {
+          // Own-flow local steps (address/docs/preview) may run
+          // minutes between bot ops; an active draft save is user
+          // activity, so it keeps the bot session alive exactly
+          // like KEEPALIVE — no idle tab is held by this alone.
+          if (sessionId) this.sessionManager.touch(sessionId);
           const uid = socket.abcUser?.id || userId || 'anon';
           const r = saveDraftRecord(uid, data);
           if (!r.obsolete) socket.emit('BOT_STATUS', { status: 'PROGRESS', message: `💾 খসড়া সংরক্ষিত (${r.draftId})` });

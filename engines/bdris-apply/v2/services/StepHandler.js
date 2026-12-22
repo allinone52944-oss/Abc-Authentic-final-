@@ -1037,11 +1037,18 @@ class StepHandler {
   _isPageMissingFailure(r) {
     if (!r) return false;
     const codes = [r.code, ...((r.failed || []).map((x) => x && x.code))].filter(Boolean);
-    if (codes.includes('DOCS_NEXT_BLOCKED')) return false;
-    if (codes.some((c) => ['BDRIS_PAGE_NOT_LOADED', 'CONTACT_ANCHORS_MISSING', 'DOCS_ANCHORS_MISSING', 'BDRIS_UNREACHABLE'].includes(c)
+    // A named validation block is data/site refusal, never a dead
+    // page — fresh replay would re-file the same empty field.
+    if (codes.some((c) => ['DOCS_NEXT_BLOCKED', 'NEXT_VALIDATION_BLOCKED'].includes(c))) return false;
+    if (codes.some((c) => ['BDRIS_PAGE_NOT_LOADED', 'CONTACT_ANCHORS_MISSING', 'DOCS_ANCHORS_MISSING', 'BDRIS_UNREACHABLE', 'NEXT_ANCHOR_MISSING'].includes(c)
       || /^BOT_PAGE_NOT_ON_/.test(c))) return true;
     const text = [r.reason, r.message, ...((r.failed || []).map((x) => x && x.reason))].filter(Boolean).join(' ');
-    return /radio বাটন পাওয়া যায়নি|পেজ পাওয়া যায়নি|নতুন ফর্ম খোলা|ভিত্তি ধাপ আসেনি|পরের ধাপ আসেনি|কোনো ধাপের ঘরই|খালি\/স্টাব/.test(text);
+    // Live 2026-12-22: S1 Next clicked, parents anchor never came,
+    // reason "...-এর পর পরের ধাপের ঘর দেখা যায়নি" — the old regex
+    // looked for "পরের ধাপ আসেনি" and missed, so no fresh replay.
+    // This shape only reaches here with no validation sentence
+    // attached (validation carries NEXT_VALIDATION_BLOCKED above).
+    return /radio বাটন পাওয়া যায়নি|পেজ পাওয়া যায়নি|নতুন ফর্ম খোলা|ভিত্তি ধাপ আসেনি|পরের ধাপ আসেনি|পরের ধাপের ঘর দেখা যায়নি|কোনো ধাপের ঘরই|খালি\/স্টাব/.test(text);
   }
 
   // Plain progress stays a string internally (existing listeners);
@@ -1531,17 +1538,23 @@ class StepHandler {
       // (pre-Next) — after Next the person fields may be gone, so
       // a post-Next read-back would see '' and drop nothing.
       await this._dropStaleNameFailures(data, failed);
+      // v1-proven (applyS1Core modal2): the attachment modal can
+      // appear AFTER the Next click too, not only after DOB. If it
+      // is covering the page, the parents anchor will never appear
+      // — dismiss it BEFORE the anchor wait (onAfterClick), or the
+      // wait itself fails on a covered page. Parents anchor gets
+      // S0's 20s (was 8s): a slow render is not a validation block.
+      let modalAfter = null;
       const nxt1 = await this._clickNextAndWait('পরবর্তী (ধাপ ২)', {
         nextAnchor: ['#fatherBrn', 'input[name="personInfoForBirth.father.ubrn"]'],
+        nextAnchorMs: 20000,
+        onAfterClick: async () => {
+          modalAfter = await this._handleAttachmentModal(data.docsAvailable !== false);
+        },
       });
-      if (!nxt1.ok) failed.push({ field: nxt1.field, reason: nxt1.reason });
+      if (modalAfter && !modalAfter.ok) failed.push({ field: 'কাগজপত্র', reason: modalAfter.reason });
+      if (!nxt1.ok) failed.push({ field: nxt1.field, reason: nxt1.reason, code: nxt1.code });
       else {
-        // v1-proven (applyS1Core modal2): the attachment modal can
-        // appear AFTER the Next click too, not only after DOB. If it
-        // is covering the page, the parents anchor will never appear
-        // — dismiss it first, then re-check the anchor.
-        const modalAfter = await this._handleAttachmentModal(data.docsAvailable !== false);
-        if (!modalAfter.ok) failed.push({ field: 'কাগজপত্র', reason: modalAfter.reason });
         const parentsHere = await this._waitVisible(
           ['#fatherBrn', 'input[name="personInfoForBirth.father.ubrn"]'], 5000);
         if (!parentsHere) {
@@ -2942,7 +2955,8 @@ class StepHandler {
         // Classify the actual page state (presence only, no values),
         // like S4Prep does — never again just "page not open".
         const probe = (await this._detectSiteStep().catch(() => null))?.probe || det.probe || {};
-        const where = probe.docs ? 'কাগজপত্রের ধাপেই আছে কিন্তু ঘর দৃশ্যমান নয়'
+        _pageProbe = probe;
+      const where = probe.docs ? 'কাগজপত্রের ধাপেই আছে কিন্তু ঘর দৃশ্যমান নয়'
           : det.step === 4 ? 'সাইট এখনো ঠিকানার ধাপে আছে'
           : det.step === 3 ? 'সাইট এখনো পিতামাতার ধাপে আছে'
           : det.step === 2 ? 'সাইট এখনো ব্যক্তির ধাপে আছে'
@@ -3422,7 +3436,7 @@ class StepHandler {
             continue;
           }
         }
-        return { ok: false, reason: this._stepFailReason(r, method), code: r && r.code, failed: r && r.failed };
+        return { ok: false, reason: this._stepFailReason(r, method), code: r && r.code, failed: r && r.failed, method };
       }
     }
     return { ok: true };
@@ -3564,8 +3578,18 @@ class StepHandler {
           }
         }
         const docsItem = r && (r.failed || []).find((x) => x && x.code === 'DOCS_NEXT_BLOCKED');
-        if (docsItem) return { ok: false, reason: docsItem.reason, code: 'DOCS_NEXT_BLOCKED', failed: r.failed };
-        return { ok: false, reason: this._stepFailReason(r, method), code: r && r.code, failed: r && r.failed };
+        if (docsItem) return { ok: false, reason: docsItem.reason, code: 'DOCS_NEXT_BLOCKED', failed: r.failed, method };
+        const failReason = this._stepFailReason(r, method);
+        const failCode = (r && r.code) || ((r && r.failed || []).find((x) => x && x.code) || {}).code || null;
+        // Journal the replay death properly (live 2026-12-22: only
+        // the scrubbed reason survived — no method, step or probe).
+        const detAfter = await this._detectSiteStep().catch(() => ({ step: 0, probe: null }));
+        console.log('S4PREP-REPLAY-FAIL:', JSON.stringify({
+          method, code: failCode, stepAfter: detAfter.step || 0,
+          probe: detAfter.probe || null,
+          validation: scrubLogText(failReason, 200),
+        }));
+        return { ok: false, reason: failReason, code: failCode, failed: r && r.failed, method };
       }
     }
     return { ok: true, replayed: 'catch-up' };
@@ -3679,6 +3703,7 @@ class StepHandler {
     // form values, names, or phone numbers).
     console.log('S4PREP-ANCHOR:', anchor ? 'found' : 'missing');
     let s4prepReplay = null;
+    let _pageProbe = null;
     if (!anchor) {
       // Permanent fix (2026-10-26): do NOT fail immediately. Detect
       // the site step once and replay AT MOST ONCE to reach contact.
@@ -3733,7 +3758,7 @@ class StepHandler {
               : await this._waitVisible(CONTACT_ANCHORS, 3000);
           }
         }
-        s4prepReplay = { siteStep, ok: replay.ok, replayed: replay.replayed || null, reason: replay.reason || null, code: replay.code || null, failed: replay.failed || null };
+        s4prepReplay = { siteStep, ok: replay.ok, replayed: replay.replayed || null, reason: replay.reason || null, code: replay.code || null, failed: replay.failed || null, method: replay.method || null };
       }
     }
     if (!anchor) {
@@ -3981,7 +4006,7 @@ class StepHandler {
     // across this failure and re-emitted after the next good prep)
     // is the other half; this log is the server-side half.
     if (failed.length) {
-      console.log('S4PREP-PAGESTATE:', JSON.stringify({ anchor: !!anchor, s4prepReplay: !!s4prepReplay, failedFields: failed.map((f) => f.field) }));
+      console.log('S4PREP-PAGESTATE:', JSON.stringify({ anchor: !!anchor, s4prepReplay: !!s4prepReplay, replayMethod: (s4prepReplay && s4prepReplay.method) || null, replayCode: (s4prepReplay && s4prepReplay.code) || null, probe: _pageProbe, failedFields: failed.map((f) => f.field) }));
     }
     const _topCode = !anchor ? 'CONTACT_ANCHORS_MISSING'
       : ((failed.find((f) => f && f.code) || {}).code || undefined);
@@ -6406,12 +6431,40 @@ class StepHandler {
         await el.waitFor({ state: 'hidden', timeout: 6000 }).catch(() => {});
       } catch { /* advance evidence is the anchor check below */ }
     }
+    // Caller hook (S1 attachment modal) runs BEFORE the anchor
+    // wait: a modal covering the page makes the anchor invisible
+    // through no fault of the data.
+    if (typeof opts.onAfterClick === 'function') {
+      try { await opts.onAfterClick(); } catch { /* caller's own result handling */ }
+    }
     if (opts.nextAnchor) {
-      const anchor = await this._waitVisible(opts.nextAnchor, 8000);
+      const anchorMs = opts.nextAnchorMs || 8000;
+      const anchor = anchorMs > 8000
+        ? await this._waitVisibleHeartbeat(opts.nextAnchor, anchorMs,
+          '⏳ সরকারি সার্ভার ধীর, অপেক্ষা করুন — পরের ধাপ আসছে…')
+        : await this._waitVisible(opts.nextAnchor, anchorMs);
       if (!anchor) {
+        // Validation FIRST (live 2026-12-22): the anchor missing
+        // is exactly what a validation block looks like, yet the
+        // old code never read the site's sentence here — the
+        // journal got a generic shape and fresh-recovery gating
+        // guessed. A fresh named field error is the real reason
+        // (instruction/duplicate stale text excluded); only with
+        // NO validation is this a slow/dead page.
+        const b = await this._detectValidationBlock(null).catch(() => null);
+        const usable = ((b && b.errors) || []).filter((e) => e && e.text
+          && !isSubmitConfirmWarning(e.text) && !isDuplicateRecordText(e.text));
+        if (usable.length) {
+          const first = usable[0];
+          const field = submitFieldLabel(first.field, first.label) || label;
+          const text = cleanSentence(first.text, 200);
+          const reason = text.includes(field) ? text : `${field} — ${text}`;
+          this.progress(`⚠ ${reason}`);
+          return { ok: false, field, reason, code: 'NEXT_VALIDATION_BLOCKED', validation: usable };
+        }
         const reason = `"${label}"-এর পর পরের ধাপের ঘর দেখা যায়নি`;
         this.progress(`⚠ ${reason}`);
-        return { ok: false, field: label, reason };
+        return { ok: false, field: label, reason, code: 'NEXT_ANCHOR_MISSING' };
       }
     }
     if (!opts.skipPostClickWaits) await this.page.waitForTimeout(900);
@@ -6420,7 +6473,7 @@ class StepHandler {
 
   // "পরবর্তী" ক্লিকের পর সাইট validation-এ আটকালো কিনা — modal handle-এর পরে ডাকতে হবে
   async _detectValidationBlock(nextAnchorSels) {
-    const msgs = await this.page.evaluate(() => {
+    const errors = await this.page.evaluate(() => {
       const out = [];
       const seen = new Set();
       document.querySelectorAll('.text-danger, .invalid-feedback').forEach(e => {
@@ -6428,26 +6481,34 @@ class StepHandler {
         const t = (e.innerText || '').trim();
         if (!t || seen.has(t)) return;
         seen.add(t);
-        // কোন ঘরের error — কাছের input/select-এর name বের করো (ডায়াগনস্টিক)
+        // কোন ঘরের error — কাছের input/select-এর name + label
         let field = '';
+        let label = '';
         let p = e.parentElement;
         for (let i = 0; i < 4 && p && !field; i++, p = p.parentElement) {
           const inp = p.querySelector('input:not([type=hidden]), select, textarea');
-          if (inp) field = inp.name || inp.id || '';
+          if (inp) {
+            field = inp.name || inp.id || '';
+            const lab = (inp.id && document.querySelector(`label[for="${inp.id}"]`))
+              || (p.querySelector && p.querySelector('label'));
+            if (lab) label = String(lab.innerText || lab.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+          }
         }
-        out.push(field ? `${t} [${field}]` : t);
+        out.push({ text: t, field, label });
       });
       return out.slice(0, 3);
     }).catch(() => []);
+    const msgs = errors.map((e) => (e.field ? `${e.text} [${e.field}]` : e.text));
     let advanced = true;
     if (nextAnchorSels) advanced = !!(await this._waitVisible(nextAnchorSels, 5000));
     if (!advanced || msgs.length) {
       return {
         blocked: true,
+        errors,
         reason: msgs.length ? `সাইট এগোতে দিচ্ছে না — ${msgs.join(' | ')}` : 'ক্লিকের পর পরের ধাপ আসেনি',
       };
     }
-    return { blocked: false };
+    return { blocked: false, errors };
   }
 
   async _dismissNotices() {
