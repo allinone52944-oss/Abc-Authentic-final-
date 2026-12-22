@@ -3,7 +3,7 @@
  *
  * v1 (engines/bdris-apply/original-fetcher.js) থেকে migrate করা, live-proven
  * রেসিপি হুবহু রাখা হয়েছে (probe3c, 2026-10-11):
- *   ১) bdris.gov.bd → "জন্ম নিবন্ধন" nav hover → a[href="/application/print"]-এ CLICK
+ *   ১) bdris.gov.bd/application/print → সরকারি প্রিন্ট ফর্ম
  *      (public পেজ, লগইন লাগে না; page.goto() দিয়ে সরাসরি গেলে WAF block দেয়)
  *   ২) ফর্ম: appType option value-ই এনক্রিপ্টেড `data`; appId/date/nameEn/mobileNo/email
  *   ৩) ক্যাপচা → লোকাল সলভার (captcha-solve2) → প্রার্থী-তালিকা
@@ -451,19 +451,9 @@ class OriginalFetcher {
     };
     page.on('response', recordResponse);
     try {
-      // The birth and death menus share a URL. Pick the birth link by label.
-      await page.goto(SITE, { waitUntil: 'commit', timeout: 25000 });
-      checkAccess();
-      const printLink = page.locator('a[href="/application/print"]')
-        .filter({ hasText: /জন্ম\s+নিবন্ধন\s+আবেদন.*প্রিন্ট/ }).first();
-      await printLink.waitFor({ state: 'attached', timeout: 15000 });
-      checkAccess();
-      if (!await printLink.isVisible()) {
-        const menu = page.locator('.navbar-collapse .dropdown.yamm-fw > a[href="/br/application"]').first();
-        await menu.hover({ timeout: 8000 });
-      }
-      checkAccess();
-      await printLink.click({ timeout: 10000 });
+      // Open the public print page directly. The responsive menu can hide
+      // its link even when the print page itself is available.
+      await page.goto(SITE + '/application/print', { waitUntil: 'commit', timeout: 25000 });
       checkAccess();
       await page.waitForSelector('#appId', { timeout: 25000 });
       checkAccess();
