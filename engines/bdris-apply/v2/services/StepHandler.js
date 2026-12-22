@@ -6692,6 +6692,70 @@ class StepHandler {
     return dropped;
   }
 
+
+  // Address cascade seat (2026-12-22 live): country seating resets
+  // the division list async; the old code slept a fixed 1100ms and
+  // seated division with no option-load wait and no delayed
+  // read-back, so a late reload emptied it and Next failed with
+  // "বিভাগ — যেকোনো একটি নির্বাচন করুন!". Every level now: wait
+  // for options, seat exact draft value (id first), delayed
+  // value/text read-back, one reseat on reset/late options.
+  async _readSelectState(selectors) {
+    try {
+      return await this.page.evaluate((ss) => {
+        for (const sel of ss) {
+          try {
+            const e = document.querySelector(sel);
+            if (e && e.options) {
+              const cur = e.selectedIndex >= 0 ? e.options[e.selectedIndex] : null;
+              return { value: String(e.value || ''), text: cur ? String(cur.text || '').trim() : '' };
+            }
+          } catch { /* next */ }
+        }
+        return null;
+      }, selectors);
+    } catch { return null; }
+  }
+
+  async _seatCascadeLevel(prefix, level, selectors, candidates, label, valueId, failed, sectionLabel) {
+    const cands = [...new Set((Array.isArray(candidates) ? candidates : [candidates])
+      .filter((c) => c && String(c).trim()).map((c) => String(c).trim()))];
+    const field = `${sectionLabel} ${label}`;
+    if (!cands.length && (valueId == null || String(valueId) === '')) {
+      if (level === 'division') {
+        console.log('ADDR-CASCADE-READBACK-FAIL:', JSON.stringify({ section: prefix, level, cause: 'empty-draft' }));
+        failed.push({ field, reason: `${field} দেওয়া হয়নি — ঠিকানার ধাপে গিয়ে বিভাগ বাছুন, বাকি তথ্য অপরিবর্তিত আছে` });
+        return false;
+      }
+      return true; // optional level unstated: site decides, as before
+    }
+    const readBackOk = async () => {
+      if (this.page && typeof this.page.waitForTimeout === 'function') {
+        await this.page.waitForTimeout(600).catch(() => {});
+      }
+      const st = await this._readSelectState(selectors);
+      if (!st || typeof st !== 'object') return true; // unknown (field gone/mock): seat result stands
+      if (!st.value || st.value === '-1' || !st.text || /নির্বাচন করুন/.test(st.text)) return false;
+      if (valueId != null && String(valueId) !== '') return st.value === String(valueId);
+      return true;
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (this.navigator && typeof this.navigator.waitForOptions === 'function') {
+        await this.navigator.waitForOptions(selectors.join(', '), 8000).catch(() => false);
+      }
+      const r = await this._selectFirstMatch(selectors, cands, label, valueId);
+      if (r && r.ok && await readBackOk()) return true;
+      if (attempt === 1) {
+        console.log('ADDR-CASCADE-READBACK-FAIL:', JSON.stringify({ section: prefix, level, cause: r && r.ok ? 'reset-after-seat' : 'seat-failed' }));
+        if (r && !r.ok && !r.skipped) failed.push({ field, reason: r.reason });
+        else failed.push({ field, reason: `${field} বসার পর খালি হয়ে গেছে — আবার চেষ্টা করুন, তথ্য অপরিবর্তিত আছে` });
+        return false;
+      }
+      this.progress(`⏳ ${field} আবার বসানো হচ্ছে…`);
+    }
+    return false;
+  }
+
   async _fillAddressSection(prefix, d, failed) {
     const keep = (r) => { if (r && !r.ok && !r.skipped) failed.push({ field: r.field, reason: r.reason }); };
     // দেশ আগে বসাই — কোনো সেকশনে খালি থাকলে সাইট "পরবর্তী"-তে আটকায় (2026-10-11)
@@ -6709,13 +6773,16 @@ class StepHandler {
     // foreign country, and no ward is invented. The exact city/area
     // text below is the address; the site's own Next decides the rest.
     const foreign = isForeignCountry(d.country);
+    const sectionLabel = prefix === 'birthPlace' ? 'জন্মস্থানের'
+      : prefix === 'permAddr' ? 'স্থায়ী ঠিকানার'
+      : prefix === 'prsntAddr' ? 'বর্তমান ঠিকানার' : 'ঠিকানার';
     if (!foreign) {
-    keep(await this._selectFirstMatch([`#${prefix}Div`, `select[name="${prefix}Div"]`], [d.division], 'বিভাগ', d.divisionId));
-    await this.navigator.waitForOptions(`select[name="${prefix}Dist"]`, 8000);
-    keep(await this._selectFirstMatch([`#${prefix}Dist`, `select[name="${prefix}Dist"]`], [d.district], 'জেলা', d.districtId));
-    await this.navigator.waitForOptions(`select[name="${prefix}CityCorpCantOrUpazila"]`, 8000);
-    keep(await this._selectFirstMatch([`#${prefix}CityCorpCantOrUpazila`, `select[name="${prefix}CityCorpCantOrUpazila"]`],
-      [d.cityCorpUpazila], 'সিটি কর্পোরেশন/উপজেলা', d.cityCorpUpazilaId));
+    await this._seatCascadeLevel(prefix, 'division', [`#${prefix}Div`, `select[name="${prefix}Div"]`],
+      [d.division, d.divisionBn, d.divisionEn], 'বিভাগ', d.divisionId, failed, sectionLabel);
+    await this._seatCascadeLevel(prefix, 'district', [`#${prefix}Dist`, `select[name="${prefix}Dist"]`],
+      [d.district, d.districtBn, d.districtEn], 'জেলা', d.districtId, failed, sectionLabel);
+    await this._seatCascadeLevel(prefix, 'upazila', [`#${prefix}CityCorpCantOrUpazila`, `select[name="${prefix}CityCorpCantOrUpazila"]`],
+      [d.cityCorpUpazila, d.cityCorpUpazilaBn, d.cityCorpUpazilaEn], 'সিটি কর্পোরেশন/উপজেলা', d.cityCorpUpazilaId, failed, sectionLabel);
     // ── অঞ্চল/পৌরসভা-ইউনিয়ন + ওয়ার্ড (live-verified 2026-10-11, ঢাকা দক্ষিণ সিটি কর্পোরেশন) ──
     // সিটি কর্পোরেশন-ধাঁচ: PaurasavaOrUnion select খালি থাকে; "অঞ্চল - ৭" আসে WardInCityCorp
     // select-এ; অঞ্চল বাছলে ওয়ার্ড ("ওয়ার্ড - 71") লোড হয় WardInPaurasavaOrUnion select-এ।
@@ -6737,23 +6804,23 @@ class StepHandler {
         zonePath = (await this.navigator.waitForOptions(`select[name="${prefix}WardInCityCorp"]`, 5000)) && (await hasOpts(cityWard));
       }
       if (zonePath) {
-        keep(await this._selectFirstMatch(cityWard, unionCandidates(d.paurasavaUnion), 'অঞ্চল', d.paurasavaUnionId));
+        await this._seatCascadeLevel(prefix, 'zone', cityWard, unionCandidates(d.paurasavaUnion), 'অঞ্চল', d.paurasavaUnionId, failed, sectionLabel);
       } else {
         if (!(await hasOpts(unionSlot))) await this.navigator.waitForOptions(`select[name="${prefix}PaurasavaOrUnion"]`, 8000);
-        keep(await this._selectFirstMatch(unionSlot, unionCandidates(d.paurasavaUnion), 'পৌরসভা/ইউনিয়ন', d.paurasavaUnionId));
+        await this._seatCascadeLevel(prefix, 'union', unionSlot, unionCandidates(d.paurasavaUnion), 'পৌরসভা/ইউনিয়ন', d.paurasavaUnionId, failed, sectionLabel);
       }
     }
     if (d.ward) {
       if (cityCorp) {
         // অঞ্চল বাছার পর ওয়ার্ড-তালিকা অ্যাসিন্ক আসে — অপেক্ষা করে বসাই
         if (!(await hasOpts(unionWard))) await this.navigator.waitForOptions(`select[name="${prefix}WardInPaurasavaOrUnion"]`, 8000);
-        if (await hasOpts(unionWard)) keep(await this._selectFirstMatch(unionWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId));
-        else if (await hasOpts(cityWard)) keep(await this._selectFirstMatch(cityWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId));
+        if (await hasOpts(unionWard)) await this._seatCascadeLevel(prefix, 'ward', unionWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId, failed, sectionLabel);
+        else if (await hasOpts(cityWard)) await this._seatCascadeLevel(prefix, 'ward', cityWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId, failed, sectionLabel);
         else keep({ ok: false, field: 'ওয়ার্ড', reason: `"${d.ward}" অপশনের তালিকা আসেনি` });
       } else {
         if (!(await hasOpts(unionWard))) await this.navigator.waitForOptions(`select[name="${prefix}WardInPaurasavaOrUnion"]`, 6000);
-        if (await hasOpts(unionWard)) keep(await this._selectFirstMatch(unionWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId));
-        else if (await hasOpts(cityWard)) keep(await this._selectFirstMatch(cityWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId));
+        if (await hasOpts(unionWard)) await this._seatCascadeLevel(prefix, 'ward', unionWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId, failed, sectionLabel);
+        else if (await hasOpts(cityWard)) await this._seatCascadeLevel(prefix, 'ward', cityWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId, failed, sectionLabel);
         else keep({ ok: false, field: 'ওয়ার্ড', reason: `"${d.ward}" অপশনের তালিকা আসেনি` });
       }
     }
