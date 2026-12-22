@@ -513,6 +513,60 @@ function isDuplicateRecordText(t) {
   return (/একাধিক/.test(x) && /রেকর্ড/.test(x))
     || /multiple[^.]*\brecords?\b/i.test(x);
 }
+// normalizeSubmitErr (2026-12-22 live): the same site sentence
+// reaches us in several costumes — toast innerText carries the
+// material-icon name ("check_circle Error! … ************0823"),
+// the inline box carries it bare, the POST page masked. Exact-
+// string baseline matching called the costumed copy FRESH, so a
+// stale parents-step duplicate line surfaced as the submit's own
+// refusal. Comparison form only: icon names, Error wrapper,
+// masked/long digit runs and punctuation never decide freshness.
+function normalizeSubmitErr(t) {
+  return String(t || '')
+    .replace(/\b(?:check_circle|error|warning|info|cancel|done|close)\b/gi, ' ')
+    .replace(/[⚠❌ℹ⏸🔄📎⏳×✖•✔✓!]/g, ' ')
+    .replace(/[*•·]{2,}\s*[\d০-৯]*/g, ' ')
+    .replace(/[\d০-৯][\d০-৯\s-]{5,}[\d০-৯]/g, ' ')
+    .replace(/[।.,;:—\-()[\]]/g, ' ')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function isStaleSubmitErr(t, baseline) {
+  const n = normalizeSubmitErr(t);
+  if (!n) return true;
+  return (baseline || []).some((b) => normalizeSubmitErr(b) === n);
+}
+// Site field id/name -> the label a customer recognises. Unknown
+// ids stay as the site named them (scrubbed by callers), never
+// invented; a resolved page label always wins over this map.
+const SUBMIT_FIELD_LABELS = {
+  declaration: 'ঘোষণা', relationWithApplicant: 'সম্পর্ক',
+  applicantName: 'আবেদনকারীর নাম', phone: 'মোবাইল নম্বর',
+  otp: 'OTP কোড', email: 'ইমেইল', files: 'কাগজপত্র',
+  attachments: 'কাগজপত্র', attachment: 'কাগজপত্র',
+};
+function submitFieldLabel(field, label) {
+  const lab = String(label || '').replace(/\s+/g, ' ').replace(/[*ঃ:]+$/, '').trim();
+  if (lab && lab.length <= 60 && !/[\d০-৯]{7,}/.test(lab)) return lab;
+  const f = String(field || '').trim();
+  return SUBMIT_FIELD_LABELS[f] || f;
+}
+// One named failure from the probe's per-field errors: the site
+// label + its own sentence, confirm-warning instruction and
+// stale duplicate text excluded (neither is this click's empty
+// field). Returns { field, reason } or null.
+function namedSubmitFieldFailure(fieldErrs, errs) {
+  const usable = (fieldErrs || []).filter((e) => e && e.text
+    && !isSubmitConfirmWarning(e.text) && !isDuplicateRecordText(e.text));
+  const first = usable[0];
+  if (first) {
+    const field = submitFieldLabel(first.field, first.label) || 'চূড়ান্ত সাবমিট';
+    const text = cleanSentence(first.text, 200);
+    const kind = /কাগজ|ফাইল|attachment|document|upload/i.test(`${field} ${text}`) ? 'docs' : 'field';
+    return { field, kind, reason: text.includes(field) ? text : `${field} — ${text}` };
+  }
+  const bare = (errs || []).find((t) => t && !isSubmitConfirmWarning(t) && !isDuplicateRecordText(t));
+  return bare ? { field: 'চূড়ান্ত সাবমিট', reason: cleanSentence(bare, 200) } : null;
+}
 // locateOthersFields — prefer the site's visible applicant inputs,
 // with label/section matching for older layouts (live 2026-11-01:
 // relation Others/Guardian was a dead end because the bot clicked
@@ -2460,8 +2514,17 @@ class StepHandler {
               if (inp) field = String(inp.name || inp.id || '');
             }
           }
+          // The site's own label for that field, so a failure can
+          // NAME the empty ঘর instead of "চূড়ান্ত সাবমিট".
+          let label = '';
+          if (field) {
+            try {
+              const lab = document.querySelector('label[for="' + field + '"]:not(.error)');
+              if (lab) label = String(lab.innerText || lab.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+            } catch { /* label stays empty; id map decides */ }
+          }
           if (!fieldErrs.some((x) => x.text === t.slice(0, 300) && x.field === field)) {
-            fieldErrs.push({ text: t.slice(0, 300), field });
+            fieldErrs.push({ text: t.slice(0, 300), field, label });
           }
         });
         // Presence only — the phone/email VALUES never leave the
@@ -2469,6 +2532,13 @@ class StepHandler {
         const g = (s) => { const el = document.querySelector(s); return el ? String(el.value || '') : ''; };
         return { valid: ok, errs: errs.slice(0, 5), fieldErrs: fieldErrs.slice(0, 8), phoneDigits: g('#phone').replace(/\D/g, '').length, emailPresent: !!g('#email').trim() };
       } catch (e) { return { valid: null, errs: [], fieldErrs: [], phoneDigits: 0, emailPresent: false }; }
+    }).then((p) => {
+      // The pre-submit confirmation INSTRUCTION is never a
+      // validation error (live: it became the failure reason).
+      if (!p) return p;
+      p.errs = (p.errs || []).filter((t) => !isSubmitConfirmWarning(t));
+      p.fieldErrs = (p.fieldErrs || []).filter((e) => e && !isSubmitConfirmWarning(e.text));
+      return p;
     }).catch(() => ({ valid: null, errs: [], fieldErrs: [], phoneDigits: 0, emailPresent: false }));
   }
 
@@ -2580,6 +2650,9 @@ class StepHandler {
           } catch { /* value is set either way */ }
           out.nameFilled = String(nm.value || '').trim().length >= 2;
         }
+        // Read-back either way: a name already seated is proof,
+        // not only one this call had to refill.
+        out.nameFilled = String(nm.value || '').trim().length >= 2;
       }
       return out;
     }, { want: wantRelation, other: !!otherRelation, nmFb: applicantNameFallback || '' })
@@ -4146,7 +4219,7 @@ class StepHandler {
     const want = this._phoneCanon(phone);
     let onPage = await this._readPhoneValue();
     if (onPage === null) {
-      return { ok: false, reason: 'মোবাইল নম্বরের ঘর পাওয়া যায়নি — কোড পাঠানো হয়নি' };
+      return { ok: false, missing: true, reason: 'মোবাইল নম্বরের ঘর পাওয়া যায়নি — কোড পাঠানো হয়নি' };
     }
     if (this._phoneCanon(onPage) === want) return { ok: true };
     await this._typeInto(['#phone', 'input[name="phone"]'], bnToArab(phone).replace(/\D/g, ''),
@@ -4435,21 +4508,31 @@ class StepHandler {
   // single-name / backtick-dot logics when the site's own
   // validateForm() is the blocker. Returns what it found; the
   // caller decides the one re-click.
-  async _submitReseatBridge({ data = {}, fd = {}, cinnos = [] } = {}) {
+  async _submitReseatBridge({ data = {}, fd = {}, cinnos = [], preClick = false } = {}) {
     const notes = [];
     let withCinno = true;
-    try { await this._ensureDocsAttestation({
+    // EMPTY-FIELD (2026-12-22 live): three submit clicks, zero
+    // verify/POST requests, reason "অনুগ্রহ করে ঘরটি পূরণ করুন!"
+    // then the declaration INSTRUCTION as reason. The bridge
+    // re-seated blindly: attestation/relation/phone return values
+    // were discarded and fieldErrs dropped, so the same empty ঘর
+    // was clicked three times over ~140s and never named. Now
+    // every seat is read back and an unseated ঘর returns as a
+    // named failure; unknown (null) never blocks a good filing.
+    let attest = null;
+    try { attest = await this._ensureDocsAttestation({
       wantRelation: relationSiteValue(data.relation || (fd.s3 && fd.s3.relation)) || null,
       otherRelation: isOtherPersonRelation(data.relation),
       applicantNameFallback: applicantNameTransit(data),
     }); notes.push('attestation'); } catch { /* probe below decides */ }
     const phone = (data.s4prep && data.s4prep.phone) || data.phone || '';
+    let phoneExact = null;
     if (phone) {
-      const exact = await this._ensureExactPhone(phone).catch(() => ({ ok: false }));
-      if (exact && exact.ok) notes.push('phone-exact');
+      phoneExact = await this._ensureExactPhone(phone).catch(() => ({ ok: false }));
+      if (phoneExact && phoneExact.ok) notes.push('phone-exact');
     }
-    let probe = await this._validateFormProbe().catch(() => ({ valid: null, errs: [] }));
-    if (probe.valid === false && fd.singleName && !fd.gatePassedNames) {
+    let probe = await this._validateFormProbe().catch(() => ({ valid: null, errs: [], fieldErrs: [] }));
+    if (!preClick && probe.valid === false && fd.singleName && !fd.gatePassedNames) {
       // Same established bridge as prep/submit-restore: the joined
       // record name stays single, only the gate field is filled.
       await fillDoubledLast(this.page, fd.s1 || {}, fd.singleName).catch(() => {});
@@ -4457,14 +4540,57 @@ class StepHandler {
       notes.push('single-name');
       probe = await this._validateFormProbe().catch(() => probe);
     }
-    if (probe.valid === false && cinnos.length) {
+    if (!preClick && probe.valid === false && cinnos.length) {
       withCinno = false; // mark-free site form; draft keeps the exact name
       notes.push('cinno-mark-free');
       await applyCinnos(this.page, cinnos, false).catch(() => {});
       probe = await this._validateFormProbe().catch(() => probe);
     }
-    return { withCinno, notes, valid: probe.valid,
-      errs: (probe.errs || []).map((t) => cleanSentence(t)).filter(Boolean).slice(0, 3) };
+    // Documents presence where the page exposes it; absence of a
+    // recognisable list proves nothing and never blocks.
+    let docsPresent = null;
+    const docsExpected = (Array.isArray(data.docs) && data.docs.length)
+      || (fd.s3 && Array.isArray(fd.s3.docs) && fd.s3.docs.length) || 0;
+    if (docsExpected && typeof this._uploadedDocTypes === 'function') {
+      const seen = await this._uploadedDocTypes().catch(() => null);
+      if (seen && (seen.rowCount > 0 || seen.attachmentsHidden > 0)) docsPresent = true;
+    }
+    const failures = [];
+    if (attest && attest.declaration === false) {
+      failures.push({ field: 'ঘোষণা', reason: 'ঘোষণা — টিক দেওয়া হয়নি, ঘরটি পূরণ করুন' });
+    }
+    if (attest && attest.relationExact === false) {
+      failures.push({ field: 'সম্পর্ক', reason: 'সম্পর্ক — বেছে নেওয়া সম্পর্কটি সাইটের ঘরে বসেনি, ঘরটি পূরণ করুন' });
+    }
+    if (attest && attest.namePresent && !attest.nameFilled) {
+      failures.push({ field: 'আবেদনকারীর নাম', reason: 'আবেদনকারীর নাম — ঘরটি পূরণ করুন' });
+    }
+    if (phoneExact && !phoneExact.ok && !phoneExact.missing) {
+      failures.push({ field: 'মোবাইল নম্বর', reason: cleanSentence(phoneExact.reason || 'মোবাইল নম্বর — ঘরটি পূরণ করুন', 200) });
+    }
+    if (probe.valid === false) {
+      const named = namedSubmitFieldFailure(probe.fieldErrs, probe.errs);
+      // Pre-click, name-shape validation belongs to the established
+      // single-name/cinno bridges after the click, not a hard stop.
+      const nameBridge = preClick && named
+        && /নাম|name|অক্ষর/i.test(`${named.field} ${named.reason}`)
+        && (cinnos.length || (fd.singleName && !fd.gatePassedNames));
+      if (named && !nameBridge
+          && !failures.some((f) => normalizeSubmitErr(f.reason) === normalizeSubmitErr(named.reason))) {
+        failures.push(named);
+      }
+    }
+    const errs = (probe.errs || [])
+      .filter((t) => !isSubmitConfirmWarning(t) && !isDuplicateRecordText(t))
+      .map((t) => cleanSentence(t)).filter(Boolean).slice(0, 3);
+    return { withCinno, notes, valid: probe.valid, errs,
+      fieldErrs: probe.fieldErrs || [], failures,
+      failedField: failures.length ? failures[0].field : null,
+      namedReason: failures.length ? failures[0].reason : '',
+      proof: { declaration: attest ? attest.declaration : null,
+        relationExact: attest ? (attest.relationExact ?? null) : null,
+        nameFilled: attest ? !!attest.nameFilled : null,
+        phoneExact: phoneExact ? !!phoneExact.ok : null, docsPresent } };
   }
 
   // Session/CSRF/blank/dead page, or a POST the site answered by
@@ -4817,9 +4943,12 @@ class StepHandler {
       // SUBMIT-CONFIRM: the warning is never a validation error
       // and never feeds a retry branch.
       post.errs = (post.errs || []).filter((t) => !isSubmitConfirmWarning(t));
-      post.freshErrs = post.errs.filter((t) => !(preErrs || []).includes(t));
+      // Normalized freshness: "check_circle Error! …0823" and the
+      // bare sentence are the SAME stale line, never a fresh refusal.
+      post.freshErrs = post.errs.filter((t) => !isStaleSubmitErr(t, preErrs || []));
       for (const t of post.errs) {
-        if (baselineErrs && !baselineErrs.includes(t) && !freshAccumulated.includes(t)) {
+        if (baselineErrs && !isStaleSubmitErr(t, baselineErrs)
+            && !freshAccumulated.some((x) => normalizeSubmitErr(x) === normalizeSubmitErr(t))) {
           freshAccumulated.push(t);
           trace.freshError = true; trace.freshErrorCount = freshAccumulated.length;
         }
@@ -4894,6 +5023,25 @@ class StepHandler {
       const rx2 = await relaxEmptyLast(this.page, fd.singleName);
       const em = await emptyLastVisible(this.page, fd.singleName);
       console.log('S4OTP-SINGLE:', JSON.stringify({ relax: rx2, emptied: em }));
+    }
+    // EMPTY-FIELD pre-click read-back: declaration, chosen
+    // relation, applicant name, exact phone (OTP proven above),
+    // documents where exposed, and the site's own per-field
+    // validation — reseated with exact draft values first. A ঘর
+    // still unseated stops BEFORE any click, named; unknown
+    // proof (null) never blocks. Nothing sent = proven not
+    // submitted, so the signed refund proof stands.
+    const preSeat = await this._submitReseatBridge({ data, fd, cinnos, preClick: true })
+      .catch(() => null);
+    const preFailures = preSeat && preSeat.failures
+      ? preSeat.failures.filter((f) => f.kind !== 'docs') : [];
+    if (preFailures.length) {
+      const f0 = preFailures[0];
+      trace.exit = 'SUBMIT_FIELD_UNSEATED';
+      this.progress('❌ ' + f0.reason);
+      return definitiveSubmitFailure(data._chargeToken, this.userId,
+        { ok: false, code: 'SUBMIT_FIELD_UNSEATED', message: '❌ ' + f0.reason,
+          failed: [{ field: f0.field, code: 'SUBMIT_FIELD_UNSEATED', reason: f0.reason }] });
     }
     let singleRestored = false;
     let post = await clickSubmit(true);
@@ -4985,8 +5133,14 @@ class StepHandler {
       let waited = 0; let sinceAction = 0; let settle = 0; let lastProgress = -T.progressEveryMs;
       let reseatErrs = [];
       const used = new Set();
-      const siteErr = () => cleanSentence(net.post.errorText || freshAccumulated[0] || reseatErrs[0] || '', 300);
-      const definitive = (reason) => { terminal = { kind: 'definitive', reason }; };
+      // A POST-page error identical (normalized) to the pre-click
+      // baseline is stale text riding the re-rendered form, never
+      // this submit's refusal; fresh text still decides.
+      const siteErr = () => cleanSentence(
+        (net.post.errorText && !isStaleSubmitErr(net.post.errorText, baselineErrs || [])
+          ? net.post.errorText : '')
+        || freshAccumulated[0] || reseatErrs[0] || '', 300);
+      const definitive = (reason, field) => { terminal = { kind: 'definitive', reason, field: field || null }; };
       const unknown = (reason) => { terminal = { kind: 'unknown', reason: reason || SUBMIT_UNKNOWN_BN }; };
       const reclick = async (withCinno = true) => {
         const freshBtn = await this._waitVisible(['button:has-text("সাবমিট")', 'button[type="submit"]'], 8000).catch(() => null);
@@ -5049,6 +5203,11 @@ class StepHandler {
               this.progress('🔄 সাইট জমা নেয়নি — যা বসেনি তা হুবহু বসিয়ে এই চাপেই আবার দেওয়া হচ্ছে…');
               const r = await this._submitReseatBridge({ data, fd, cinnos });
               reseatErrs = r.errs || [];
+              // Same validation after reseat: naming the ঘর ends
+              // it — no replay/reclick loop over one empty field.
+              const hardFail = r.failures && r.failures.find((f) => f.kind !== 'docs');
+              if (hardFail) { definitive(hardFail.reason, hardFail.field); return false; }
+              if (r.failures && r.failures.length) return false; // docs: replay re-uploads exact files
               return reclick(r.withCinno);
             });
           } else if (!used.has('replay')) {
@@ -5073,6 +5232,9 @@ class StepHandler {
             await bridge('reseat', async () => {
               const r = await this._submitReseatBridge({ data, fd, cinnos });
               reseatErrs = r.errs || reseatErrs;
+              const hardFail = r.failures && r.failures.find((f) => f.kind !== 'docs');
+              if (hardFail) { definitive(hardFail.reason, hardFail.field); return false; }
+              if (r.failures && r.failures.length) return false; // docs: replay re-uploads exact files
               return reclick(r.withCinno);
             });
           } else if ((stage === 'verify_failed' || (status && status >= 500)) && !used.has('transient-verify')) {
@@ -5100,6 +5262,9 @@ class StepHandler {
               this.progress('🔄 কোড যাচাই হয়েছে, জমাটি শেষ করা হচ্ছে…');
               const r = await this._submitReseatBridge({ data, fd, cinnos });
               reseatErrs = r.errs || reseatErrs;
+              const hardFail = r.failures && r.failures.find((f) => f.kind !== 'docs');
+              if (hardFail) { definitive(hardFail.reason, hardFail.field); return false; }
+              if (r.failures && r.failures.length) return false; // docs: replay re-uploads exact files
               return reclick(r.withCinno);
             });
             if (!terminal && net.stage() === 'verify_ok_no_post' && sinceAction === 0) continue;
@@ -5228,7 +5393,8 @@ class StepHandler {
           this.progress('❌ ' + terminal.reason);
           trace.exit = 'DEFINITIVE_FAILURE';
           return definitiveSubmitFailure(data._chargeToken, this.userId,
-            { ok: false, message: '❌ ' + terminal.reason, failed: [{ field: 'চূড়ান্ত সাবমিট', reason: terminal.reason }] });
+            { ok: false, message: '❌ ' + terminal.reason,
+              failed: [{ field: terminal.field || 'চূড়ান্ত সাবমিট', reason: terminal.reason }] });
         }
         this._startSubmitUnknownWatch({ net, data, fd, baselineAck, trace });
         this.progress('⚠️ ' + terminal.reason);
@@ -6554,4 +6720,4 @@ class StepHandler {
   }
 }
 
-module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, chargeTokenRef, definitiveSubmitFailure, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS, isOtherPersonRelation, applicantNameTransit, docMagicKind, validateDocUpload, DOC_MAX_BYTES, isForeignCountry, MISSION_FIELDS, houseRoadReadBack };
+module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, chargeTokenRef, definitiveSubmitFailure, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, normalizeSubmitErr, isStaleSubmitErr, submitFieldLabel, namedSubmitFieldFailure, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS, isOtherPersonRelation, applicantNameTransit, docMagicKind, validateDocUpload, DOC_MAX_BYTES, isForeignCountry, MISSION_FIELDS, houseRoadReadBack };

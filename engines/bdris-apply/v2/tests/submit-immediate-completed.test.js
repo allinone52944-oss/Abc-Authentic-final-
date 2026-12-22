@@ -50,6 +50,8 @@ test('COMPLETED emits before screenshot/PDF capture completes', async () => {
         // clickSubmit's success probe (the only evaluate carrying
         // the toast check) reports visible success.
         if (src.includes('jq-toast-single')) return { succ: submitted, succTexts: submitted ? ['আবেদন নম্বর: 123456789'] : [], errs: [] };
+        // Pre-click phone read-back (2026-12-22): exact seated number.
+        if (src.includes('input[name="phone"]')) return '01000000000';
         // Stubbed typing: exact code read-back (2026-12-18).
         if (src.includes('#otp')) return '123456';
         // Ack-text / live-number probes read the success banner.

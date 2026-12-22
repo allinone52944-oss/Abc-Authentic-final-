@@ -118,7 +118,9 @@ function postErrorSentence(html) {
 function classifySubmitError(text, status) {
   const t = String(text || '');
   if (/৫\s*বার|5\s*বার|five|maximum.*(otp|limit|attempt)|otp.*limit|সীমা.*(শেষ|অতিক্রম)|too many/i.test(t)) return 'cap';
-  if (/duplicate|ডুপ্লিকেট|ইতিমধ্যে.*(নিবন্ধ|আবেদন|রেকর্ড)|আগেই.*নিবন্ধ|already\s*(registered|exists|applied)/i.test(t)) return 'duplicate';
+  if (/duplicate|ডুপ্লিকেট|ইতিমধ্যে.*(নিবন্ধ|আবেদন|রেকর্ড)|আগেই.*নিবন্ধ|already\s*(registered|exists|applied)/i.test(t)
+    || (/একাধিক/.test(t) && /রেকর্ড/.test(t))
+    || /multiple[^.]*\brecords?\b/i.test(t)) return 'duplicate';
   if (status === 403 || status === 419
     || /csrf|session.*(expired|invalid|timeout)|সেশন.*(শেষ|মেয়াদ)|forbidden|invalid\s*token|token.*expired/i.test(t)) return 'session';
   if (status >= 500) return 'transient';

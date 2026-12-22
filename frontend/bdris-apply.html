@@ -1533,6 +1533,10 @@ function cleanErrorText(raw) {
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
   if (!t) return 'সমস্যা হয়েছে।';
+  // Toast innerText carries the material-icon name as text
+  // ("check_circle Error! …") — an icon, never part of the reason.
+  t = t.replace(/\b(?:check_circle|error_outline|warning|info|cancel|done|close)\b/gi, ' ')
+    .replace(/\s+/g, ' ').trim();
   t = t.replace(/^(?:[⚠❌ℹ⏸🔄📎⏳×✖•]\uFE0F?\s*)+/, '');
   if (/^[A-Z][A-Z0-9_]*$/.test(t)) {
     return /SESSION/.test(t) ? 'সেশন শেষ হয়ে গেছে।'
