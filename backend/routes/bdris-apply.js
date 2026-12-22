@@ -28,7 +28,7 @@ const { isOriginalPending } = require('../../shared/originalsDir');
 const { verifyPdfChargeToken } = require('../middleware/originalPdfGate');
 const { mintOriginalLink } = require('../lib/originalLink');
 const { verifyApplication, verifyFilingFailure, validSubmitRef } = require('../../shared/bdrisApplicationProof');
-const { resolveSubmitRef, refundFailedFilingOrder, heldSubmitCharge } = require('../lib/bdrisFilingRefund');
+const { resolveSubmitRef, refundFailedFilingOrder, heldSubmitCharge, paymentAlreadySubmitted } = require('../lib/bdrisFilingRefund');
 const { loadAddresses } = require('../../shared/bdrisAddressBook');
 
 const router = express.Router();
@@ -144,9 +144,15 @@ router.post('/charge/submit', requireAuth, async (req, res) => {
     // An unrefunded (e.g. unknown-outcome) payment keeps its ref.
     if (price <= 0) {
       ref = await resolveSubmitRef(db.query, req.user.id, 'free-' + clientKey);
+      if (await paymentAlreadySubmitted(db.query, req.user.id, ref)) {
+        return res.status(409).json({ ok: false, alreadySubmitted: true, message: 'এই আবেদনটি ইতিমধ্যে জমা হয়েছে।' });
+      }
       return res.json({ ok: true, charged: 0, message: 'ফ্রি সেবা', chargeToken: mintChargeToken(req.user.id, 'submit', ref) });
     }
     ref = await resolveSubmitRef(db.query, req.user.id, 'bdris-apply-submit-' + clientKey + '-' + req.user.id);
+    if (await paymentAlreadySubmitted(db.query, req.user.id, ref)) {
+      return res.status(409).json({ ok: false, alreadySubmitted: true, message: 'এই আবেদনটি ইতিমধ্যে জমা হয়েছে।' });
+    }
     const r = await chargeWallet(req.user.id, price, ref);
     safeLog('[bdris-apply] submit charged', price, 'for user', req.user.id);
     res.json({ ok: true, charged: r.charged, newBalance: r.newBalance, chargeToken: mintChargeToken(req.user.id, 'submit', ref) });
@@ -518,8 +524,11 @@ router.post('/applications/failure', requireAuth, async (req, res) => {
       ok: true, id: r.rows[0] && r.rows[0].id, proven,
       refunded: !!(refund && refund.refunded),
       alreadyRefunded: !!(refund && refund.alreadyRefunded),
+      alreadySubmitted: !!(refund && refund.success),
       refundAmount: refund ? refund.amount : 0,
-      message: refund && refund.amount > 0
+      message: refund && refund.success
+        ? 'এই আবেদনটি ইতিমধ্যে জমা হয়েছে।'
+        : refund && refund.amount > 0
         ? 'আবেদন জমা হয়নি বলে কাটা ৳' + refund.amount + ' আপনার ওয়ালেটে ফেরত দেওয়া হয়েছে।'
         : proven ? 'আবেদন জমা হয়নি — এই জমায় কোনো টাকা কাটা ছিল না।'
         : 'জমার ফল এখনো নিশ্চিত নয়, তাই টাকা এখনই ফেরত দেওয়া হয়নি — আবেদন হয়েছে কিনা যাচাই করুন; জমা না হয়ে থাকলে পরের নিশ্চিত ফলে টাকা ফেরত যাবে।',

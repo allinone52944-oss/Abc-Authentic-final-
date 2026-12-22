@@ -58,7 +58,7 @@ function verifyChargeToken(tok, userId, kind, secretOverride) {
 // PDF tokens are deliberately NOT consumed: re-downloading one's own
 // already-paid PDF (e.g. from History) is legitimate, and the pdf
 // token's ref is ack-bound via the frontend shim (pdf-<ack>).
-const _consumedSubmitTokens = new Map(); // payment identity -> expiry epoch ms
+const _consumedSubmitTokens = new Map(); // payment identity -> { e: expiry epoch ms, o: 'success'|'failed'|'unknown' }
 // AUDIT GROUP A #7 (2026-12-18): consumption is keyed by the PAYMENT
 // (uid+kind+ref), never the token string. The backend re-issues a
 // fresh token (new ts/mac, SAME ref) for an already-charged
@@ -73,8 +73,9 @@ function _consumedKey(tok) {
   return (q.length === 6 && q[0] === 'v1' && q[3]) ? q[1] + '|' + q[2] + '|' + q[3] : String(tok || '');
 }
 const _CONSUMED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+function _consumedExpiry(v) { return typeof v === 'number' ? v : Number(v && v.e) || 0; }
 function _pruneConsumedSubmitTokens(now) {
-  for (const [t, exp] of _consumedSubmitTokens) if (exp <= now) _consumedSubmitTokens.delete(t);
+  for (const [t, v] of _consumedSubmitTokens) if (_consumedExpiry(v) <= now) _consumedSubmitTokens.delete(t);
   while (_consumedSubmitTokens.size > 5000) {
     _consumedSubmitTokens.delete(_consumedSubmitTokens.keys().next().value);
   }
@@ -103,11 +104,14 @@ function _loadConsumedTokensFromFile() {
     const m = JSON.parse(fs.readFileSync(_consumedTokensFile, 'utf8'));
     if (m && typeof m === 'object') {
       const now = Date.now();
-      for (const [t, exp] of Object.entries(m)) {
-        const e = Number(exp);
+      for (const [t, val] of Object.entries(m)) {
+        const e = _consumedExpiry(val);
         const k = _consumedKey(t); // legacy full-token keys migrate to payment identity
         if (k && Number.isFinite(e) && e > now && !_consumedSubmitTokens.has(k)) {
-          _consumedSubmitTokens.set(k, e);
+          // Legacy records carried expiry only: outcome unknown, to be
+          // reconciled against the backend's application record.
+          const o = (val && (val.o === 'success' || val.o === 'failed')) ? val.o : 'unknown';
+          _consumedSubmitTokens.set(k, { e, o });
         }
       }
       _pruneConsumedSubmitTokens(now);
@@ -145,7 +149,39 @@ function isSubmitTokenConsumed(tok) {
 // consumed tokens before any attempt, so this only fires on a
 // concurrent double-submit race, where the submission itself has
 // already happened once).
-function consumeSubmitToken(tok) {
+// SPENT-TOKEN RECONCILE (2026-12-22): a consumed payment is not one
+// dead end. 'failed' = proven definitive failure (refund may not
+// have landed); 'success' = a real application exists; 'unknown' =
+// legacy record, backend application record decides. The gate
+// returns this shape so the page can reconcile and, when no
+// application exists, re-issue on the next generation in the SAME
+// press (refund first, then fresh charge — net one payment).
+function submitTokenSpentOutcome(tok) {
+  if (!isSubmitTokenConsumed(tok)) return null;
+  const v = _consumedSubmitTokens.get(_consumedKey(tok));
+  return (v && (v.o === 'success' || v.o === 'failed')) ? v.o : 'unknown';
+}
+function spentSubmitTokenResult(tok, userId) {
+  const outcome = submitTokenSpentOutcome(tok);
+  if (!outcome) return null;
+  console.log('TOKEN-SPENT:', JSON.stringify({ outcome }));
+  if (outcome === 'success') {
+    return {
+      ok: false, blocked: true, code: 'CHARGE_TOKEN_SPENT_SUCCESS', spentOutcome: outcome,
+      message: 'এই আবেদনটি ইতিমধ্যে জমা হয়েছে।',
+      failed: [{ field: 'পেমেন্ট', reason: 'এই আবেদনটি ইতিমধ্যে জমা হয়েছে।' }],
+    };
+  }
+  const ref = chargeTokenRef(tok);
+  const failureProof = ref ? signFilingFailure(userId, ref) : null;
+  return {
+    ok: false, blocked: true, code: 'CHARGE_TOKEN_SPENT', spentOutcome: outcome,
+    filingFailed: !!failureProof, chargeRef: ref, failureProof,
+    message: 'আগের পেমেন্টটি মিলিয়ে আবার জমা দেওয়া হচ্ছে।',
+    failed: [{ field: 'পেমেন্ট', reason: 'আগের পেমেন্টটি মিলিয়ে আবার জমা দেওয়া হচ্ছে।' }],
+  };
+}
+function consumeSubmitToken(tok, outcome = 'success') {
   const p = String(tok || '').split('.');
   const ts = parseInt(p[4], 10);
   if (!ts) return false;
@@ -153,7 +189,7 @@ function consumeSubmitToken(tok) {
   _pruneConsumedSubmitTokens(now);
   const k = _consumedKey(tok);
   if (_consumedSubmitTokens.has(k)) return false;
-  _consumedSubmitTokens.set(k, now + _CONSUMED_TTL_MS);
+  _consumedSubmitTokens.set(k, { e: now + _CONSUMED_TTL_MS, o: outcome === 'failed' ? 'failed' : 'success' });
   _persistConsumedTokens();
   return true;
 }
@@ -178,7 +214,7 @@ function definitiveSubmitFailure(tok, userId, result) {
   if (!ref || isSubmitTokenConsumed(tok)) return result;
   const failureProof = signFilingFailure(userId, ref);
   if (!failureProof) return result; // no secret: never consume unrefundably
-  consumeSubmitToken(tok);
+  consumeSubmitToken(tok, 'failed');
   return { ...result, filingFailed: true, chargeRef: ref, failureProof };
 }
 
@@ -4846,14 +4882,11 @@ class StepHandler {
         failed: [{ field: 'পেমেন্ট', reason: 'চার্জ টোকেন যাচাই হয়নি' }],
       };
     }
-    if (isSubmitTokenConsumed(data._chargeToken)) {
-      trace.exit = 'CHARGE_TOKEN_CONSUMED';
-      this.progress('❌ এই পেমেন্টটি আর ব্যবহার করা যাবে না (জমা হয়েছে, অথবা ব্যর্থ হয়ে টাকা ফেরত গেছে) — নতুন করে চার্জ করে আবার চেষ্টা করুন।');
-      return {
-        ok: false, blocked: true,
-        message: '❌ এই পেমেন্টটি আর ব্যবহার করা যাবে না (জমা হয়েছে, অথবা ব্যর্থ হয়ে টাকা ফেরত গেছে) — নতুন করে চার্জ করে আবার চেষ্টা করুন।',
-        failed: [{ field: 'পেমেন্ট', reason: 'চার্জ টোকেন ইতিমধ্যে ব্যবহৃত' }],
-      };
+    const spent = spentSubmitTokenResult(data._chargeToken, this.userId);
+    if (spent) {
+      trace.exit = spent.code;
+      this.progress(spent.message);
+      return spent;
     }
     // v1 appData-equivalent for cinno / copy-PDF / original-rec
     const fd = {
@@ -6972,4 +7005,4 @@ class StepHandler {
   }
 }
 
-module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, chargeTokenRef, definitiveSubmitFailure, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, normalizeSubmitErr, isStaleSubmitErr, submitFieldLabel, namedSubmitFieldFailure, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS, isOtherPersonRelation, applicantNameTransit, docMagicKind, validateDocUpload, DOC_MAX_BYTES, isForeignCountry, MISSION_FIELDS, houseRoadReadBack };
+module.exports = { StepHandler, cleanName, transitName, hasNameMarks, buildCinnos, verifyChargeToken, bnToArab, thChildSite, thChildNumber, normalizeGender, relationSiteValue, relationMatches, relationStopReason, RELATION_BN, consumeSubmitToken, isSubmitTokenConsumed, submitTokenSpentOutcome, spentSubmitTokenResult, chargeTokenRef, definitiveSubmitFailure, _setConsumedTokensFile, _clearConsumedTokensMemory, extractAckNumber, labelledAckNumber, SUBMIT_UNKNOWN_BN, normalizeBrn, brnWarning, isFamilyErrorText, isFamily180Text, FAMILY_180_REASON_BN, isSubmitConfirmWarning, isDuplicateRecordText, normalizeSubmitErr, isStaleSubmitErr, submitFieldLabel, namedSubmitFieldFailure, locateOthersFields, parentBrnSubmitAction, isParentBrnExempt, parentBrnExemptNote, PARENT_BRN_PRE2013_NOTE, PARENT_BRN_FAMILY_NOTE, relaxParentBrnGate, parseSiteDateToIso, PARENT_GATE_FIELDS, isOtherPersonRelation, applicantNameTransit, docMagicKind, validateDocUpload, DOC_MAX_BYTES, isForeignCountry, MISSION_FIELDS, houseRoadReadBack };

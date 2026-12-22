@@ -2033,6 +2033,48 @@ function reportApplicationFailure(reason, src) {
     return S._failureReport;
   } catch { return Promise.resolve(null); }
 }
+// SPENT-TOKEN RECONCILE (2026-12-22): the engine gate no longer
+// dead-ends on a consumed payment. 'success' shows the one reason;
+// 'failed'/'unknown' carries the signed proof — report it (refund
+// lands, or the backend answers alreadySubmitted when a completed
+// application exists for that payment), then re-emit the SAME press
+// once on the next generation. Refund-then-fresh-charge nets one
+// payment, never two; a lost report stays pending for the flush.
+async function recoverSpentSubmitToken(d, retry) {
+  if (!d || (d.code !== 'CHARGE_TOKEN_SPENT' && d.code !== 'CHARGE_TOKEN_SPENT_SUCCESS')) return false;
+  S._submitTok = null; S._submitTokAt = 0;
+  if (d.code === 'CHARGE_TOKEN_SPENT_SUCCESS') {
+    S.otpStage = 'code'; busy(false);
+    showFail(['এই আবেদনটি ইতিমধ্যে জমা হয়েছে।']);
+    return true;
+  }
+  if (!d.failureProof || S._spentRecoveryRef === d.chargeRef) {
+    S.otpStage = 'code'; busy(false);
+    showFail(['আগের পেমেন্টটি মিলানো যায়নি — আবার চেষ্টা করুন।']);
+    return true;
+  }
+  S._spentRecoveryRef = d.chargeRef;
+  S._failReported = true;
+  note('⏳ আগের পেমেন্টটি মিলিয়ে আবার জমা দেওয়া হচ্ছে…', 'warn');
+  const resp = await reportApplicationFailure('আগের জমা সম্পন্ন হয়নি', d);
+  if (resp && resp.alreadySubmitted) {
+    S.otpStage = 'code'; busy(false);
+    showFail(['এই আবেদনটি ইতিমধ্যে জমা হয়েছে।']);
+    return true;
+  }
+  if (!resp || !(resp.refunded || resp.alreadyRefunded)) {
+    S.otpStage = 'code'; busy(false);
+    showFail(['আগের পেমেন্টটি মিলানো যায়নি — আবার চেষ্টা করুন।']);
+    return true;
+  }
+  S._failReported = false; // the retried submit reports its own outcome
+  S.otpStage = 'submitting';
+  retry();
+  return true;
+}
+function currentOtpBoxes() {
+  try { return els('.otpbox').map(b => bnDigits(b.value).replace(/\D/g, '')).join(''); } catch { return ''; }
+}
 async function flushPendingFailure() {
   try {
     if (S._failureReport) await S._failureReport.catch(() => null);
@@ -5974,6 +6016,15 @@ function directSubmitAck(r, otp) {
     showFail([san(r.httpReason || ('Playwright fallback failed at ' + (r.failedStep || 'submit')))]);
     return;
   }
+  if (r.code === 'CHARGE_TOKEN_SPENT' || r.code === 'CHARGE_TOKEN_SPENT_SUCCESS') {
+    S._directOtp = false;
+    recoverSpentSubmitToken(r, () => {
+      S.otpStage = 'submitting'; S._failReported = false;
+      busy(true, '⏳ আবেদন জমা হচ্ছে… একটু অপেক্ষা করুন');
+      emitStep('SUBMIT_S4_OTP', { otp: otp, _submitSource: 'spent-token-recovery' });
+    });
+    return;
+  }
   if (r.blocked === true) {
     // Charge gate refused server-side (e.g. stale token) — drop
     // the cached token so the next attempt re-charges instead of
@@ -7614,6 +7665,14 @@ function manualStepAck(d) {
     onSessionExpired('সেশন শেষ হয়ে গেছে — আবার লগইন করুন');
     return;
   }
+  if (op === 'SUBMIT_S4_OTP' && (d.code === 'CHARGE_TOKEN_SPENT' || d.code === 'CHARGE_TOKEN_SPENT_SUCCESS')) {
+    const otpNow = currentOtpBoxes();
+    recoverSpentSubmitToken(d, () => {
+      busy(true, '⏳ আবেদন জমা হচ্ছে… একটু অপেক্ষা করুন');
+      emitStep('SUBMIT_S4_OTP', { otp: otpNow, _submitSource: 'spent-token-recovery' });
+    });
+    return;
+  }
   // A signed definitive failure is refunded whatever the display
   // routing below does (stale/passed suppression must never eat money).
   if (op === 'SUBMIT_S4_OTP' && d.failureProof && !S._failReported) {
@@ -8582,6 +8641,11 @@ $('logoutBtn').onclick = async () => {
         signal: sig
       });
       var d = await r.json().catch(function () { return {}; });
+      if (d.alreadySubmitted) {
+        try { if (typeof S !== 'undefined' && S) S._lastChargeError = 'এই আবেদনটি ইতিমধ্যে জমা হয়েছে।'; } catch (e2) {}
+        note('এই আবেদনটি ইতিমধ্যে জমা হয়েছে।', 'err');
+        return null;
+      }
       if (r.status === 402 || d.error === 'INSUFFICIENT_BALANCE') {
         note(d.message || 'ব্যালেন্স অপর্যাপ্ত — রিচার্জ করুন', 'err');
         return null;
