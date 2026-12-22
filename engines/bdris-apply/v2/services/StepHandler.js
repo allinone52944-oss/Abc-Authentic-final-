@@ -6717,6 +6717,74 @@ class StepHandler {
     } catch { return null; }
   }
 
+  // Cascade settle (2026-12-22 live, reset twice): seating country
+  // triggers an async cascade reload that can wipe division/
+  // district/upazila AFTER their delayed read-back and reseat —
+  // the refill then re-seated country and reset them again.
+  // Signature = selected value + option count; settle means the
+  // same non-empty signature on two polls spaced apart.
+  async _cascadeSignature(selectors) {
+    try {
+      const r = await this.page.evaluate((arg) => {
+        for (const sel of arg.selectors) {
+          try {
+            const e = document.querySelector(sel);
+            if (e && e.options) {
+              return { value: String(e.value || ''), optCount: e.options.length,
+                optSig: Array.from(e.options).map((o) => String(o.value || '')).join(',') };
+            }
+          } catch { /* next */ }
+        }
+        return null;
+      }, { kind: 'cascade-signature', selectors });
+      return (r && typeof r === 'object' && typeof r.optCount === 'number') ? r : null;
+    } catch { return null; }
+  }
+
+  async _waitCascadeSettle(selectors, timeoutMs = 8000) {
+    const sleep = async (ms) => {
+      if (this.page && typeof this.page.waitForTimeout === 'function') {
+        await this.page.waitForTimeout(ms).catch(() => {});
+      }
+    };
+    let prev = await this._cascadeSignature(selectors);
+    if (!prev) return true; // unknown (mock/field gone): seat waits stand
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await sleep(600);
+      const cur = await this._cascadeSignature(selectors);
+      if (!cur) return true;
+      if (cur.optCount > 1 && cur.optSig === prev.optSig && cur.value === prev.value) return true;
+      prev = cur;
+    }
+    return false;
+  }
+
+  _cascadeStateOk(st, valueId) {
+    if (!st || typeof st !== 'object') return true; // unknown: seat result stands
+    if (!st.value || st.value === '-1' || !st.text || /নির্বাচন করুন/.test(st.text)) return false;
+    if (valueId != null && String(valueId) !== '') return st.value === String(valueId);
+    return true;
+  }
+
+  // Whole-chain stability proof: every seated level read back
+  // twice, spaced — a late async reset between the two passes
+  // (or before the first) names the wiped levels instead of
+  // letting Next discover them one validation at a time.
+  async _verifyCascadeChain(prefix, descriptors) {
+    const bad = new Map();
+    for (let pass = 0; pass < 2; pass++) {
+      if (pass === 1 && this.page && typeof this.page.waitForTimeout === 'function') {
+        await this.page.waitForTimeout(700).catch(() => {});
+      }
+      for (const dsc of descriptors) {
+        const st = await this._readSelectState(dsc.selectors);
+        if (!this._cascadeStateOk(st, dsc.valueId)) bad.set(dsc.level, dsc);
+      }
+    }
+    return [...bad.values()];
+  }
+
   async _seatCascadeLevel(prefix, level, selectors, candidates, label, valueId, failed, sectionLabel) {
     const cands = [...new Set((Array.isArray(candidates) ? candidates : [candidates])
       .filter((c) => c && String(c).trim()).map((c) => String(c).trim()))];
@@ -6734,10 +6802,7 @@ class StepHandler {
         await this.page.waitForTimeout(600).catch(() => {});
       }
       const st = await this._readSelectState(selectors);
-      if (!st || typeof st !== 'object') return true; // unknown (field gone/mock): seat result stands
-      if (!st.value || st.value === '-1' || !st.text || /নির্বাচন করুন/.test(st.text)) return false;
-      if (valueId != null && String(valueId) !== '') return st.value === String(valueId);
-      return true;
+      return this._cascadeStateOk(st, valueId);
     };
     for (let attempt = 0; attempt < 2; attempt++) {
       if (this.navigator && typeof this.navigator.waitForOptions === 'function') {
@@ -6766,7 +6831,26 @@ class StepHandler {
       }
       return false;
     }, countrySels).catch(() => false);
-    if (hasCountry) keep(await this._selectFirstMatch(countrySels, [d.country || 'বাংলাদেশ'], 'দেশ', d.countryId));
+    if (hasCountry) {
+      // Never re-seat an already-exact country: the seat itself
+      // fires the async cascade reset that wipes lower levels
+      // (live reset-twice: refill re-seated country, division/
+      // district/upazila emptied again). Exact = id match, or
+      // selected text is the draft country / বাংলাদেশ / Bangladesh.
+      const cur = await this._readSelectState(countrySels);
+      const wantTexts = [...new Set([d.country, 'বাংলাদেশ', 'Bangladesh'].filter(Boolean).map((x) => String(x).trim()))];
+      const countryExact = !!(cur && typeof cur === 'object' && cur.value && cur.value !== '-1' && (
+        (d.countryId != null && String(d.countryId) !== '' && cur.value === String(d.countryId))
+        || wantTexts.includes(String(cur.text || '').trim())));
+      if (!countryExact) {
+        keep(await this._selectFirstMatch(countrySels, [d.country || 'বাংলাদেশ'], 'দেশ', d.countryId));
+        // Let the country-triggered reload finish BEFORE seating
+        // division: stable division options on two spaced polls.
+        if (!isForeignCountry(d.country)) {
+          await this._waitCascadeSettle([`#${prefix}Div`, `select[name="${prefix}Div"]`]);
+        }
+      }
+    }
     // AUDIT #11: a stated non-BD country has no Bangladesh division/
     // district/upazila/union/ward — the cascade is skipped whole, so
     // a stale BD cascade left in a draft can never be seated under a
@@ -6777,12 +6861,26 @@ class StepHandler {
       : prefix === 'permAddr' ? 'স্থায়ী ঠিকানার'
       : prefix === 'prsntAddr' ? 'বর্তমান ঠিকানার' : 'ঠিকানার';
     if (!foreign) {
-    await this._seatCascadeLevel(prefix, 'division', [`#${prefix}Div`, `select[name="${prefix}Div"]`],
-      [d.division, d.divisionBn, d.divisionEn], 'বিভাগ', d.divisionId, failed, sectionLabel);
-    await this._seatCascadeLevel(prefix, 'district', [`#${prefix}Dist`, `select[name="${prefix}Dist"]`],
-      [d.district, d.districtBn, d.districtEn], 'জেলা', d.districtId, failed, sectionLabel);
-    await this._seatCascadeLevel(prefix, 'upazila', [`#${prefix}CityCorpCantOrUpazila`, `select[name="${prefix}CityCorpCantOrUpazila"]`],
-      [d.cityCorpUpazila, d.cityCorpUpazilaBn, d.cityCorpUpazilaEn], 'সিটি কর্পোরেশন/উপজেলা', d.cityCorpUpazilaId, failed, sectionLabel);
+    // Whole-chain guard: seat top-down into a scratch failure
+    // list, prove every level stable (two spaced read-backs),
+    // and on a late reset re-seat the WHOLE chain once from
+    // division — country untouched, so no new reset is fired.
+    const chainFailed = [];
+    const descriptors = [];
+    const seatLevel = async (level, selectors, candidates, label, valueId) => {
+      const cands = [...new Set((Array.isArray(candidates) ? candidates : [candidates])
+        .filter((c) => c && String(c).trim()).map((c) => String(c).trim()))];
+      if (cands.length || (valueId != null && String(valueId) !== '')) {
+        descriptors.push({ level, selectors, candidates: cands, label, valueId });
+      }
+      return this._seatCascadeLevel(prefix, level, selectors, candidates, label, valueId, chainFailed, sectionLabel);
+    };
+    await seatLevel('division', [`#${prefix}Div`, `select[name="${prefix}Div"]`],
+      [d.division, d.divisionBn, d.divisionEn], 'বিভাগ', d.divisionId);
+    await seatLevel('district', [`#${prefix}Dist`, `select[name="${prefix}Dist"]`],
+      [d.district, d.districtBn, d.districtEn], 'জেলা', d.districtId);
+    await seatLevel('upazila', [`#${prefix}CityCorpCantOrUpazila`, `select[name="${prefix}CityCorpCantOrUpazila"]`],
+      [d.cityCorpUpazila, d.cityCorpUpazilaBn, d.cityCorpUpazilaEn], 'সিটি কর্পোরেশন/উপজেলা', d.cityCorpUpazilaId);
     // ── অঞ্চল/পৌরসভা-ইউনিয়ন + ওয়ার্ড (live-verified 2026-10-11, ঢাকা দক্ষিণ সিটি কর্পোরেশন) ──
     // সিটি কর্পোরেশন-ধাঁচ: PaurasavaOrUnion select খালি থাকে; "অঞ্চল - ৭" আসে WardInCityCorp
     // select-এ; অঞ্চল বাছলে ওয়ার্ড ("ওয়ার্ড - 71") লোড হয় WardInPaurasavaOrUnion select-এ।
@@ -6804,24 +6902,50 @@ class StepHandler {
         zonePath = (await this.navigator.waitForOptions(`select[name="${prefix}WardInCityCorp"]`, 5000)) && (await hasOpts(cityWard));
       }
       if (zonePath) {
-        await this._seatCascadeLevel(prefix, 'zone', cityWard, unionCandidates(d.paurasavaUnion), 'অঞ্চল', d.paurasavaUnionId, failed, sectionLabel);
+        await seatLevel('zone', cityWard, unionCandidates(d.paurasavaUnion), 'অঞ্চল', d.paurasavaUnionId);
       } else {
         if (!(await hasOpts(unionSlot))) await this.navigator.waitForOptions(`select[name="${prefix}PaurasavaOrUnion"]`, 8000);
-        await this._seatCascadeLevel(prefix, 'union', unionSlot, unionCandidates(d.paurasavaUnion), 'পৌরসভা/ইউনিয়ন', d.paurasavaUnionId, failed, sectionLabel);
+        await seatLevel('union', unionSlot, unionCandidates(d.paurasavaUnion), 'পৌরসভা/ইউনিয়ন', d.paurasavaUnionId);
       }
     }
     if (d.ward) {
       if (cityCorp) {
         // অঞ্চল বাছার পর ওয়ার্ড-তালিকা অ্যাসিন্ক আসে — অপেক্ষা করে বসাই
         if (!(await hasOpts(unionWard))) await this.navigator.waitForOptions(`select[name="${prefix}WardInPaurasavaOrUnion"]`, 8000);
-        if (await hasOpts(unionWard)) await this._seatCascadeLevel(prefix, 'ward', unionWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId, failed, sectionLabel);
-        else if (await hasOpts(cityWard)) await this._seatCascadeLevel(prefix, 'ward', cityWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId, failed, sectionLabel);
-        else keep({ ok: false, field: 'ওয়ার্ড', reason: `"${d.ward}" অপশনের তালিকা আসেনি` });
+        if (await hasOpts(unionWard)) await seatLevel('ward', unionWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId);
+        else if (await hasOpts(cityWard)) await seatLevel('ward', cityWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId);
+        else chainFailed.push({ field: 'ওয়ার্ড', reason: 'ওয়ার্ড অপশনের তালিকা আসেনি — আবার চেষ্টা করুন, তথ্য অপরিবর্তিত আছে' });
       } else {
         if (!(await hasOpts(unionWard))) await this.navigator.waitForOptions(`select[name="${prefix}WardInPaurasavaOrUnion"]`, 6000);
-        if (await hasOpts(unionWard)) await this._seatCascadeLevel(prefix, 'ward', unionWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId, failed, sectionLabel);
-        else if (await hasOpts(cityWard)) await this._seatCascadeLevel(prefix, 'ward', cityWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId, failed, sectionLabel);
-        else keep({ ok: false, field: 'ওয়ার্ড', reason: `"${d.ward}" অপশনের তালিকা আসেনি` });
+        if (await hasOpts(unionWard)) await seatLevel('ward', unionWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId);
+        else if (await hasOpts(cityWard)) await seatLevel('ward', cityWard, wardCandidates(d.ward), 'ওয়ার্ড', d.wardId);
+        else chainFailed.push({ field: 'ওয়ার্ড', reason: 'ওয়ার্ড অপশনের তালিকা আসেনি — আবার চেষ্টা করুন, তথ্য অপরিবর্তিত আছে' });
+      }
+    }
+    let badLevels = await this._verifyCascadeChain(prefix, descriptors);
+    if (badLevels.length || chainFailed.length) {
+      for (const dsc of badLevels) {
+        console.log('ADDR-CASCADE-RESET:', JSON.stringify({ section: prefix, level: dsc.level, cause: 'reset-after-chain' }));
+      }
+      this.progress(`⏳ ${sectionLabel} ঠিকানা আবার বসানো হচ্ছে…`);
+      const reseatFailed = [];
+      for (const dsc of descriptors) {
+        await this._seatCascadeLevel(prefix, dsc.level, dsc.selectors, dsc.candidates,
+          dsc.label, dsc.valueId, reseatFailed, sectionLabel);
+      }
+      badLevels = await this._verifyCascadeChain(prefix, descriptors);
+      for (const f of reseatFailed) failed.push(f);
+      for (const dsc of badLevels) {
+        const field = `${sectionLabel} ${dsc.label}`;
+        console.log('ADDR-CASCADE-RESET:', JSON.stringify({ section: prefix, level: dsc.level, cause: 'reset-after-reseat' }));
+        if (!failed.some((f) => f.field === field)) {
+          failed.push({ field, reason: `${field} বসার পর খালি হয়ে গেছে — আবার চেষ্টা করুন, তথ্য অপরিবর্তিত আছে` });
+        }
+      }
+      // Empty-draft division is a data fact, not a reset: keep it
+      // even when the chain reseat ran.
+      for (const f of chainFailed) {
+        if (/দেওয়া হয়নি/.test(f.reason) && !failed.some((x) => x.field === f.field)) failed.push(f);
       }
     }
     } // end BD cascade (#11)
