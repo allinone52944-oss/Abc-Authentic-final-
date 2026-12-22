@@ -5691,7 +5691,7 @@ function directSendAck(r, payloadPhone) {
     // the old number — real reason, never a sent claim here.
     S._directOtp = false;
     showFail([san((r.httpReason || '').trim() || 'আগের কোডের মেয়াদ এখনো আছে।')]);
-    note('⚠️ এই নম্বরে নতুন কোড পাঠানো হয়নি', 'warn');
+    note('⚠️ আগের কোডের সেশন নিশ্চিত করা যায়নি। মেয়াদ শেষ হলে নতুন কোড চেয়ে আবার চেষ্টা করুন।', 'warn');
     return;
   }
   if (r && r.otpUnexpired === true) {
@@ -7336,6 +7336,12 @@ function otpPrepAck(d) {
     note('📲 আগের কোডের মেয়াদ এখনো আছে — নতুন কোড আসবে না, আগের কোডটাই বসান', 'ok');
     return;
   }
+  if (failed.some(x => /মেয়াদ শেষ হয়নি|not expired/i.test(x.reason || ''))) {
+    hideBanner();
+    hideFail();
+    showFail(['আগের কোডের মেয়াদ শেষ হয়নি।', 'আগের কোডের সেশন নিশ্চিত করা যায়নি। মেয়াদ শেষ হলে নতুন কোড চেয়ে আবার চেষ্টা করুন।']);
+    return;
+  }
   // OTP-TRAP (A6): auto-mode 400-cap — the manual handler had
   // this branch, the auto handler only had the unexpired one, so
   // a capped auto number looped on generic retry forever.
@@ -7774,6 +7780,12 @@ function manualStepAck(d) {
       const h = document.getElementById('otpSentHint');
       if (h) h.innerHTML = esc('আগের কোডের মেয়াদ এখনো আছে — নতুন কোড আসবে না, আগের কোডটাই বসান।') + ' <b>কোড কারও সাথে শেয়ার করবেন না।</b>';
       note('📲 আগের কোডের মেয়াদ এখনো আছে — নতুন কোড আসবে না, আগের কোডটাই বসান', 'ok');
+      return;
+    }
+    if (op === 'SUBMIT_S4_PREP' && /মেয়াদ শেষ হয়নি|not expired/i.test(_allReasons)) {
+      hideBanner();
+      hideFail();
+      showFail([cleanErrorText(_firstReason), 'আগের কোডের সেশন নিশ্চিত করা যায়নি। সরকারি কোডের মেয়াদ শেষ হলে নতুন কোড চেয়ে আবার চেষ্টা করুন।']);
       return;
     }
     // S4_PREP 400-cap: resending the same number can never
