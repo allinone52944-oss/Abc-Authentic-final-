@@ -1326,6 +1326,31 @@ async function buildAssets(d) {
 function toTemplateFields(d) {
     const t = Object.assign({}, d);
     const pick = (dst, src) => { if (!t[dst] && t[src]) t[dst] = t[src]; };
+    // Form value wins over its verify-time alias, even when cleared:
+    // pick() alone resurrects the old alias for an emptied field, and
+    // an edited vcode never reached verificationCode. Presence of the
+    // form key (not truthiness) is the signal.
+    const formWins = (dst, src) => { if (Object.prototype.hasOwnProperty.call(t, src)) t[dst] = t[src]; };
+    formWins('fatherBn', 'fatherNameBn'); formWins('fatherEn', 'fatherNameEn');
+    formWins('motherBn', 'motherNameBn'); formWins('motherEn', 'motherNameEn');
+    formWins('verificationCode', 'vcode');
+    // Where the form key IS the template key, it wins over its alias;
+    // the alias only fills a form key that is absent (legacy payloads,
+    // incl. legacy pob handled below). A present-but-cleared form key
+    // stays cleared.
+    const syncPair = (formKey, alias) => {
+        if (Object.prototype.hasOwnProperty.call(t, formKey)) t[alias] = t[formKey];
+        else if (Object.prototype.hasOwnProperty.call(t, alias)) t[formKey] = t[alias];
+    };
+    syncPair('fatherNatBn', 'fatherNationalityBn'); syncPair('fatherNatEn', 'fatherNationalityEn');
+    syncPair('motherNatBn', 'motherNationalityBn'); syncPair('motherNatEn', 'motherNationalityEn');
+    syncPair('permBn', 'permanentAddressBn'); syncPair('permEn', 'permanentAddressEn');
+    syncPair('regDate', 'registrationDate'); syncPair('issueDate', 'issuanceDate');
+    // Form dates may arrive dd-mm-yyyy; output/dobWords use dd/mm/yyyy.
+    for (const k of ['dob', 'regDate', 'issueDate']) {
+        const m = String(t[k] || '').trim().match(/^(\d{1,2})[-.](\d{1,2})[-.](\d{4})$/);
+        if (m) t[k] = `${m[1].padStart(2, '0')}/${m[2].padStart(2, '0')}/${m[3]}`;
+    }
     pick('regDate', 'registrationDate');
     pick('issueDate', 'issuanceDate');
     pick('motherEn', 'motherNameEn');
@@ -1342,6 +1367,8 @@ function toTemplateFields(d) {
     if (t.pob && !t.pobEn) t.pobEn = t.pob;
     pick('pobEn', 'placeOfBirthEn');
     pick('pobBn', 'placeOfBirthBn');
+    if (Object.prototype.hasOwnProperty.call(t, 'pobEn')) t.placeOfBirthEn = t.pobEn;
+    if (Object.prototype.hasOwnProperty.call(t, 'pobBn')) t.placeOfBirthBn = t.pobBn;
     pick('permEn', 'permanentAddressEn');
     pick('permBn', 'permanentAddressBn');
     // --- Form/render path normalize (2026-11-19) ---
@@ -1357,8 +1384,9 @@ function toTemplateFields(d) {
     if (t.sex) t.sex = titleCaseEn(t.sex);
     if (t.pobEn) t.pobEn = normalizePlaceOfBirthEn(t.pobEn);
     if (t.pobBn) t.pobBn = normalizePlaceOfBirthBn(t.pobBn);
-    // auto compute dobWords from dob if missing (In Word row)
-    if (!t.dobWords && t.dob) {
+    // auto compute dobWords from dob (In Word row) — always, so a
+    // form-edited dob never prints the verify-time date in words.
+    if (t.dob) {
         const months = { '01':'January','02':'February','03':'March','04':'April','05':'May','06':'June','07':'July','08':'August','09':'September','10':'October','11':'November','12':'December' };
         const days = ['','First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth','Eleventh','Twelfth','Thirteenth','Fourteenth','Fifteenth','Sixteenth','Seventeenth','Eighteenth','Nineteenth','Twentieth','Twenty First','Twenty Second','Twenty Third','Twenty Fourth','Twenty Fifth','Twenty Sixth','Twenty Seventh','Twenty Eighth','Twenty Ninth','Thirtieth','Thirty First'];
         const ones = ['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'];
