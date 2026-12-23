@@ -112,3 +112,39 @@ test('create and pdf collect from the form before sending', () => {
   expect(page).toContain("collectRecordFromForm();\n  busy('b4'");
   expect(page).toContain("key==='permBn'||key==='permEn'?'textarea':'input'");
 });
+
+test('entry form values normalize and carry into the record form', () => {
+  const form = loadForm(null);
+  // Bengali digits + grouped paste in BRN, slash date in DOB.
+  form.getElementById('brn').value = '২০০০ ১২৩৪-৫৬৭৮ ৯০১২৩';
+  form.getElementById('dob').value = '৫/৬/২০০১';
+  const identity = form.readEntryIdentity();
+  expect(identity.error).toBe('');
+  expect(identity.brn).toBe('20001234567890123');
+  expect(identity.dob).toBe('05-06-2001');
+  // Written back normalized, and seated in the record form below.
+  expect(form.getElementById('brn').value).toBe('20001234567890123');
+  expect(form.getElementById('dob').value).toBe('05-06-2001');
+  expect(form.getElementById('rec_brn').value).toBe('20001234567890123');
+  expect(form.getElementById('rec_dob').value).toBe('05/06/2001');
+});
+
+test('entry date accepts ddmmyyyy and yyyymmdd, rejects impossible dates', () => {
+  const form = loadForm(null);
+  expect(form.normalizeEntryDob('05062001')).toBe('05-06-2001');
+  expect(form.normalizeEntryDob('20010605')).toBe('05-06-2001');
+  expect(form.normalizeEntryDob('5.6.2001')).toBe('05-06-2001');
+  expect(form.normalizeEntryDob('32-13-2001')).toBe('');
+  expect(form.normalizeEntryDob('31-02-2001')).toBe('');
+  form.getElementById('brn').value = '20001234567890123';
+  form.getElementById('dob').value = '31-02-2001';
+  expect(form.readEntryIdentity().error).toContain('জন্ম তারিখ');
+});
+
+test('entry press re-reads fields and Enter submits the entry form', () => {
+  expect(page).toContain('const identity=readEntryIdentity();\n  if(identity.error){showErr(identity.error);return;}\n  if(!S.sessionId||identity.brn!==S.brn||identity.dob!==S.dob)');
+  expect(page).toContain("if(event.key==='Enter'){event.preventDefault();openCaptcha();}");
+  expect(page).toContain('bindEntryForm();');
+  // No maxlength truncating a grouped/pasted BRN before normalization.
+  expect(page).not.toContain('id="brn" inputmode="numeric" maxlength="17"');
+});
