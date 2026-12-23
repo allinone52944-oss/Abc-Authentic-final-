@@ -242,11 +242,11 @@
         <div class="birth-identity-fields">
           <div class="field">
             <label for="brn">জন্ম নিবন্ধন নম্বর (১৭ সংখ্যা)</label>
-            <input id="brn" inputmode="numeric" maxlength="17" placeholder="যেমন 20001234567890123">
+            <input id="brn" name="brn" autocomplete="off" inputmode="numeric" placeholder="যেমন 20001234567890123">
           </div>
           <div class="field">
             <label for="dob">জন্ম তারিখ</label>
-            <input id="dob" type="text" placeholder="দিন-মাস-বছর" inputmode="numeric">
+            <input id="dob" name="dob" autocomplete="off" type="text" placeholder="দিন-মাস-বছর (যেমন 05-06-2001)" inputmode="numeric">
           </div>
         </div>
         <div class="birth-identity-footer">
@@ -389,6 +389,63 @@ const recordFieldAliases={
   permBn:['permanentAddressBn'],permEn:['permanentAddressEn']
 };
 const recordDateFields=new Set(['dob','regDate','issueDate']);
+// Entry form (before verify): BRN + date of birth. Values typed or
+// pasted here must carry through exactly — Bengali digits, spaces or
+// hyphens in a pasted BRN, and dd/mm/yyyy / ddmmyyyy dates all used
+// to fail validation or reach verify un-normalized, and the record
+// form below stayed empty until verify returned.
+function asciiDigits(value){
+  return String(value==null?'':value)
+    .replace(/[০-৯]/g,d=>String('০১২৩৪৫৬৭৮৯'.indexOf(d)))
+    .replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+}
+function normalizeEntryBrn(value){return asciiDigits(value).replace(/\D/g,'');}
+function normalizeEntryDob(value){
+  let text=asciiDigits(value).trim().replace(/[.\/\s]+/g,'-');
+  if(/^\d{8}$/.test(text)){
+    const y=+text.slice(0,4),m=+text.slice(4,6),d=+text.slice(6,8);
+    text=(y>=1900&&y<=2100&&m>=1&&m<=12&&d>=1&&d<=31)
+      ? text.slice(6,8)+'-'+text.slice(4,6)+'-'+text.slice(0,4)
+      : text.slice(0,2)+'-'+text.slice(2,4)+'-'+text.slice(4);
+  }
+  const match=text.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
+  if(!match)return '';
+  const day=+match[1],month=+match[2],year=+match[3];
+  const date=new Date(Date.UTC(year,month-1,day));
+  if(year<1900||year>2100||date.getUTCDate()!==day||date.getUTCMonth()!==month-1)return '';
+  return match[1].padStart(2,'0')+'-'+match[2].padStart(2,'0')+'-'+match[3];
+}
+function syncEntryToRecord(){
+  const brn=normalizeEntryBrn(document.getElementById('brn').value);
+  const dob=normalizeEntryDob(document.getElementById('dob').value);
+  const recBrn=document.getElementById('rec_brn');
+  const recDob=document.getElementById('rec_dob');
+  if(recBrn)recBrn.value=brn;
+  if(recDob)recDob.value=dob?dob.replace(/-/g,'/'):'';
+  return {brn,dob};
+}
+function readEntryIdentity(){
+  const {brn,dob}=syncEntryToRecord();
+  if(!/^\d{17}$/.test(brn))return {brn,dob,error:'BRN ঠিক ১৭ সংখ্যার হতে হবে।'};
+  if(!document.getElementById('dob').value.trim())return {brn,dob,error:'জন্ম তারিখ দিন।'};
+  if(!dob)return {brn,dob,error:'জন্ম তারিখ ঠিকভাবে দিন (দিন-মাস-বছর)।'};
+  document.getElementById('brn').value=brn;
+  document.getElementById('dob').value=dob;
+  return {brn,dob,error:''};
+}
+function bindEntryForm(){
+  for(const id of ['brn','dob']){
+    const input=document.getElementById(id);
+    input.addEventListener('input',syncEntryToRecord);
+    input.addEventListener('change',syncEntryToRecord);
+    input.addEventListener('keydown',event=>{
+      if(event.key==='Enter'){event.preventDefault();openCaptcha();}
+    });
+  }
+  syncEntryToRecord();
+}
+
 // Sex is a dropdown, not free text. Values stay exactly what the
 // create payload/server already use (Male/Female/Other); verify-time
 // spellings (MALE, পুরুষ, নারী…) seat on the matching option.
@@ -565,7 +622,12 @@ captchaDialog.addEventListener('cancel',event=>{
 
 function openCaptcha(){
   if(S.captchaPending||S.record||captchaDialog.open)return;
-  if(!S.sessionId){
+  // Re-read the entry fields every press: a value changed after the
+  // captcha loaded must not verify against the stale BRN/DOB.
+  const identity=readEntryIdentity();
+  if(identity.error){showErr(identity.error);return;}
+  if(!S.sessionId||identity.brn!==S.brn||identity.dob!==S.dob){
+    if(S.sessionId)clearConsumedCaptcha();
     step1();
     return;
   }
@@ -585,23 +647,10 @@ function editIdentity(){
 
 async function step1(){
   if(S.captchaPending||S.record)return;
-  const brn=document.getElementById('brn').value.trim();
-  let dob=document.getElementById('dob').value.trim();
-  if(!/^\d{17}$/.test(brn)){showErr('BRN ঠিক ১৭ সংখ্যার হতে হবে।');return;}
-  if(!dob){showErr('জন্ম তারিখ দিন।');return;}
-  // Auto-normalize: ddmmyyyy, dd.mm.yyyy, dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd -> dd-mm-yyyy
-  dob=dob.replace(/[.\/]/g,'-');
-  // If already dd-mm-yyyy, keep as-is
-  if(!/^\d{1,2}-\d{1,2}-\d{4}$/.test(dob)){
-    const digitsOnly=dob.replace(/-/g,'');
-    if(/^\d{8}$/.test(digitsOnly)){
-      // 8 digits: ddmmyyyy or yyyymmdd (validate month/day)
-      const y=parseInt(digitsOnly.slice(0,4)), m=parseInt(digitsOnly.slice(4,6)), d=parseInt(digitsOnly.slice(6,8));
-      if(y>=1900 && y<=2100 && m>=1 && m<=12 && d>=1 && d<=31) dob=digitsOnly.slice(6,8)+'-'+digitsOnly.slice(4,6)+'-'+digitsOnly.slice(0,4);
-      else dob=digitsOnly.slice(0,2)+'-'+digitsOnly.slice(2,4)+'-'+digitsOnly.slice(4,8);
-    }
-  }
-  document.getElementById('dob').value=dob;
+  const identity=readEntryIdentity();
+  if(identity.error){showErr(identity.error);return;}
+  const brn=identity.brn;
+  const dob=identity.dob;
   const sameAttempt=S.attemptKey&&S.brn===brn&&S.dob===dob;
   let captchaLoaded=false;
   showCaptcha();
@@ -794,6 +843,7 @@ async function dlPdf(){
   finally{busy('b4',false);}
 }
 renderRecordFields();
+bindEntryForm();
 syncVerificationControls();
 (async function init(){
   const me=await ABC.api('/auth/me');
