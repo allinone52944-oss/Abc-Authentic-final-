@@ -148,3 +148,26 @@ test('entry press re-reads fields and Enter submits the entry form', () => {
   // No maxlength truncating a grouped/pasted BRN before normalization.
   expect(page).not.toContain('id="brn" inputmode="numeric" maxlength="17"');
 });
+
+test('record form is open before verify, create stays verify-gated', () => {
+  // Fieldset and Create button ship enabled: every field (incl. the
+  // Male/Female dropdown) is manually fillable before verify.
+  expect(page).toContain('<fieldset id="recordFields" class="birth-record-fields" aria-label="সনদের তথ্য">');
+  expect(page).not.toContain('id="recordFields" class="birth-record-fields" aria-label="সনদের তথ্য" disabled');
+  expect(page).toContain('id="b3" onclick="step3()">সনদ তৈরি করুন');
+  expect(page).toContain("document.getElementById('b3').disabled=pending;");
+  // Create before verify: one clean verify-first line, no preview call.
+  expect(page).toContain("if(!S.record){showErr('আগে যাচাই করুন।');return;}");
+  // Manual pre-verify values sit in the DOM; collect yields no payload
+  // until a verified record exists, and verify then overwrites them.
+  const form = loadForm(null);
+  form.getElementById('rec_nameEn').value = 'Manual Name';
+  form.getElementById('rec_sex').value = 'Female';
+  expect(form.collectRecordFromForm()).toBeNull();
+  const record = { nameEn: 'Verified Name', sex: 'MALE' };
+  form.S.record = record;
+  form.fillRecordFields(record);
+  expect(form.getElementById('rec_nameEn').value).toBe('Verified Name');
+  expect(form.getElementById('rec_sex').value).toBe('Male');
+  expect(form.getElementById('recordFields').disabled).toBe(false);
+});

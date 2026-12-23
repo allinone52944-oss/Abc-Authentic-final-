@@ -269,11 +269,11 @@
       </div>
       <section class="birth-panel birth-record" id="w3" aria-labelledby="recordHeading">
         <h3 class="birth-heading" id="recordHeading">সনদের তথ্য</h3>
-        <p class="birth-record-note" id="recordNote">যাচাই সফল হলে সনদের তথ্য এই ঘরগুলোতে বসবে।</p>
-        <fieldset id="recordFields" class="birth-record-fields" aria-label="সনদের তথ্য" disabled>
+        <p class="birth-record-note" id="recordNote">সব ঘর এখনই পূরণ করা যাবে। সনদ তৈরির আগে উপরে যাচাই করুন — যাচাই সফল হলে তথ্য এই ঘরগুলোতে বসবে।</p>
+        <fieldset id="recordFields" class="birth-record-fields" aria-label="সনদের তথ্য">
           <div id="recView"></div>
         </fieldset>
-        <div class="birth-record-footer"><button type="button" class="btn" id="b3" onclick="step3()" disabled>সনদ তৈরি করুন →</button></div>
+        <div class="birth-record-footer"><button type="button" class="btn" id="b3" onclick="step3()">সনদ তৈরি করুন →</button></div>
       </section>
     </div>
 
@@ -589,7 +589,8 @@ function syncVerificationControls(){
   note.textContent=refresh.hasAttribute('aria-busy')?'ক্যাপচা আনা হচ্ছে…':'ক্যাপচা পেতে নতুন ছবি চাপুন।';
   const verify=document.getElementById('b2');
   verify.disabled=pending||!captchaReady;
-  document.getElementById('b3').disabled=pending||!verified;
+  // Form stays open before verify; Create itself is verify-gated in step3().
+  document.getElementById('b3').disabled=pending;
 }
 
 function captchaBusy(id,on,label){
@@ -757,7 +758,8 @@ async function step2(){
   }finally{captchaBusy('b2',false);}
 }
 async function step3(){
-  if(!S.record||document.getElementById('b3').disabled)return;
+  if(document.getElementById('b3').disabled)return;
+  if(!S.record){showErr('আগে যাচাই করুন।');return;}
   collectRecordFromForm();
   busy('b3',true,'সনদ তৈরি হচ্ছে…');
   try{
