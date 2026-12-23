@@ -35,7 +35,7 @@ if os.name == "nt":
         os.environ["PATH"] = _dll_dir + os.pathsep + os.environ.get("PATH", "")
 
 import pymupdf
-from PIL import Image, ImageDraw, ImageFont, features
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, features
 
 # Raqm (Bengali shaping) na thakle BASIC layout-e fallback — crash NA.
 # (Sothik shaping-er jonno libraqm-soho Pillow install koro.)
@@ -778,6 +778,88 @@ def _resolve_img(p):
     return None
 
 
+def _signature_transparent(image):
+    """Signature ink only, transparent background, same size/position.
+
+    Extracted/uploaded signatures carry an opaque white background; placed
+    on the card's patterned background that white rectangle shows as a
+    border around the signature. Keep only the ink (contrast against the
+    local paper colour), drop the background to transparent, and clear any
+    straight frame line hugging an edge (form-box border in the crop).
+    No crop/resize here — layout, size and position stay exactly as before.
+    """
+    rgba = image.convert("RGBA")
+    opacity = rgba.getchannel("A")
+    if opacity.getextrema()[0] < 255:
+        paper = Image.new("RGBA", rgba.size, "white")
+        visible = Image.alpha_composite(paper, rgba).convert("RGB")
+    else:
+        visible = rgba.convert("RGB")
+    radius = max(8, min(visible.size) // 10)
+    background = visible.filter(ImageFilter.GaussianBlur(radius))
+    red, green, blue = ImageChops.subtract(background, visible).split()
+    contrast = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    alpha = ImageChops.darker(
+        contrast.point(lambda d: max(0, min(255, (d - 20) * 255 // 40))),
+        opacity,
+    )
+    if not alpha.getbbox():
+        # Faint ink (e.g. thumb impression): lower threshold, as smart-card.
+        evidence = contrast.point(lambda d: 255 if d >= 7 else 0)
+        evidence = evidence.filter(ImageFilter.MedianFilter(3))
+        if evidence.histogram()[255] >= max(8, visible.width * visible.height // 4000):
+            support = evidence.filter(ImageFilter.MaxFilter(5))
+            faint = contrast.point(lambda d: max(0, min(255, (d - 5) * 255 // 12)))
+            alpha = ImageChops.darker(ImageChops.multiply(faint, support), opacity)
+    if not alpha.getbbox():
+        return Image.new("RGBA", rgba.size, (0, 0, 0, 0))
+    # Clear straight frame lines hugging an edge: a row/column that is
+    # mostly ink from one side is a box border, not signature strokes.
+    px = alpha.load()
+    w, h = alpha.size
+    max_depth = max(2, min(w, h) // 20)
+    for depth in range(max_depth):
+        y = depth
+        if sum(1 for x in range(w) if px[x, y] > 40) > w * 0.7:
+            for x in range(w):
+                px[x, y] = 0
+        y = h - 1 - depth
+        if sum(1 for x in range(w) if px[x, y] > 40) > w * 0.7:
+            for x in range(w):
+                px[x, y] = 0
+        x = depth
+        if sum(1 for yy in range(h) if px[x, yy] > 40) > h * 0.7:
+            for yy in range(h):
+                px[x, yy] = 0
+        x = w - 1 - depth
+        if sum(1 for yy in range(h) if px[x, yy] > 40) > h * 0.7:
+            for yy in range(h):
+                px[x, yy] = 0
+    rgba.putalpha(alpha)
+    return rgba
+
+
+def _fit_signature(image, slot_ar):
+    """Transparent-ink signature contain-fitted to the slot aspect ratio.
+
+    Padding is transparent (never white), so no rectangle/border appears
+    around the signature on the card background."""
+    sg = _signature_transparent(image)
+    sw, sh = sg.size
+    if slot_ar and sw and sh and abs(sw / sh - slot_ar) > 0.01:
+        if sw / sh > slot_ar:
+            cw, ch = sw, max(1, int(sw / slot_ar))
+        else:
+            cw, ch = max(1, int(sh * slot_ar)), sh
+        canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        scale = min(cw / sw, ch / sh)
+        nw, nh = max(1, int(sw * scale)), max(1, int(sh * scale))
+        sg2 = sg.resize((nw, nh), Image.LANCZOS)
+        canvas.alpha_composite(sg2, ((cw - nw) // 2, (ch - nh) // 2))
+        sg = canvas
+    return sg
+
+
 def replace_photos_and_signatures(page, imgmap, fields,
                                   photo_override=None,
                                   sign_override=None,
@@ -855,22 +937,10 @@ def replace_photos_and_signatures(page, imgmap, fields,
                 slot_ar = (srects[0].width / srects[0].height) if srects else None
             except Exception:
                 slot_ar = None
-            sg = Image.open(sign_src).convert("RGBA")
-            sw, sh = sg.size
-            if slot_ar and sw and sh:
-                src_ar = sw / sh
-                # CONTAIN fit: slot AR te purno sign, kono cut/stretch na, white padding
-                if abs(src_ar - slot_ar) > 0.01:
-                    if src_ar > slot_ar:
-                        cw, ch = sw, max(1, int(sw / slot_ar))
-                    else:
-                        cw, ch = max(1, int(sh * slot_ar)), sh
-                    canvas = Image.new("RGBA", (cw, ch), (255, 255, 255, 255))
-                    scale = min(cw / sw, ch / sh)
-                    nw, nh = max(1, int(sw * scale)), max(1, int(sh * scale))
-                    sg2 = sg.resize((nw, nh), Image.LANCZOS)
-                    canvas.paste(sg2, ((cw - nw) // 2, (ch - nh) // 2))
-                    sg = canvas
+            # CONTAIN fit, transparent ink only — white background/padding
+            # card-e signature-er charpashe border dekhay, tai transparent.
+            with Image.open(sign_src) as _sg_img:
+                sg = _fit_signature(_sg_img, slot_ar)
             sign_fit = _w("temp_renders", "sign_fitted.png")
             sg.save(sign_fit)
             page.replace_image(11, filename=sign_fit)
@@ -878,9 +948,9 @@ def replace_photos_and_signatures(page, imgmap, fields,
             print("Applicant sign replace error:", e)
     else:
         # Sign nei — blank white (editable) boshao, template-er soi NA
-        print("NOTE: applicant sign paini — blank editable (white) boshalam.")
+        print("NOTE: applicant sign paini — blank editable (transparent) boshalam.")
         try:
-            blank = Image.new("RGB", (272, 130), (255, 255, 255))
+            blank = Image.new("RGBA", (272, 130), (0, 0, 0, 0))
             bp = _w("temp_renders", "blank_sign.png")
             os.makedirs(os.path.dirname(bp), exist_ok=True)
             blank.save(bp)
@@ -902,7 +972,12 @@ def replace_photos_and_signatures(page, imgmap, fields,
         auth_src = _w("images", "authority_sign.png")
     if auth_src and os.path.exists(auth_src):
         try:
-            page.replace_image(13, filename=auth_src)
+            # Same border fix: ink only, transparent background.
+            with Image.open(auth_src) as _auth_img:
+                auth_fit = _signature_transparent(_auth_img)
+            auth_path = _w("temp_renders", "authority_sign_fitted.png")
+            auth_fit.save(auth_path)
+            page.replace_image(13, filename=auth_path)
         except Exception as e:
             print("Authority sign replace error:", e)
 
