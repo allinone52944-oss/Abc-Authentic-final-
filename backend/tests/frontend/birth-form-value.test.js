@@ -1,0 +1,114 @@
+'use strict';
+// Birth-final form value wiring: fill up -> Create payload.
+// Every form field (incl. nationality + vcode) must carry its DOM
+// value, with all aliases synced, so no verify-time value resurrects.
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const page = fs.readFileSync(path.join(__dirname, '../../../frontend/birth-final.html'), 'utf8');
+
+function loadForm(record) {
+  const nodes = new Map();
+  const getElementById = id => {
+    if (!nodes.has(id)) nodes.set(id, { value: '', dataset: {}, textContent: '', disabled: true });
+    return nodes.get(id);
+  };
+  const context = { S: { record }, document: { getElementById } };
+  vm.runInNewContext(
+    page.slice(page.indexOf('const recordFields=['), page.indexOf('function showWalletBalance(')),
+    context
+  );
+  return { ...context, getElementById };
+}
+
+test('filled form values all reach the create payload, aliases synced', () => {
+  const record = {
+    office1: 'Old Office', office2: 'Old Town', brn: '20000000000000001',
+    nameBn: 'পুরনো', nameEn: 'Old Name', dob: '01/01/2000', sex: 'Male',
+    registrationDate: '02/01/2000', issuanceDate: '03/01/2000',
+    fatherNameBn: 'পুরনো পিতা', fatherNameEn: 'Old Father',
+    fatherNationalityBn: 'পুরনো', fatherNationalityEn: 'Old',
+    motherNameBn: 'পুরনো মাতা', motherNameEn: 'Old Mother',
+    motherNationalityBn: 'পুরনো', motherNationalityEn: 'Old',
+    placeOfBirthBn: 'পুরনো স্থান', placeOfBirthEn: 'Old Place',
+    verificationCode: 'OLD1',
+    permanentAddressBn: 'পুরনো ঠিকানা', permanentAddressEn: 'Old Address',
+    dobWords: 'First of January  Two Thousand',
+  };
+  const form = loadForm(record);
+  form.fillRecordFields(record);
+  // User fills/edits every field in the DOM (no oninput fired).
+  const filled = {
+    office1: 'New Office', office2: 'New Town', brn: '20000000000000002',
+    nameBn: 'নতুন নাম', nameEn: 'New Name', dob: '5-6-2001', sex: 'Female',
+    regDate: '7-6-2001', issueDate: '8-6-2001',
+    fatherNameBn: 'নতুন পিতা', fatherNameEn: 'New Father',
+    fatherNatBn: 'বাংলাদেশী', fatherNatEn: 'Bangladeshi',
+    motherNameBn: 'নতুন মাতা', motherNameEn: 'New Mother',
+    motherNatBn: 'বাংলাদেশী', motherNatEn: 'Bangladeshi',
+    pobBn: 'নতুন স্থান', pobEn: 'New Place', vcode: 'NEW9',
+    permBn: 'লাইন এক\nলাইন দুই', permEn: 'Line One\nLine Two',
+  };
+  for (const [key, value] of Object.entries(filled)) form.getElementById('rec_' + key).value = value;
+  const payload = form.collectRecordFromForm();
+  for (const [key, value] of Object.entries(filled)) {
+    const expected = ['dob', 'regDate', 'issueDate'].includes(key)
+      ? value.split('-').map((p, i) => (i < 2 ? p.padStart(2, '0') : p)).join('/') : value;
+    expect(payload[key]).toBe(expected);
+  }
+  // Aliases carry the same filled value, never the verify-time one.
+  expect(payload.registrationDate).toBe('07/06/2001');
+  expect(payload.issuanceDate).toBe('08/06/2001');
+  expect(payload.fatherBn).toBe('নতুন পিতা');
+  expect(payload.motherEn).toBe('New Mother');
+  expect(payload.fatherNationalityEn).toBe('Bangladeshi');
+  expect(payload.motherNationalityBn).toBe('বাংলাদেশী');
+  expect(payload.placeOfBirthEn).toBe('New Place');
+  expect(payload.verificationCode).toBe('NEW9');
+  expect(payload.permanentAddressBn).toBe('লাইন এক\nলাইন দুই');
+  expect(payload.dobWords).toBeUndefined();
+});
+
+test('a cleared field stays cleared in every alias', () => {
+  const record = { fatherNameEn: 'Old Father', verificationCode: 'OLD1', placeOfBirthBn: 'পুরনো' };
+  const form = loadForm(record);
+  form.fillRecordFields(record);
+  form.getElementById('rec_fatherNameEn').value = '';
+  form.getElementById('rec_vcode').value = '';
+  form.getElementById('rec_pobBn').value = '';
+  const payload = form.collectRecordFromForm();
+  expect(payload.fatherNameEn).toBe('');
+  expect(payload.fatherEn).toBe('');
+  expect(payload.verificationCode).toBe('');
+  expect(payload.placeOfBirthBn).toBe('');
+});
+
+test('sex is a Male/Female dropdown carrying the payload value', () => {
+  expect(page).toContain("key==='sex'?'select'");
+  expect(page).toContain("['Male','Male (পুরুষ)']");
+  expect(page).toContain("['Female','Female (মহিলা)']");
+  expect(page).toContain("['Other','Other (অন্যান্য)']");
+  const form = loadForm({});
+  // Verify-time spellings seat on the matching option value.
+  expect(form.normalizeSexValue('MALE')).toBe('Male');
+  expect(form.normalizeSexValue('female')).toBe('Female');
+  expect(form.normalizeSexValue('পুরুষ')).toBe('Male');
+  expect(form.normalizeSexValue('নারী')).toBe('Female');
+  expect(form.normalizeSexValue('Others')).toBe('Other');
+  expect(form.normalizeSexValue('')).toBe('');
+  // An existing non-standard value is preserved, not dropped.
+  expect(form.normalizeSexValue('Hijra')).toBe('Hijra');
+  const record = { sex: 'FEMALE' };
+  const filled = loadForm(record);
+  filled.fillRecordFields(record);
+  expect(filled.getElementById('rec_sex').value).toBe('Female');
+  filled.getElementById('rec_sex').value = 'Male';
+  expect(filled.collectRecordFromForm().sex).toBe('Male');
+});
+
+test('create and pdf collect from the form before sending', () => {
+  expect(page).toContain("collectRecordFromForm();\n  busy('b3'");
+  expect(page).toContain("collectRecordFromForm();\n  busy('b4'");
+  expect(page).toContain("key==='permBn'||key==='permEn'?'textarea':'input'");
+});

@@ -360,14 +360,72 @@ const recordFields=[
   ['dob','জন্ম তারিখ'],['sex','লিঙ্গ'],
   ['regDate','নিবন্ধনের তারিখ',['registrationDate','regDate']],
   ['issueDate','ইস্যুর তারিখ',['issuanceDate','issueDate']],
-  ['fatherNameBn','পিতা (বাংলা)'],['fatherNameEn','পিতা (ইংরেজি)'],
-  ['motherNameBn','মাতা (বাংলা)'],['motherNameEn','মাতা (ইংরেজি)'],
+  ['fatherNameBn','পিতা (বাংলা)',['fatherNameBn','fatherBn']],
+  ['fatherNameEn','পিতা (ইংরেজি)',['fatherNameEn','fatherEn']],
+  ['fatherNatBn','পিতার জাতীয়তা (বাংলা)',['fatherNationalityBn','fatherNatBn']],
+  ['fatherNatEn','পিতার জাতীয়তা (ইংরেজি)',['fatherNationalityEn','fatherNatEn']],
+  ['motherNameBn','মাতা (বাংলা)',['motherNameBn','motherBn']],
+  ['motherNameEn','মাতা (ইংরেজি)',['motherNameEn','motherEn']],
+  ['motherNatBn','মাতার জাতীয়তা (বাংলা)',['motherNationalityBn','motherNatBn']],
+  ['motherNatEn','মাতার জাতীয়তা (ইংরেজি)',['motherNationalityEn','motherNatEn']],
   ['pobBn','জন্মস্থান (বাংলা)',['placeOfBirthBn','pobBn']],
   ['pobEn','জন্মস্থান (ইংরেজি)',['placeOfBirthEn','pobEn']],
-  ['vcode','ভেরিফিকেশন কোড',['verificationCode']],
-  ['permBn','স্থায়ী ঠিকানা (বাংলা)',['permBn','permanentAddressBn']],
-  ['permEn','স্থায়ী ঠিকানা (ইংরেজি)',['permEn','permanentAddressEn']]
+  ['vcode','ভেরিফিকেশন কোড',['verificationCode','vcode']],
+  ['permBn','স্থায়ী ঠিকানা (বাংলা)',['permanentAddressBn','permBn']],
+  ['permEn','স্থায়ী ঠিকানা (ইংরেজি)',['permanentAddressEn','permEn']]
 ];
+// Every alias of a form field must carry the SAME value into Create.
+// Writing only the form key left the verify-time alias in the payload,
+// so a cleared/edited field resurrected its old value server-side
+// (and vcode never reached verificationCode at all).
+const recordFieldAliases={
+  regDate:['registrationDate'],issueDate:['issuanceDate'],
+  fatherNameBn:['fatherBn'],fatherNameEn:['fatherEn'],
+  fatherNatBn:['fatherNationalityBn'],fatherNatEn:['fatherNationalityEn'],
+  motherNameBn:['motherBn'],motherNameEn:['motherEn'],
+  motherNatBn:['motherNationalityBn'],motherNatEn:['motherNationalityEn'],
+  pobBn:['placeOfBirthBn'],pobEn:['placeOfBirthEn'],
+  vcode:['verificationCode'],
+  permBn:['permanentAddressBn'],permEn:['permanentAddressEn']
+};
+const recordDateFields=new Set(['dob','regDate','issueDate']);
+// Sex is a dropdown, not free text. Values stay exactly what the
+// create payload/server already use (Male/Female/Other); verify-time
+// spellings (MALE, পুরুষ, নারী…) seat on the matching option.
+const sexOptions=[['','নির্বাচন করুন'],['Male','Male (পুরুষ)'],['Female','Female (মহিলা)'],['Other','Other (অন্যান্য)']];
+function normalizeSexValue(value){
+  const text=String(value==null?'':value).trim();
+  if(/^(male|m)\b/i.test(text)||/পুরুষ/.test(text))return 'Male';
+  if(/^(female|f)\b/i.test(text)||/নারী|মহিলা/.test(text))return 'Female';
+  if(/^others?\b/i.test(text)||/অন্যান্য/.test(text))return 'Other';
+  return text;
+}
+function normalizeRecordDate(value){
+  const text=String(value==null?'':value).trim();
+  const dashed=text.match(/^(\d{1,2})[-.](\d{1,2})[-.](\d{4})$/);
+  if(dashed)return dashed[1].padStart(2,'0')+'/'+dashed[2].padStart(2,'0')+'/'+dashed[3];
+  if(/^\d{8}$/.test(text))return text.slice(0,2)+'/'+text.slice(2,4)+'/'+text.slice(4);
+  return text;
+}
+function syncRecordField(key,value){
+  if(!S.record)return;
+  const next=recordDateFields.has(key)?normalizeRecordDate(value):key==='sex'?normalizeSexValue(value):value;
+  S.record[key]=next;
+  for(const alias of recordFieldAliases[key]||[])S.record[alias]=next;
+}
+// Create reads the DOM, not only oninput state: a value filled by
+// paste/autofill/programmatic set must still reach the payload.
+function collectRecordFromForm(){
+  if(!S.record)return null;
+  for(const [key] of recordFields){
+    const input=document.getElementById('rec_'+key);
+    if(input)syncRecordField(key,input.value);
+  }
+  // dobWords is derived from dob server-side; a stale copy from
+  // verify would print the old date in words after a dob edit.
+  delete S.record.dobWords;
+  return S.record;
+}
 const fullWidthRecordFields=new Set(['office1','office2','brn','permBn','permEn']);
 const captchaDialog=document.getElementById('w2');
 function renderRecordFields(){
@@ -378,18 +436,42 @@ function renderRecordFields(){
     const caption=document.createElement('label');
     caption.htmlFor='rec_'+key;
     caption.textContent=label;
-    const input=document.createElement('input');
+    // Permanent address is multi-line in the record; a single-line
+    // input strips its newline when the value is seated.
+    // Sex is a Male/Female dropdown (Other kept for existing records).
+    const input=document.createElement(key==='sex'?'select':key==='permBn'||key==='permEn'?'textarea':'input');
     input.id=caption.htmlFor;
-    input.type='text';
+    if(input.tagName==='SELECT'){
+      for(const [value,text] of sexOptions){
+        const option=document.createElement('option');
+        option.value=value;
+        option.textContent=text;
+        input.append(option);
+      }
+    }else if(input.tagName!=='TEXTAREA')input.type='text';
+    else input.rows=2;
     input.autocomplete='off';
-    input.oninput=()=>{if(S.record)S.record[key]=input.value;};
+    input.oninput=()=>syncRecordField(key,input.value);
+    input.onchange=()=>syncRecordField(key,input.value);
     field.append(caption,input);
     view.append(field);
   }
 }
 function fillRecordFields(record){
   for(const [key,,sources=[key]] of recordFields){
-    document.getElementById('rec_'+key).value=sources.map(source=>record[source]).find(Boolean)||'';
+    let value=sources.map(source=>record[source]).find(Boolean)||'';
+    if(key==='sex')value=normalizeSexValue(value);
+    const input=document.getElementById('rec_'+key);
+    // An existing value outside Male/Female/Other still seats and
+    // reaches Create unchanged, as its own dropdown option.
+    if(key==='sex'&&value&&input.tagName==='SELECT'&&![...input.options].some(option=>option.value===value)){
+      const option=document.createElement('option');
+      option.value=value;
+      option.textContent=value;
+      input.append(option);
+    }
+    input.value=value;
+    syncRecordField(key,value);
   }
   document.getElementById('recordFields').disabled=false;
   document.getElementById('w3').dataset.filled='true';
@@ -627,6 +709,7 @@ async function step2(){
 }
 async function step3(){
   if(!S.record||document.getElementById('b3').disabled)return;
+  collectRecordFromForm();
   busy('b3',true,'সনদ তৈরি হচ্ছে…');
   try{
     const r=await ABC.api(API+'/api/preview',{method:'POST',body:Object.assign({},S.record,{idempotency_key:S.attemptKey})});
@@ -674,6 +757,7 @@ function reportEngineJob(engineId, refNo, name, blob, fname){
 }
 async function dlPdf(){
   if(!S.record||document.getElementById('b4').disabled)return;
+  collectRecordFromForm();
   busy('b4',true,'PDF তৈরি হচ্ছে…');
   try{
     const body=Object.assign({},S.record,{idempotency_key:S.attemptKey});
@@ -690,7 +774,7 @@ async function dlPdf(){
       pdf={key,blob:await r.blob(),saved:false,saving:false};
       S.pdf=pdf;
     }
-    const filename='Certificate_'+S.brn+'.pdf';
+    const filename='Certificate_'+(S.record.brn||S.brn)+'.pdf';
     const a=document.createElement('a');
     const url=URL.createObjectURL(pdf.blob);
     a.href=url;
