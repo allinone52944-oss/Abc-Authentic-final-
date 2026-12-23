@@ -84,6 +84,29 @@ test('a cleared field stays cleared in every alias', () => {
   expect(payload.placeOfBirthBn).toBe('');
 });
 
+test('sex is a Male/Female dropdown carrying the payload value', () => {
+  expect(page).toContain("key==='sex'?'select'");
+  expect(page).toContain("['Male','Male (পুরুষ)']");
+  expect(page).toContain("['Female','Female (মহিলা)']");
+  expect(page).toContain("['Other','Other (অন্যান্য)']");
+  const form = loadForm({});
+  // Verify-time spellings seat on the matching option value.
+  expect(form.normalizeSexValue('MALE')).toBe('Male');
+  expect(form.normalizeSexValue('female')).toBe('Female');
+  expect(form.normalizeSexValue('পুরুষ')).toBe('Male');
+  expect(form.normalizeSexValue('নারী')).toBe('Female');
+  expect(form.normalizeSexValue('Others')).toBe('Other');
+  expect(form.normalizeSexValue('')).toBe('');
+  // An existing non-standard value is preserved, not dropped.
+  expect(form.normalizeSexValue('Hijra')).toBe('Hijra');
+  const record = { sex: 'FEMALE' };
+  const filled = loadForm(record);
+  filled.fillRecordFields(record);
+  expect(filled.getElementById('rec_sex').value).toBe('Female');
+  filled.getElementById('rec_sex').value = 'Male';
+  expect(filled.collectRecordFromForm().sex).toBe('Male');
+});
+
 test('create and pdf collect from the form before sending', () => {
   expect(page).toContain("collectRecordFromForm();\n  busy('b3'");
   expect(page).toContain("collectRecordFromForm();\n  busy('b4'");

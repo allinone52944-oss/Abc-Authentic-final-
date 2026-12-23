@@ -389,6 +389,17 @@ const recordFieldAliases={
   permBn:['permanentAddressBn'],permEn:['permanentAddressEn']
 };
 const recordDateFields=new Set(['dob','regDate','issueDate']);
+// Sex is a dropdown, not free text. Values stay exactly what the
+// create payload/server already use (Male/Female/Other); verify-time
+// spellings (MALE, পুরুষ, নারী…) seat on the matching option.
+const sexOptions=[['','নির্বাচন করুন'],['Male','Male (পুরুষ)'],['Female','Female (মহিলা)'],['Other','Other (অন্যান্য)']];
+function normalizeSexValue(value){
+  const text=String(value==null?'':value).trim();
+  if(/^(male|m)\b/i.test(text)||/পুরুষ/.test(text))return 'Male';
+  if(/^(female|f)\b/i.test(text)||/নারী|মহিলা/.test(text))return 'Female';
+  if(/^others?\b/i.test(text)||/অন্যান্য/.test(text))return 'Other';
+  return text;
+}
 function normalizeRecordDate(value){
   const text=String(value==null?'':value).trim();
   const dashed=text.match(/^(\d{1,2})[-.](\d{1,2})[-.](\d{4})$/);
@@ -398,7 +409,7 @@ function normalizeRecordDate(value){
 }
 function syncRecordField(key,value){
   if(!S.record)return;
-  const next=recordDateFields.has(key)?normalizeRecordDate(value):value;
+  const next=recordDateFields.has(key)?normalizeRecordDate(value):key==='sex'?normalizeSexValue(value):value;
   S.record[key]=next;
   for(const alias of recordFieldAliases[key]||[])S.record[alias]=next;
 }
@@ -427,20 +438,39 @@ function renderRecordFields(){
     caption.textContent=label;
     // Permanent address is multi-line in the record; a single-line
     // input strips its newline when the value is seated.
-    const input=document.createElement(key==='permBn'||key==='permEn'?'textarea':'input');
+    // Sex is a Male/Female dropdown (Other kept for existing records).
+    const input=document.createElement(key==='sex'?'select':key==='permBn'||key==='permEn'?'textarea':'input');
     input.id=caption.htmlFor;
-    if(input.tagName!=='TEXTAREA')input.type='text';
+    if(input.tagName==='SELECT'){
+      for(const [value,text] of sexOptions){
+        const option=document.createElement('option');
+        option.value=value;
+        option.textContent=text;
+        input.append(option);
+      }
+    }else if(input.tagName!=='TEXTAREA')input.type='text';
     else input.rows=2;
     input.autocomplete='off';
     input.oninput=()=>syncRecordField(key,input.value);
+    input.onchange=()=>syncRecordField(key,input.value);
     field.append(caption,input);
     view.append(field);
   }
 }
 function fillRecordFields(record){
   for(const [key,,sources=[key]] of recordFields){
-    const value=sources.map(source=>record[source]).find(Boolean)||'';
-    document.getElementById('rec_'+key).value=value;
+    let value=sources.map(source=>record[source]).find(Boolean)||'';
+    if(key==='sex')value=normalizeSexValue(value);
+    const input=document.getElementById('rec_'+key);
+    // An existing value outside Male/Female/Other still seats and
+    // reaches Create unchanged, as its own dropdown option.
+    if(key==='sex'&&value&&input.tagName==='SELECT'&&![...input.options].some(option=>option.value===value)){
+      const option=document.createElement('option');
+      option.value=value;
+      option.textContent=value;
+      input.append(option);
+    }
+    input.value=value;
     syncRecordField(key,value);
   }
   document.getElementById('recordFields').disabled=false;
