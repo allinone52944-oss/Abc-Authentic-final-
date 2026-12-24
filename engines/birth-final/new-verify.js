@@ -164,4 +164,103 @@ function extractPdfTextJs(buf) {
   return lines.join('\n');
 }
 
-module.exports = { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs };
+/* Structure diag (counts only, never values): why extraction got
+   zero text live (2026-12-24, pdfBytes=115178 textLen=0). Tells
+   image-only vs CID-font vs object-stream apart in one journal line. */
+function pdfStructureDiag(buf) {
+  const zlib = require('zlib');
+  const raw = Buffer.isBuffer(buf) ? buf : Buffer.from(buf || '');
+  const latin = raw.toString('latin1');
+  let streams = 0, inflated = 0, tj = 0, images = 0;
+  const filters = {};
+  let idx = 0;
+  while (true) {
+    const a = latin.indexOf('stream', idx); if (a < 0) break;
+    if (latin.slice(a - 3, a) === 'end') { idx = a + 6; continue; }
+    let start = a + 6;
+    if (raw[start] === 13) start++;
+    if (raw[start] === 10) start++;
+    const b = latin.indexOf('endstream', start); if (b < 0) break;
+    streams++;
+    const dict = latin.slice(Math.max(0, a - 600), a);
+    const fm = dict.match(/\/Filter\s*(?:\[\s*)?\/([A-Za-z0-9]+)/);
+    if (fm) filters[fm[1]] = (filters[fm[1]] || 0) + 1;
+    if (/\/Subtype\s*\/Image/.test(dict)) images++;
+    try {
+      const out = zlib.inflateSync(raw.slice(start, b)).toString('latin1');
+      inflated++;
+      tj += (out.match(/\b(Tj|TJ)\b/g) || []).length;
+    } catch (_) { /* image/font file streams do not inflate as text */ }
+    idx = b + 9;
+  }
+  const count = (re) => (latin.match(re) || []).length;
+  return {
+    streams, inflated, tj, images,
+    objStm: count(/\/ObjStm/g),
+    type0: count(/\/Subtype\s*\/Type0/g),
+    cidFont: count(/\/Subtype\s*\/CIDFontType[02]/g),
+    trueType: count(/\/Subtype\s*\/TrueType/g),
+    type1: count(/\/Subtype\s*\/Type1/g),
+    type3: count(/\/Subtype\s*\/Type3/g),
+    toUnicode: count(/\/ToUnicode/g),
+    encrypted: /\/Encrypt\b/.test(latin) ? 1 : 0,
+    filters: Object.entries(filters).map(([k, v]) => k + ':' + v).join(',') || '-',
+  };
+}
+
+let _pdfjs;
+async function loadPdfjs() {
+  if (_pdfjs !== undefined) return _pdfjs;
+  try {
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    try {
+      pdfjs.GlobalWorkerOptions.workerSrc =
+        require('url').pathToFileURL(require.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs')).href;
+    } catch (_) {}
+    _pdfjs = pdfjs;
+  } catch (_) { _pdfjs = null; }
+  return _pdfjs;
+}
+
+/* Primary extraction: pdf.js handles object streams, CID fonts,
+   ToUnicode maps and Form XObjects the hand-rolled JS path cannot.
+   Items emitted row-wise (y desc, x asc), one per line, so the
+   bilingual table reads label -> English -> Bangla for the mapper. */
+async function extractPdfTextPdfjs(buf) {
+  const pdfjs = await loadPdfjs();
+  if (!pdfjs) return '';
+  let doc;
+  try {
+    doc = await pdfjs.getDocument({
+      data: new Uint8Array(buf), disableFontFace: true, useSystemFonts: false,
+      standardFontDataUrl: (() => { try { return require('path').dirname(require.resolve('pdfjs-dist/package.json')) + '/standard_fonts/'; } catch (_) { return undefined; } })(),
+    }).promise;
+    const lines = [];
+    for (let p = 1; p <= Math.min(doc.numPages, 4); p++) {
+      const page = await doc.getPage(p);
+      const tc = await page.getTextContent();
+      const items = tc.items
+        .filter(i => i.str && i.str.trim())
+        .map(i => ({ s: i.str.trim(), x: i.transform[4], y: i.transform[5] }))
+        .sort((a, b) => (Math.abs(b.y - a.y) > 3 ? b.y - a.y : a.x - b.x));
+      for (const i of items) lines.push(i.s);
+    }
+    return lines.join('\n');
+  } catch (_) { return ''; }
+  finally { try { if (doc) await doc.destroy(); } catch (_) {} }
+}
+
+/* Last resort for image-only reports: OCR a rendered page image
+   (server renders via its existing Chrome). English+Bangla.
+   Guarded: missing dep returns ''. Canvas rendering is NOT used:
+   @napi-rs/canvas segfaulted in testing — never crash the engine. */
+async function ocrFromPng(pngBuf) {
+  let Tesseract;
+  try { Tesseract = require('tesseract.js'); } catch (_) { return ''; }
+  try {
+    const { data } = await Tesseract.recognize(pngBuf, 'eng+ben');
+    return (data && data.text) || '';
+  } catch (_) { return ''; }
+}
+
+module.exports = { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, pdfStructureDiag };

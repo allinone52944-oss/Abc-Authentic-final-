@@ -3,7 +3,7 @@
    Run: node --test engines/birth-final/tests/new-verify.test.js */
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
-const { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs } = require('../new-verify');
+const { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, pdfStructureDiag } = require('../new-verify');
 
 describe('buildVerificationBody', () => {
   it('new-design fields, date normalized', () => {
@@ -100,5 +100,45 @@ describe('engine child lifecycle (orphan/diag fix)', () => {
   it('backend shutdown stops birth engine child', () => {
     assert.ok(srv.includes('let bdrisEngine = null;'));
     assert.ok(srv.includes('bdrisEngine.stop()'));
+  });
+});
+
+describe('pdf extraction robustness (textLen=0 live diag)', () => {
+  const zlib = require('zlib');
+  function synthPdf(content, dictExtra) {
+    const stream = zlib.deflateSync(Buffer.from(content));
+    return Buffer.concat([
+      Buffer.from('%PDF-1.5\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n' +
+        '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n' +
+        '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n' +
+        '5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n' +
+        '4 0 obj<</Length ' + stream.length + '/Filter/FlateDecode' + (dictExtra || '') + '>>stream\n'),
+      stream, Buffer.from('\nendstream endobj\n%%EOF')]);
+  }
+  it('diag counts streams/tj/fonts/images, no values', () => {
+    const pdf = synthPdf('BT /F1 12 Tf (Name) Tj (Test Child) Tj ET');
+    const dg = pdfStructureDiag(pdf);
+    assert.strictEqual(dg.streams, 1);
+    assert.strictEqual(dg.inflated, 1);
+    assert.strictEqual(dg.tj, 2);
+    assert.strictEqual(dg.type1, 1);
+    assert.strictEqual(dg.images, 0);
+    assert.ok(dg.filters.includes('FlateDecode'));
+    assert.ok(!JSON.stringify(dg).includes('Test Child'));
+  });
+  it('image-only shape: tj=0 images>=1 in diag', () => {
+    const pdf = Buffer.from('%PDF-1.5\n1 0 obj<</Subtype/Image/Width 10/Height 10/Filter/DCTDecode/Length 4>>stream\nxxxx\nendstream endobj %%EOF');
+    const dg = pdfStructureDiag(pdf);
+    assert.strictEqual(dg.tj, 0);
+    assert.strictEqual(dg.images, 1);
+  });
+  it('pdfjs extracts row-wise text when dep present', async (t) => {
+    try { require.resolve('pdfjs-dist/package.json'); } catch (_) { t.skip('pdfjs-dist not installed'); return; }
+    // Synthetic object-stream PDF (pdf-lib useObjectStreams): the
+    // shape the hand-rolled JS extractor garbles/misses.
+    const pdf = Buffer.from('JVBERi0xLjcKJYGBgYEKCjYgMCBvYmoKPDwKL0ZpbHRlciAvRmxhdGVEZWNvZGUKL0xlbmd0aCAxNjEKPj4Kc3RyZWFtCnicjZC9CsJQDIX3PEVmQcxN83dBHLQFBxfhvoBIFUWHivj8VsVFLJSsh+87OR0sCxC+7naE2bq9PNr7ab+bOuWQII+MibEcgAXLBtI7mlAJnQjLFeZillwsTJ3ZvWKSxpLVpgssZygTaApsoRsyZRe2YLX4a2IaUJGoNeMUPYOCNIcNPWP+MWjVs2NscSWxzOSDxb9YqftFVj+LPAHW+FOQCmVuZHN0cmVhbQplbmRvYmoKCjcgMCBvYmoKPDwKL0ZpbHRlciAvRmxhdGVEZWNvZGUKL1R5cGUgL09ialN0bQovTiA1Ci9GaXJzdCAyNgovTGVuZ3RoIDM5Mwo+PgpzdHJlYW0KeJzVUk1rGzEQvetXzLE9FM3K+gzG4NjeFkpoSAIpLT1sdoXZEqSyK4f033dm14kJaei5iEGaeW+kGc2rAEGB1rAA50GDWSgw4IKB5VLIm9+/IsjLZh9HIT/33QjfiYNwBT+E3ORDKlCJ1UqcuJumNPd5L+YkqJj8xLgccndo4wDLelfXiA4RrSaziGpL+4YskCnyCVOezmROH41iboG4WBNWz2bdnMP4xDXH/B3txLXM2c5c7Wf/+V1+azffof5VT1gJeZG7bVMivNueKVS2UkpXFk0Vvr2n7xhiU/L/29xUf5/Tmx2+mDOPl4c8RNbANGV5Fcd8GFoaO/PqTAgfPsX7h1j6tvngMHiq0/lAGptSTlhwWlmvjPWvMf4vjyZ4+7c8g9oGhe6IUZny65e7n7Gdnmd391g+Xhfuaw5w7CJ2fXOeH0nRSMuQ4r1WrOt1Srmw0ieNp0IdsmePun/xDdykkNeHuzK5HKyEPG/GOLV/qpOKSG3u+rQHedundRr7pwDf+AfeYdtqCmVuZHN0cmVhbQplbmRvYmoKCjggMCBvYmoKPDwKL1NpemUgOQovUm9vdCAyIDAgUgovSW5mbyAzIDAgUgovRmlsdGVyIC9GbGF0ZURlY29kZQovVHlwZSAvWFJlZgovTGVuZ3RoIDQxCi9XIFsgMSAyIDIgXQovSW5kZXggWyAwIDkgXQo+PgpzdHJlYW0KeJwVxLERACAMA7G3wx0t+2/ICjQJViGg22xISk6Vljgg3s8XBmQtBC4KZW5kc3RyZWFtCmVuZG9iagoKc3RhcnR4cmVmCjc0NQolJUVPRg==', 'base64');
+    const text = await extractPdfTextPdfjs(pdf);
+    assert.ok(text.includes("Father's Name"), text);
+    assert.ok(text.includes('Father En'), text);
   });
 });
