@@ -110,8 +110,11 @@
   }
   .ok.on { display: block; }
 
-  .row2 { display: flex; gap: 12px; }
-  .row2 .btn, .row2 .btn-secondary { flex: 1; }
+  .nid-download-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-top:12px; }
+  .nid-download-actions[hidden] { display:none; }
+  @media (max-width: 600px) {
+    .nid-download-actions > a { width:100%; text-align:center; }
+  }
 
   .drop {
     border: 2px dashed #93c5fd;
@@ -244,19 +247,10 @@
     font-family: inherit;
   }
   #fieldForm textarea { min-height: 70px; }
-  #cardFrame {
-    width: 100%;
-    height: 62vh;
-    border: 1px solid #cbd5e1;
-    border-radius: 12px;
-    background: #ffffff;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.05);
-  }
-
   @media (max-width: 768px) {
     #fieldForm { grid-template-columns: 1fr; }
   }
-  body.engine-form-page.page-nid-replica .main:has(#w3.on,#w4.on) .topbar { display:flex !important; }
+  body.engine-form-page.page-nid-replica .main:has(#w3.on) .topbar { display:flex !important; }
   body.engine-form-page.page-nid-replica .wiz .form-card {
     max-width:none !important; padding:clamp(14px,2vw,22px); border:1px solid #dce8e1;
     border-radius:16px; background:#fff;
@@ -274,7 +268,7 @@
   .nid-upload-current[hidden] { display:none; }
   .nid-upload-current > div { display:grid; min-width:0; flex:1 1 170px; overflow-wrap:anywhere; }
   .nid-upload-current span { color:#416458; font-size:13px; }
-  body.engine-form-page.page-nid-replica :is(#w2,#w3,#w4) h3 {
+  body.engine-form-page.page-nid-replica #w3 h3 {
     font-size:20px !important; text-align:left; margin-bottom:12px !important;
   }
   #nidMessages { scroll-margin-top:12px; }
@@ -361,20 +355,10 @@
         <div id="fieldForm"></div>
         <div style="height:18px;"></div>
         <button class="btn btn-primary" id="b3" onclick="doBuild()" style="width:100%;">নিশ্চিত করে তৈরি করুন →</button>
-      </div>
-    </div>
-
-    <!-- STEP 3: CARD -->
-    <div class="wiz" id="w4">
-      <div class="form-card">
-        <h3 style="color:var(--success); font-size:17px; font-weight:700; margin-bottom:12px;">আপনার কার্ড প্রস্তুত</h3>
-        <iframe id="cardFrame" title="NID card preview"></iframe>
-        <div style="height:16px;"></div>
-        <div class="row2">
-          <button class="btn btn-secondary" onclick="go(3)">← তথ্য পরিবর্তন</button>
-          <a class="btn btn-primary" id="b4" download>📥 PDF ডাউনলোড করুন</a>
+        <div class="nid-download-actions" id="nidDownloadActions" hidden>
+          <a class="btn btn-secondary" id="nidDownload" download>শেষ PDF আবার নামান</a>
+          <a class="nid-another" href="/nid-replica.html">আরেকটি কার্ড তৈরি করুন</a>
         </div>
-        <a class="nid-another" href="/nid-replica.html">আরেকটি কার্ড তৈরি করুন</a>
       </div>
     </div>
   </div>
@@ -399,7 +383,7 @@ const API='/nid-engine';
 // there is no global bn() — admin.js is IIFE-wrapped).
 const BN = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
 const bn = (v) => String(v == null ? '' : v).replace(/[0-9]/g, (d) => BN[Number(d)]);
-let S={jobId:null,fields:{},photo:null,sign:null,pdfBlob:null};
+let S={jobId:null,fields:{},photo:null,sign:null,pdfUrl:null};
 // Core-data gate (backend adapter-এর নিয়মের mirror): কার্ডের জন্য নাম,
 // আইডি নম্বর ও জন্মতারিখ — তিনটাই লাগে। build-এর আগেই খালি ফর্ম
 // আটকায়, যাতে চার্জের ধাপ পর্যন্ত না যায়। "প্রদানের তারিখ:" আজকের
@@ -576,6 +560,12 @@ async function doExtract(){
     const j=await r.json();
     if(!r.ok||!j.ok)throw new Error(j.message||(j.error==='NO_CORE_DATA'?NO_CORE_DATA_MSG:j.error==='PDF_TOO_LARGE'?'ফাইল অনেক বড়।':j.error==='NOT_A_PDF'?'শুধু PDF দিন।':'তথ্য বের করা যায়নি। আবার চেষ্টা করুন।'));
     S.jobId=j.jobId;
+    if(S.pdfUrl){
+      URL.revokeObjectURL(S.pdfUrl);
+      S.pdfUrl=null;
+      document.getElementById('nidDownload').removeAttribute('href');
+      document.getElementById('nidDownloadActions').hidden=true;
+    }
     document.getElementById('sourceName').textContent = f.name;
     S.fields=j.fields||{};
     S.photo = null;
@@ -625,7 +615,9 @@ async function updateBalance(){
 async function doBuild(){
   // Core-data gate (frontend): খালি/অসম্পূর্ণ ফর্ম build-এ পাঠিও না —
   // backend-ও একই নিয়মে আটকাবে, এটা শুধু আগেভাগে জানায়।
-  if(!hasCoreData(collectFields())){showErr(NO_CORE_DATA_MSG);return;}
+  if(document.getElementById('b3').disabled)return;
+  const fields=collectFields();
+  if(!hasCoreData(fields)){showErr(NO_CORE_DATA_MSG);return;}
   busy('b3',true,'কার্ড তৈরি হচ্ছে…');
   try{
     const imgs = [];
@@ -638,7 +630,7 @@ async function doBuild(){
       retryNetwork:false,
       body:{
         jobId:S.jobId,
-        fields:collectFields(),
+        fields,
         images:imgs
       }
     });
@@ -652,21 +644,26 @@ async function doBuild(){
       }
       throw new Error(j.message || (j.error==='JOB_NOT_FOUND'?'সেশন শেষ — আবার আপলোড করুন।':'কার্ড তৈরি ব্যর্থ।'));
     }
-    S.pdfBlob=await r.blob();
+    if(!(r.headers.get('Content-Type')||'').includes('application/pdf'))throw new Error('PDF পাওয়া যায়নি।');
+    const pdf=await r.blob();
+    if(!pdf.size)throw new Error('PDF পাওয়া যায়নি।');
     const disposition = r.headers.get('Content-Disposition') || '';
     const name = /filename="([0-9]+\.pdf)"/i.exec(disposition);
-    S.downloadName = name ? name[1] : 'nid-card.pdf';
-    if(S.pdfUrl){ try{ URL.revokeObjectURL(S.pdfUrl); }catch(_){} }
-    S.pdfUrl=URL.createObjectURL(S.pdfBlob);
-    document.getElementById('cardFrame').src = S.pdfUrl + '#toolbar=0&navpanes=0';
-    const downloadLink = document.getElementById('b4');
-    downloadLink.href = S.pdfUrl;
-    downloadLink.download = S.downloadName;
-    go(4);showOk('কার্ড প্রস্তুত হয়েছে ✓');
-    globalThis.ServiceSuccess?.show(document.getElementById('w4'), { action:'ফাইল দেখুন' });
+    const pdfUrl=URL.createObjectURL(pdf);
+    if(S.pdfUrl)URL.revokeObjectURL(S.pdfUrl);
+    S.pdfUrl=pdfUrl;
+    const downloadLink=document.getElementById('nidDownload');
+    downloadLink.href=pdfUrl;
+    downloadLink.download=name?name[1]:'nid-card.pdf';
+    document.getElementById('nidDownloadActions').hidden=false;
+    downloadLink.click();
+    showOk('PDF তৈরি হয়েছে। ডাউনলোড শুরু হয়েছে।');
+    globalThis.ServiceSuccess?.show(null,{message:'আপনার PDF তৈরি হয়েছে। ডাউনলোড শুরু হয়েছে।'});
     updateBalance();
-  }catch(e){showErr(e.message||'কার্ড তৈরি ব্যর্থ।');}
-  busy('b3',false);
+  }catch(e){
+    showErr(e.message||'কার্ড তৈরি ব্যর্থ।');
+    document.getElementById('nidMessages').scrollIntoView({block:'start',behavior:'instant'});
+  }finally{busy('b3',false);}
 }
 function setupDropZone(){
   const dz = document.getElementById('dropZone');
