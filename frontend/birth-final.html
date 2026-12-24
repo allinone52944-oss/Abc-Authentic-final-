@@ -55,13 +55,21 @@
   .page-birth-final.service-workspace .main { padding: 0; }
   .page-birth-final.service-workspace .main.directory-service-paused { padding: 16px; }
   .page-birth-final .main > .app-shell { padding: 16px clamp(14px, 2vw, 22px) 92px; }
-  .birth-page-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 2px 12px; }
-  .birth-page-header h1 { color: var(--layout-ink, #19372d); font-size: clamp(21px, 3vw, 26px); line-height: 1.25; margin: 0; }
-  .birth-wallet-link {
-    display: inline-flex; align-items: center; min-height: 44px; max-width: 100%;
-    color: var(--layout-emerald, #086749); font-size: 14px; font-weight: 700; text-underline-offset: 3px;
+  .birth-page-header {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px 18px;
+    padding: clamp(18px, 3vw, 30px); border: 1px solid #2b6954; border-radius: 22px;
+    background: radial-gradient(ellipse at top right, #28674f, transparent 70%), #103e30;
+    box-shadow: 0 10px 26px rgba(16, 62, 48, .14);
   }
-  .birth-service-links { margin: 1px 0 8px; }
+  .birth-page-header h1 { color: #fff; font-size: clamp(24px, 4vw, 34px); line-height: 1.22; margin: 0; }
+  .birth-wallet-link {
+    display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; padding: 8px 14px;
+    border: 1px solid #739183; border-radius: 12px; background: #285645; color: #fff4cf;
+    font-size: 14px; font-weight: 700; text-decoration: none;
+  }
+  .birth-wallet-link:hover { color: #fff; background: #356653; }
+  .birth-wallet-link:focus-visible { outline: 2px solid #f2d48a; outline-offset: 3px; }
+  .birth-service-links { margin: 6px 0 10px; }
   .birth-service-links .directory-service-entry { margin: 0; }
   .birth-service-links > a, .birth-service-links nav a { font-size: 14px; }
   .birth-service-links > a {
@@ -73,12 +81,20 @@
     background: #fff; border: 1px solid var(--layout-line, #dce7e0); border-radius: 18px;
     box-shadow: 0 6px 20px rgba(12, 61, 44, .05);
   }
-  .birth-heading { display: flex; align-items: center; gap: 11px; color: var(--layout-ink, #19372d); font-size: 20px; line-height: 1.3; margin: 0 0 18px; }
+  .birth-heading {
+    color: var(--layout-ink, #19372d); font-size: 21px; line-height: 1.3;
+    margin: 0 0 18px; padding-inline-start: 11px; border-inline-start: 3px solid #ba9340;
+  }
   .page-birth-final .birth-panel .field { margin-bottom: 14px; }
-  .birth-panel.birth-identity { padding: clamp(15px, 2vw, 20px); }
-  .birth-identity-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; }
-  .birth-fee { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 8px; color: #496357; font-size: 13px; }
-  #priceText { color: #6f4912; font-size: 14px; font-weight: 700; }
+  .birth-identity-footer {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px;
+    margin-top: 4px; padding-top: 14px; border-top: 1px solid #e3ece6;
+  }
+  .birth-fee { display: grid; gap: 2px; color: #496357; font-size: 13px; }
+  #priceText { color: #6f4912; font-size: 15px; font-weight: 700; }
+  .page-birth-final .birth-panel .field :is(input,select,textarea) { background: #fafcfb; }
+  .page-birth-final .birth-panel .field :is(input,select,textarea):focus { background: #fff; }
+  .page-birth-final .birth-panel .field input:read-only { background: #eef4f0; }
   .birth-panel input:read-only, .page-birth-final #recView input:disabled { background: #f3f6f4; color: var(--layout-ink, #19372d); opacity: 1; }
   .birth-identity-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 18px; }
   .birth-data-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -167,13 +183,18 @@
   .birth-record-fields { border: 0; min-inline-size: 0; margin: 0; padding: 0; }
   .birth-record-note { color: #416458; font-size: 14px; margin: -5px 0 15px; }
   .birth-record[data-filled="true"] { border-color: #a2c8b5; }
-  .birth-record-footer { display: flex; justify-content: flex-end; padding-top: 18px; }
+  .birth-record-footer {
+    display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px;
+    margin-top: 20px; padding-top: 16px; border-top: 1px solid #e3ece6;
+  }
   .page-birth-final .birth-record-footer .btn { width: auto; min-width: 180px; }
   @media (max-width: 600px) {
     .page-birth-final .main > .app-shell { padding-top: 14px; }
     .birth-identity-fields { grid-template-columns: minmax(0,1fr); }
     .birth-data-actions { flex-direction: column; align-items: stretch; width: 100%; }
     .page-birth-final .birth-data-actions .birth-verify-button { width: 100%; min-width: 0; }
+    .birth-page-header { border-radius: 17px; }
+    .birth-record-footer { flex-direction: column; }
     .page-birth-final .birth-record-footer .btn { width: 100%; min-width: 0; }
     .birth-dialog {
       --dialog-offset: translateY(48px);
@@ -221,6 +242,12 @@
   .manual-banner.on { display:block; }
   .mode-switch { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
   .mode-switch button { flex:1 1 160px; min-height:46px; }
+  .page-birth-final .birth-panel #modeSwitch { margin-top: 14px; }
+  .page-birth-final #bManualMode { flex: 0 1 auto; background: #fff; text-align: start; }
+  .page-birth-final #bManualMode:hover { background: #edf5f0; }
+  @media (max-width: 600px) {
+    .page-birth-final #bManualMode { flex: 1; text-align: center; }
+  }
   @media (prefers-reduced-motion: reduce) {
     .robot-card,.robot-box,.robot-box path,.birth-dialog { transition:none !important; animation:none !important; }
     .robot-spin { animation:none !important; }
@@ -269,7 +296,8 @@
       <a href="/services.html?type=auto">← সেবার তালিকা</a>
     </div>
     <div class="wiz on" id="birthEntry">
-      <section class="birth-panel birth-identity" id="w1" aria-label="নিবন্ধনের তথ্য">
+      <section class="birth-panel birth-identity" id="w1" aria-labelledby="identityHeading">
+        <h2 class="birth-heading" id="identityHeading">নিবন্ধনের তথ্য</h2>
         <div class="birth-identity-fields">
           <div class="field">
             <label for="brn">জন্ম নিবন্ধন নম্বর (১৭ সংখ্যা)</label>
@@ -298,10 +326,10 @@
             <button type="button" class="btn-secondary" id="bEditIdentity" onclick="editIdentity()" hidden>নম্বর বা তারিখ বদলান</button>
           </div>
         </div>
+        <div class="mode-switch" id="modeSwitch">
+          <button type="button" class="btn-secondary" id="bManualMode" onclick="enterManual()">হাতে তথ্য পূরণ করুন</button>
+        </div>
       </section>
-      <div class="mode-switch" id="modeSwitch">
-        <button type="button" class="btn-secondary" id="bManualMode" onclick="enterManual()">Manual mode — হাতে পূরণ করে তৈরি</button>
-      </div>
       <div class="birth-notice" id="birthEntryNotice">
         <div id="birthMessages">
           <div class="err" id="err" role="alert"></div>
@@ -310,7 +338,7 @@
         </div>
       </div>
       <section class="birth-panel birth-record" id="w3" aria-labelledby="recordHeading">
-        <h3 class="birth-heading" id="recordHeading">সনদের তথ্য</h3>
+        <h2 class="birth-heading" id="recordHeading">সনদের তথ্য</h2>
         <div class="manual-banner" id="manualBanner"><strong>Manual mode</strong> — হাতে পূরণ করা তথ্যে তৈরি হবে, <strong>BDRIS যাচাই হবে না</strong>।</div>
         <p class="birth-record-note" id="recordNote">সব ঘর পূরণ করে “সনদ তৈরি করুন” চাপুন — যাচাই শেষ হলেই সনদ তৈরি হবে।</p>
         <fieldset id="recordFields" class="birth-record-fields" aria-label="সনদের তথ্য">
@@ -318,8 +346,8 @@
         </fieldset>
         <div class="birth-record-footer">
           <button type="button" class="btn-secondary" id="bExitManual" onclick="exitManual()" hidden>← Auto যাচাইয়ে ফিরুন</button>
-          <button type="button" class="btn" id="bManualCreate" onclick="manualCreate()" hidden>Manual তৈরি করুন →</button>
-          <button type="button" class="btn" id="b3" onclick="step3()">সনদ তৈরি করুন →</button>
+          <button type="button" class="btn birth-verify-button" id="bManualCreate" onclick="manualCreate()" hidden>Manual তৈরি করুন →</button>
+          <button type="button" class="btn birth-verify-button" id="b3" onclick="step3()">সনদ তৈরি করুন →</button>
         </div>
       </section>
     </div>
