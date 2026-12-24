@@ -73,16 +73,25 @@ function mapReportText(text, entry) {
     recordType: 'birth',
   };
   const lines = String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  const labelAt = lines.map(line => {
+  const inline = lines.map(line => {
     for (const [key, en, bn] of REPORT_LABELS) {
-      if (en.test(line) || bn.test(line)) return key;
+      const m = line.match(new RegExp('^(?:' + en.source.slice(1, -1) + '|' + bn.source.slice(1, -1) + ')\\s*[:：-]?\\s+(.+)$', 'i'));
+      if (m) return { key, value: m[1].trim() };
+    }
+    return null;
+  });
+  const labelAt = lines.map((line, idx) => {
+    if (inline[idx]) return inline[idx].key;
+    const bare = line.replace(/[:：]\s*$/, '');
+    for (const [key, en, bn] of REPORT_LABELS) {
+      if (en.test(bare) || bn.test(bare)) return key;
     }
     return null;
   });
   for (let i = 0; i < lines.length; i++) {
     const key = labelAt[i];
     if (!key) continue;
-    const values = [];
+    const values = inline[i] ? [inline[i].value] : [];
     for (let j = i + 1; j < lines.length && !labelAt[j] && values.length < 4; j++) {
       if (/^information \(/i.test(lines[j]) || /^nb:/i.test(lines[j])) continue;
       values.push(lines[j]);
@@ -101,4 +110,58 @@ function mapReportText(text, entry) {
   return data;
 }
 
-module.exports = { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText };
+/* Pure-JS PDF text fallback (no PyMuPDF dependency): inflate
+   streams, read Tj/TJ strings, decode hex via ToUnicode bfchar. */
+function extractPdfTextJs(buf) {
+  const zlib = require('zlib');
+  const raw = Buffer.isBuffer(buf) ? buf : Buffer.from(buf || '');
+  const streams = [];
+  let idx = 0;
+  while (true) {
+    const a = raw.indexOf('stream', idx); if (a < 0) break;
+    let start = a + 6;
+    if (raw[start] === 13) start++;
+    if (raw[start] === 10) start++;
+    const b = raw.indexOf('endstream', start); if (b < 0) break;
+    const chunk = raw.slice(start, b);
+    try { streams.push(zlib.inflateSync(chunk).toString('latin1')); }
+    catch (_) { streams.push(chunk.toString('latin1')); }
+    idx = b + 9;
+  }
+  const cmap = {};
+  for (const st of streams) {
+    for (const m of st.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
+      if (m[1].length <= 4 && m[2].length >= 4) {
+        try { cmap[m[1].toUpperCase().padStart(4, '0')] = Buffer.from(m[2], 'hex').toString('utf16le').split('').map((c, i, arr) => i % 2 ? '' : String.fromCharCode((arr[i].charCodeAt(0) << 8) | (arr[i + 1] ? arr[i + 1].charCodeAt(0) : 0))).join(''); } catch (_) {}
+      }
+    }
+  }
+  const decodeHex = (hex) => {
+    let out = '';
+    for (let i = 0; i + 4 <= hex.length; i += 4) {
+      const code = hex.slice(i, i + 4).toUpperCase();
+      out += cmap[code] || String.fromCharCode(parseInt(code, 16));
+    }
+    if (hex.length % 4 === 2) out += String.fromCharCode(parseInt(hex.slice(-2), 16));
+    return out;
+  };
+  const unesc = (t) => t.replace(/\\([nrtbf()\\])/g, (m, c) => ({ n: '\n', r: '', t: ' ', b: '', f: '', '(': '(', ')': ')', '\\': '\\' }[c]));
+  const lines = [];
+  for (const st of streams) {
+    if (!/(Tj|TJ|BT)/.test(st)) continue;
+    for (const m of st.matchAll(/\((?:\\.|[^\\()])*\)\s*(?:Tj|'|")|<([0-9A-Fa-f\s]+)>\s*(?:Tj|'|")|\[((?:[^\]]|\](?!\s*TJ))*)\]\s*TJ/g)) {
+      let text = '';
+      if (m[1]) text = decodeHex(m[1].replace(/\s/g, ''));
+      else if (m[2] !== undefined) {
+        for (const part of m[2].matchAll(/\((?:\\.|[^\\()])*\)|<([0-9A-Fa-f\s]+)>/g)) {
+          text += part[1] ? decodeHex(part[1].replace(/\s/g, '')) : unesc(part[0].slice(1, -1));
+        }
+      } else text = unesc(m[0].slice(1, m[0].lastIndexOf(')')));
+      text = text.trim();
+      if (text) lines.push(text);
+    }
+  }
+  return lines.join('\n');
+}
+
+module.exports = { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs };

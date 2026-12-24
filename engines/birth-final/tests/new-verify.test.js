@@ -3,13 +3,13 @@
    Run: node --test engines/birth-final/tests/new-verify.test.js */
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
-const { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText } = require('../new-verify');
+const { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs } = require('../new-verify');
 
 describe('buildVerificationBody', () => {
   it('new-design fields, date normalized', () => {
     assert.deepStrictEqual(
-      buildVerificationBody({ brn: '20221517411127629', dob: '02-10-2022', nameEn: 'Mohammad Ayan', mobileNo: '01829456033', altcha: 'PAYLOAD' }),
-      { recordType: 'BIRTH', accountType: 'BANGLADESH', accountNo: '20221517411127629', date: '2022-10-02', nameEn: 'Mohammad Ayan', mobileNo: '01829456033', altcha: 'PAYLOAD' });
+      buildVerificationBody({ brn: '20001112223334445', dob: '02-10-2022', nameEn: 'Test Child', mobileNo: '01000000000', altcha: 'PAYLOAD' }),
+      { recordType: 'BIRTH', accountType: 'BANGLADESH', accountNo: '20001112223334445', date: '2022-10-02', nameEn: 'Test Child', mobileNo: '01000000000', altcha: 'PAYLOAD' });
   });
   it('slash date', () => {
     assert.strictEqual(buildVerificationBody({ dob: '02/10/2022' }).date, '2022-10-02');
@@ -42,7 +42,7 @@ describe('mapReportText', () => {
   it('bilingual table maps, entry floor kept', () => {
     const text = [
       'Birth Verification Report', 'Information (English)', 'Information (Bangla)',
-      'Name', 'Mohammad Ayan', 'মোহাম্মদ আয়ান',
+      'Name', 'Test Child', 'টেস্ট শিশু',
       'Sex', 'Male', 'পুরুষ',
       "Father's Name", 'Father En', 'পিতা বাংলা',
       "Mother's Name", 'Mother En', 'মাতা বাংলা',
@@ -51,9 +51,9 @@ describe('mapReportText', () => {
       'Date of Registration', '05-10-2022',
       'Registration Place', 'Office En', 'অফিস বাংলা',
     ].join('\n');
-    const d = mapReportText(text, { brn: '20221517411127629', dob: '02-10-2022', nameEn: 'Mohammad Ayan' });
-    assert.strictEqual(d.brn, '20221517411127629');
-    assert.strictEqual(d.nameBn, 'মোহাম্মদ আয়ান');
+    const d = mapReportText(text, { brn: '20001112223334445', dob: '02-10-2022', nameEn: 'Test Child' });
+    assert.strictEqual(d.brn, '20001112223334445');
+    assert.strictEqual(d.nameBn, 'টেস্ট শিশু');
     assert.strictEqual(d.sex, 'Male');
     assert.strictEqual(d.fatherNameEn, 'Father En');
     assert.strictEqual(d.motherNameBn, 'মাতা বাংলা');
@@ -66,5 +66,24 @@ describe('mapReportText', () => {
     const d = mapReportText('', { brn: '1'.repeat(17), dob: '01-01-2000', nameEn: 'A B' });
     assert.strictEqual(d.nameEn, 'A B');
     assert.strictEqual(d.brn.length, 17);
+  });
+
+  it('inline label: value layout maps', () => {
+    const text = ['Name: Test Child', 'Sex: Female', "Father's Name: Father En", 'Registration Place: Office En'].join('\n');
+    const d = mapReportText(text, { brn: '2'.repeat(17), dob: '01-01-2020', nameEn: '' });
+    assert.strictEqual(d.nameEn, 'Test Child');
+    assert.strictEqual(d.sex, 'Female');
+    assert.strictEqual(d.fatherNameEn, 'Father En');
+    assert.strictEqual(d.office2, 'Office En');
+  });
+  it('pure-JS PDF fallback extracts Tj text', () => {
+    const zlib = require('zlib');
+    const content = 'BT (Name) Tj (Test Child) Tj (Sex) Tj (Male) Tj ET';
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n1 0 obj<</Length ' + content.length + '>>stream\n'),
+      zlib.deflateSync(Buffer.from(content)), Buffer.from('\nendstream endobj %%EOF')]);
+    const text = extractPdfTextJs(pdf);
+    assert.ok(text.includes('Test Child'));
+    const d = mapReportText(text, { brn: '2'.repeat(17), dob: '01-01-2020', nameEn: '' });
+    assert.strictEqual(d.sex, 'Male');
   });
 });
