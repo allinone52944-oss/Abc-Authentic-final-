@@ -121,7 +121,8 @@ test('HTTP draft reads keep files and require the original account', async () =>
   try {
     await once(server, 'listening');
     const fixture = { draftId, uiStep: 6, docs: [{ docType: '40', base64: 'Zml4dHVyZQ==' }] };
-    saveDraftRecord(UID, fixture);
+    const legacyDraft = { uiStep: fixture.uiStep, docs: fixture.docs };
+    fs.writeFileSync(path.join(draftsDirFor(UID), draftId + '.json'), JSON.stringify(legacyDraft));
     const read = body => fetch('http://127.0.0.1:' + server.address().port + '/draft-read', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
@@ -133,7 +134,8 @@ test('HTTP draft reads keep files and require the original account', async () =>
     assert.equal(list[0].draftId, draftId);
     assert.equal(list[0].docs, undefined);
     const loaded = await read({ _authToken: token(UID), draftId });
-    assert.deepEqual((await loaded.json()).draft.docs, fixture.docs);
+    assert.equal(loaded.status, 200);
+    assert.deepEqual((await loaded.json()).draft, fixture);
   } finally {
     await new Promise(resolve => server.close(resolve));
     cleanup();

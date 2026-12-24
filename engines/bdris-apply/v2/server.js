@@ -56,11 +56,11 @@ function draftsDirFor(uid) {
 }
 function listDraftRecords(uid) {
   const dir = draftsDirFor(uid);
-  return fs.readdirSync(dir).filter(file => file.endsWith('.json')).map(file => {
+  return fs.readdirSync(dir).filter(file => /^[a-zA-Z0-9-]{1,80}\.json$/.test(file)).map(file => {
     try {
       const draft = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
       return {
-        draftId: draft.draftId, savedAt: draft.savedAt, uiStep: parseInt(draft.uiStep, 10) || 0,
+        draftId: file.slice(0, -5), savedAt: draft.savedAt, uiStep: parseInt(draft.uiStep, 10) || 0,
         name: [draft.s1?.firstNameBn, draft.s1?.lastNameBn].filter(Boolean).join(' ') || '(নাম নেই)',
         dob: draft.s1?.dob || '',
       };
@@ -70,7 +70,8 @@ function listDraftRecords(uid) {
 function loadDraftRecord(uid, id) {
   const safe = String(id || '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 80);
   if (!safe) throw new Error('MISSING_DRAFT_ID');
-  return JSON.parse(fs.readFileSync(path.join(draftsDirFor(uid), safe + '.json'), 'utf8'));
+  const draft = JSON.parse(fs.readFileSync(path.join(draftsDirFor(uid), safe + '.json'), 'utf8'));
+  return { ...draft, draftId: safe };
 }
 function deleteDraftRecord(uid, id) {
   const safe = String(id || '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 80);
