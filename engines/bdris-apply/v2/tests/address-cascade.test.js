@@ -34,6 +34,18 @@ const BD = { country: 'বাংলাদেশ', division: 'ঢাকা', divi
   postBn: 'সাভার', postEn: 'Savar', vilBn: 'পাড়া', vilEn: 'Para' };
 
 describe('address cascade seat', () => {
+
+  it('accepts the exact official locality label after the saved ID changes', async () => {
+    const state = { waits: [], seats: [], seat: () => ({ ok: true }),
+      readback: () => ({ value: 'new-id', text: 'ঢাকা বিভাগ' }) };
+    const h = handler(state);
+    const failed = [];
+    await h._fillAddressSection('birthPlace', BD, failed);
+    assert.deepEqual(failed, []);
+    assert.equal(h._cascadeStateOk({ value: 'new-id', text: 'চট্টগ্রাম' }, '3', ['ঢাকা']), false);
+    assert.equal(h._cascadeStateOk({ value: '', text: 'ঢাকা' }, '3', ['ঢাকা']), false);
+  });
+
   it('late/reset division: wait, seat, read-back empty, reseat once, ok', async () => {
     let reads = 0;
     const state = { waits: [], seats: [],

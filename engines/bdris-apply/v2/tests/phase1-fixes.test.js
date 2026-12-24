@@ -188,8 +188,8 @@ describe('Phase 1 Item 2: S1 stale-fail re-validation', () => {
   it('drops transient address failures that read back correct, keeps genuine ones', async () => {
     const handler = new StepHandler({ page: makeBirthPlacePage(readBack) });
     const failed = [
-      { field: 'বিভাগ', reason: 'first fill miss' },
-      { field: 'জেলা', reason: 'first fill miss' },
+      { field: 'জন্মস্থানের বিভাগ', reason: 'first fill miss' },
+      { field: 'জন্মস্থানের জেলা', reason: 'first fill miss' },
       { field: 'ওয়ার্ড', reason: 'first fill miss' },
       { field: 'কাগজপত্র', reason: 'modal' },
     ];

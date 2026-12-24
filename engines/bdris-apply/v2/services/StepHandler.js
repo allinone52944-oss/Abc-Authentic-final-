@@ -19,6 +19,7 @@ const fs = require('fs');
 const { signApplication, signFilingFailure } = require('../../../../shared/bdrisApplicationProof');
 const { scrubLogText, scrubLogReason } = require('../core/logScrub');
 const { tapSubmitNetwork, classifySubmitError, cleanSentence } = require('./submitNetwork');
+const { exactGeoMatchIndex } = require('../http/geoMatch');
 
 // ═══════════════════════════════════════════════════════════════
 // Charge receipt verification — copied faithfully from v1
@@ -1570,6 +1571,9 @@ class StepHandler {
           if (want && !actual) keep(await this.fillInput(sel, want, label + ' (আবার বসানো হলো)'));
         }
       } catch { /* re-verify is best-effort; Next validation is the gate */ }
+      if (failed.some(f => f.field.startsWith('জন্মস্থানের '))) {
+        await this._dropStaleAddressFailures('birthPlace', data, failed);
+      }
       // Phase 2: first-read-back name misses re-validated HERE
       // (pre-Next) — after Next the person fields may be gone, so
       // a post-Next read-back would see '' and drop nothing.
@@ -6642,20 +6646,24 @@ class StepHandler {
       return out;
     }, prefix).catch(() => null);
     if (!actual) return 0;
-    // Strict loose equality only (dots/dashes/commas/danda/spaces
-    // stripped) — includes-matching would wrongly drop real mismatches
-    // (e.g. want "ওয়ার্ড - 7", got "ওয়ার্ড - 71").
+    // Use the dropdown matcher for localities and punctuation-insensitive
+    // equality for free text. A different ward must keep its failure.
     const loose = (s) => String(s || '').replace(/[\.\-\u2010-\u2015,\u0964]/g, '').replace(/\s+/g, '');
     const kept = [];
     let dropped = 0;
+    const section = prefix === 'birthPlace' ? 'জন্মস্থানের '
+      : prefix === 'permAddr' ? 'স্থায়ী ঠিকানার ' : prefix === 'prsntAddr' ? 'বর্তমান ঠিকানার ' : '';
     for (const f of failed) {
-      const m = FIELD_MAP.find(([lbl]) => lbl === f.field);
+      const label = section && f.field.startsWith(section) ? f.field.slice(section.length) : f.field;
+      const m = FIELD_MAP.find(([lbl]) => lbl === label);
       if (!m) { kept.push(f); continue; }
       const [, primary, alt, want, isInput] = m;
       if (!want) { kept.push(f); continue; }
       const got = isInput ? (actual['I:' + primary] || '')
         : (actual['S:' + primary] || (alt ? actual['S:' + alt] || '' : ''));
-      if (got && loose(got) === loose(want)) { dropped++; continue; }
+      if (got && (isInput ? loose(got) === loose(want) : exactGeoMatchIndex([got], want) === 0)) {
+        dropped++; continue;
+      }
       kept.push(f);
     }
     if (dropped) {
@@ -6793,10 +6801,15 @@ class StepHandler {
     return false;
   }
 
-  _cascadeStateOk(st, valueId) {
+  _cascadeStateOk(st, valueId, candidates = []) {
     if (!st || typeof st !== 'object') return true; // unknown: seat result stands
     if (!st.value || st.value === '-1' || !st.text || /নির্বাচন করুন/.test(st.text)) return false;
-    if (valueId != null && String(valueId) !== '') return st.value === String(valueId);
+    if (valueId != null && String(valueId) !== '') {
+      // The official form can resolve a saved locality by its label under
+      // the verified parent even when the saved ID is no longer offered.
+      return st.value === String(valueId)
+        || candidates.some(candidate => exactGeoMatchIndex([st.text], candidate) === 0);
+    }
     return true;
   }
 
@@ -6812,7 +6825,7 @@ class StepHandler {
       }
       for (const dsc of descriptors) {
         const st = await this._readSelectState(dsc.selectors);
-        if (!this._cascadeStateOk(st, dsc.valueId)) bad.set(dsc.level, dsc);
+        if (!this._cascadeStateOk(st, dsc.valueId, dsc.candidates)) bad.set(dsc.level, dsc);
       }
     }
     return [...bad.values()];
@@ -6835,7 +6848,7 @@ class StepHandler {
         await this.page.waitForTimeout(600).catch(() => {});
       }
       const st = await this._readSelectState(selectors);
-      return this._cascadeStateOk(st, valueId);
+      return this._cascadeStateOk(st, valueId, cands);
     };
     for (let attempt = 0; attempt < 2; attempt++) {
       if (this.navigator && typeof this.navigator.waitForOptions === 'function') {
