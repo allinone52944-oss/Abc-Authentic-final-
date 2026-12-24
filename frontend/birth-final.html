@@ -269,7 +269,7 @@
       </div>
       <section class="birth-panel birth-record" id="w3" aria-labelledby="recordHeading">
         <h3 class="birth-heading" id="recordHeading">সনদের তথ্য</h3>
-        <p class="birth-record-note" id="recordNote">সব ঘর এখনই পূরণ করা যাবে। সনদ তৈরির আগে উপরে যাচাই করুন — যাচাই সফল হলে তথ্য এই ঘরগুলোতে বসবে।</p>
+        <p class="birth-record-note" id="recordNote">সব ঘর পূরণ করে “সনদ তৈরি করুন” চাপুন — যাচাই শেষ হলেই সনদ তৈরি হবে।</p>
         <fieldset id="recordFields" class="birth-record-fields" aria-label="সনদের তথ্য">
           <div id="recView"></div>
         </fieldset>
@@ -353,7 +353,7 @@ async function loadPrice(){
     if (el) el.textContent = 'সেবা চার্জ লোড করা যায়নি';
   }
 }
-const S={sessionId:null,brn:'',dob:'',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false};
+const S={sessionId:null,brn:'',dob:'',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false,createAfterVerify:false,creating:false,captchaLoadedAt:0};
 const recordFields=[
   ['office1','অফিসের নাম'],['office2','অফিসের ঠিকানা'],
   ['brn','জন্ম নিবন্ধন নম্বর'],['nameBn','নাম (বাংলা)'],['nameEn','নাম (ইংরেজি)'],
@@ -514,6 +514,33 @@ function renderRecordFields(){
     view.append(field);
   }
 }
+// Passport-style fill -> Create: values the user already typed into
+// the open form must survive verify seating the verified record, so
+// the output carries the filled data (editing after verify was
+// already allowed). BRN/DOB stay entry-authoritative.
+function snapshotManualRecordValues(){
+  const manual={};
+  for(const [key] of recordFields){
+    if(key==='brn'||key==='dob')continue;
+    const input=document.getElementById('rec_'+key);
+    if(input&&String(input.value||'').trim())manual[key]=input.value;
+  }
+  return manual;
+}
+function restoreManualRecordValues(manual){
+  for(const [key,value] of Object.entries(manual||{})){
+    const input=document.getElementById('rec_'+key);
+    if(!input)continue;
+    if(key==='sex'&&input.tagName==='SELECT'&&![...input.options].some(option=>option.value===normalizeSexValue(value))){
+      const option=document.createElement('option');
+      option.value=normalizeSexValue(value);
+      option.textContent=option.value;
+      input.append(option);
+    }
+    input.value=key==='sex'?normalizeSexValue(value):value;
+    syncRecordField(key,input.value);
+  }
+}
 function fillRecordFields(record){
   for(const [key,,sources=[key]] of recordFields){
     let value=sources.map(source=>record[source]).find(Boolean)||'';
@@ -589,8 +616,8 @@ function syncVerificationControls(){
   note.textContent=refresh.hasAttribute('aria-busy')?'ক্যাপচা আনা হচ্ছে…':'ক্যাপচা পেতে নতুন ছবি চাপুন।';
   const verify=document.getElementById('b2');
   verify.disabled=pending||!captchaReady;
-  // Form stays open before verify; Create itself is verify-gated in step3().
-  document.getElementById('b3').disabled=pending;
+  // Form stays open before verify; Create runs verify first (step3).
+  document.getElementById('b3').disabled=pending||S.creating;
 }
 
 function captchaBusy(id,on,label){
@@ -601,6 +628,7 @@ function captchaBusy(id,on,label){
 
 function clearConsumedCaptcha(){
   S.sessionId=null;
+  S.captchaLoadedAt=0;
   document.getElementById('capAns').value='';
 }
 
@@ -610,7 +638,8 @@ function showCaptcha(){
   captchaDialog.showModal();
 }
 
-function closeCaptcha(){
+function closeCaptcha(keepPendingCreate){
+  if(!keepPendingCreate)S.createAfterVerify=false;
   if(!captchaDialog.open)return;
   captchaDialog.close();
   document.getElementById('birthEntryNotice').append(document.getElementById('birthMessages'));
@@ -626,8 +655,11 @@ function openCaptcha(){
   // Re-read the entry fields every press: a value changed after the
   // captcha loaded must not verify against the stale BRN/DOB.
   const identity=readEntryIdentity();
-  if(identity.error){showErr(identity.error);return;}
-  if(!S.sessionId||identity.brn!==S.brn||identity.dob!==S.dob){
+  if(identity.error){S.createAfterVerify=false;showErr(identity.error);return;}
+  // Server captcha sessions live 5 minutes; reopening the dialog
+  // with a stale image only earns a CAPTCHA_EXPIRED verify failure.
+  const captchaStale=S.sessionId&&Date.now()-S.captchaLoadedAt>4*60*1000;
+  if(!S.sessionId||captchaStale||identity.brn!==S.brn||identity.dob!==S.dob){
     if(S.sessionId)clearConsumedCaptcha();
     step1();
     return;
@@ -638,6 +670,7 @@ function openCaptcha(){
 
 function editIdentity(){
   if(S.captchaPending||S.record)return;
+  S.createAfterVerify=false;
   S.editingIdentity=true;
   clearConsumedCaptcha();
   clearResultMessage();
@@ -649,7 +682,7 @@ function editIdentity(){
 async function step1(){
   if(S.captchaPending||S.record)return;
   const identity=readEntryIdentity();
-  if(identity.error){showErr(identity.error);return;}
+  if(identity.error){S.createAfterVerify=false;showErr(identity.error);return;}
   const brn=identity.brn;
   const dob=identity.dob;
   const sameAttempt=S.attemptKey&&S.brn===brn&&S.dob===dob;
@@ -665,6 +698,7 @@ async function step1(){
     }
     S.brn=brn;S.dob=dob;
     S.sessionId=j.sessionId;
+    S.captchaLoadedAt=Date.now();
     S.editingIdentity=false;
     // A replacement captcha for the same verification keeps its charge key.
     if(!sameAttempt){
@@ -742,11 +776,17 @@ async function step2(){
     }
     receivedRecord=true;
     S.verifyUnconfirmed=false;
+    const manual=snapshotManualRecordValues();
     S.record=j.data;
     S.pdf=null;
     fillRecordFields(S.record);
-    closeCaptcha();
+    restoreManualRecordValues(manual);
+    const createNow=S.createAfterVerify;
+    S.createAfterVerify=false;
+    closeCaptcha(true);
     showOk('যাচাই করা তথ্য পাওয়া গেছে। সেবা চার্জ কাটা হয়েছে।');hideFailReceipt();
+    // One Create press: verify success continues straight to output.
+    if(createNow)step3();
     ABC.api('/auth/me').then(r=>r.ok?r.json():null).then(d=>showWalletBalance(d?.user)).catch(()=>{});
   }catch(e){
     if(receivedRecord)showErr('যাচাই করা তথ্য দেখানো যায়নি।');
@@ -759,16 +799,19 @@ async function step2(){
 }
 async function step3(){
   const create=document.getElementById('b3');
-  if(create.disabled)return;
+  if(create.disabled||S.creating)return;
   if(!S.record){
-    showErr('সনদ তৈরির আগে জন্ম নিবন্ধন নম্বর ও জন্ম তারিখ যাচাই করুন।');
-    document.getElementById('b1').focus();
+    // Passport-style: one Create press runs verify first, then the
+    // output follows on success. No unverified preview/PDF call.
+    S.createAfterVerify=true;
+    openCaptcha();
     return;
   }
+  S.creating=true;
   collectRecordFromForm();
   busy('b3',true,'সনদ তৈরি হচ্ছে…');
   try{
-    const r=await ABC.api(API+'/api/preview',{method:'POST',body:Object.assign({},S.record,{idempotency_key:S.attemptKey}),retryNetwork:false});
+    const r=await ABC.api(API+'/api/preview',{method:'POST',body:Object.assign({},S.record,{idempotency_key:S.attemptKey}),timeout:60000,retryNetwork:false});
     const j=await r.json().catch(()=>null);
     if(!r.ok||!j?.success||typeof j.html!=='string'||!j.html.trim()){
       throw new Error(j?.message||'সনদের প্রিভিউ পাওয়া যায়নি। আবার “সনদ তৈরি করুন” চাপুন।');
@@ -780,7 +823,9 @@ async function step3(){
     showErr(e.message||'সনদের প্রিভিউ পাওয়া যায়নি। আবার চেষ্টা করুন।');
     document.getElementById('err').scrollIntoView({block:'nearest'});
   }finally{
+    S.creating=false;
     busy('b3',false);
+    syncVerificationControls();
   }
 }
 // তৈরি PDF-এর এক কপি সার্ভারে জমা হয় — ডেলিভারি ফাইল হিসেবে
@@ -852,7 +897,7 @@ async function dlPdf(){
     }
     showOk('PDF ডাউনলোড শুরু হয়েছে ✓');
     globalThis.ServiceSuccess?.show(document.getElementById('w4'), {message:'আপনার PDF তৈরি হয়েছে।'});
-  }catch(e){showErr(e.message||'PDF ব্যর্থ।');reportEngineFailure('birth-final',S.brn,'সনদ তৈরি ব্যর্থ');}
+  }catch(e){showErr(e.message||'PDF ব্যর্থ।');}
   finally{busy('b4',false);}
 }
 renderRecordFields();

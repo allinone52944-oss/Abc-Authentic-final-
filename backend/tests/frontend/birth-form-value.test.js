@@ -142,7 +142,8 @@ test('entry date accepts ddmmyyyy and yyyymmdd, rejects impossible dates', () =>
 });
 
 test('entry press re-reads fields and Enter submits the entry form', () => {
-  expect(page).toContain('const identity=readEntryIdentity();\n  if(identity.error){showErr(identity.error);return;}\n  if(!S.sessionId||identity.brn!==S.brn||identity.dob!==S.dob)');
+  expect(page).toContain('const identity=readEntryIdentity();\n  if(identity.error){S.createAfterVerify=false;showErr(identity.error);return;}');
+  expect(page).toContain('if(!S.sessionId||captchaStale||identity.brn!==S.brn||identity.dob!==S.dob)');
   expect(page).toContain("if(event.key==='Enter'){event.preventDefault();openCaptcha();}");
   expect(page).toContain('bindEntryForm();');
   // No maxlength truncating a grouped/pasted BRN before normalization.
@@ -155,36 +156,57 @@ test('record form is open before verify, create stays verify-gated', () => {
   expect(page).toContain('<fieldset id="recordFields" class="birth-record-fields" aria-label="সনদের তথ্য">');
   expect(page).not.toContain('id="recordFields" class="birth-record-fields" aria-label="সনদের তথ্য" disabled');
   expect(page).toContain('id="b3" onclick="step3()">সনদ তৈরি করুন');
-  expect(page).toContain("document.getElementById('b3').disabled=pending;");
-  // Create before verify: one clean verify-first line, no preview call.
-  expect(page).toContain("showErr('সনদ তৈরির আগে জন্ম নিবন্ধন নম্বর ও জন্ম তারিখ যাচাই করুন।');");
-  expect(page).toContain("document.getElementById('b1').focus();");
+  expect(page).toContain("document.getElementById('b3').disabled=pending||S.creating;");
   // Manual pre-verify values sit in the DOM; collect yields no payload
-  // until a verified record exists, and verify then overwrites them.
+  // until a verified record exists. Verify seats the record, then the
+  // filled values are restored so output carries what was filled.
   const form = loadForm(null);
   form.getElementById('rec_nameEn').value = 'Manual Name';
   form.getElementById('rec_sex').value = 'Female';
   expect(form.collectRecordFromForm()).toBeNull();
+  const manual = form.snapshotManualRecordValues();
   const record = { nameEn: 'Verified Name', sex: 'MALE' };
   form.S.record = record;
   form.fillRecordFields(record);
-  expect(form.getElementById('rec_nameEn').value).toBe('Verified Name');
-  expect(form.getElementById('rec_sex').value).toBe('Male');
+  form.restoreManualRecordValues(manual);
+  expect(form.getElementById('rec_nameEn').value).toBe('Manual Name');
+  expect(form.getElementById('rec_sex').value).toBe('Female');
+  expect(form.collectRecordFromForm().nameEn).toBe('Manual Name');
   expect(form.getElementById('recordFields').disabled).toBe(false);
 });
 
 
-test('Create before verification exposes the next action and makes no preview request', async () => {
-  const focus = jest.fn();
-  const showErr = jest.fn();
+test('Create before verification starts verify in the same press, no preview request', async () => {
+  const openCaptcha = jest.fn();
   const api = jest.fn();
-  const nodes = { b3: { disabled: false }, b1: { focus } };
-  const context = { S: { record: null }, document: { getElementById: id => nodes[id] }, showErr, ABC: { api } };
+  const nodes = { b3: { disabled: false } };
+  const context = { S: { record: null, creating: false, createAfterVerify: false },
+    document: { getElementById: id => nodes[id] }, openCaptcha, ABC: { api } };
   vm.runInNewContext(page.slice(page.indexOf('async function step3(){'), page.indexOf('function reportEngineFailure(')), context);
   await context.step3();
-  expect(showErr).toHaveBeenCalledTimes(1);
-  expect(focus).toHaveBeenCalledTimes(1);
+  expect(context.S.createAfterVerify).toBe(true);
+  expect(openCaptcha).toHaveBeenCalledTimes(1);
   expect(api).not.toHaveBeenCalled();
+  // Verify success continues straight to Create; closing the dialog
+  // or editing identity cancels the pending create.
+  expect(page).toContain('const createNow=S.createAfterVerify;');
+  expect(page).toContain('if(createNow)step3();');
+  expect(page).toContain('if(!keepPendingCreate)S.createAfterVerify=false;');
+});
+
+test('verify bugs: stale captcha refreshes, preview waits, double create guarded', () => {
+  // Server captcha sessions live 5 minutes; a stale dialog image is
+  // refreshed instead of earning a CAPTCHA_EXPIRED verify failure.
+  expect(page).toContain('Date.now()-S.captchaLoadedAt>4*60*1000');
+  expect(page).toContain('S.captchaLoadedAt=Date.now();');
+  // Preview render can exceed the 15s API default.
+  expect(page).toContain("timeout:60000,retryNetwork:false});\n    const j=await r.json()");
+  // Auto-create after verify cannot double-fire with a manual press.
+  expect(page).toContain('if(create.disabled||S.creating)return;');
+  expect(page).toContain('S.creating=true;');
+  expect(page).toContain('S.creating=false;');
+  // A PDF failure after a paid verify is not an engine failure report.
+  expect(page).not.toContain("reportEngineFailure('birth-final',S.brn,'সনদ তৈরি ব্যর্থ')");
 });
 
 test('Create reports an empty preview and restores the button without re-verifying', async () => {
@@ -193,8 +215,9 @@ test('Create reports an empty preview and restores the button without re-verifyi
   const scrollIntoView = jest.fn();
   const api = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, html: '' }) });
   const nodes = { b3: { disabled: false }, err: { scrollIntoView } };
-  const context = { S: { record: {}, attemptKey: 'same-attempt' }, API: '/engine',
-    document: { getElementById: id => nodes[id] }, showErr, ABC: { api }, busy, collectRecordFromForm: () => {} };
+  const context = { S: { record: {}, attemptKey: 'same-attempt', creating: false }, API: '/engine',
+    document: { getElementById: id => nodes[id] }, showErr, ABC: { api }, busy,
+    collectRecordFromForm: () => {}, syncVerificationControls: () => {} };
   vm.runInNewContext(page.slice(page.indexOf('async function step3(){'), page.indexOf('function reportEngineFailure(')), context);
   await context.step3();
   expect(api).toHaveBeenCalledTimes(1);
