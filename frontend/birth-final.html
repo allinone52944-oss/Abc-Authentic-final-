@@ -906,7 +906,9 @@ async function dlPdf(manual){
     const record=manual?collectManualFromForm():collectRecordFromForm();
     let attemptKey=S.attemptKey;
     if(manual){
-      const identity=normalizeEntryBrn(record.brn)||JSON.stringify([record.dob,record.nameEn?.trim().toLowerCase(),record.nameBn?.trim()]);
+      const identity=normalizeEntryBrn(record.brn);
+      if(!/^\d{17}$/.test(identity))throw new Error('জন্ম নিবন্ধন নম্বর ঠিক ১৭ সংখ্যার হতে হবে।');
+      record.brn=identity;
       attemptKey=S.manualAttempts.get(identity);
       if(!attemptKey){
         attemptKey=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'manual-'+Date.now()+'-'+Math.random().toString(36).slice(2);

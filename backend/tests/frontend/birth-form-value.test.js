@@ -267,6 +267,9 @@ test('Manual Create retries a paid BRN and assigns a fresh payment key to a diff
   });
   const { context } = loadDownload(api);
   await context.dlPdf(true);
+  context.S.record.nameEn = 'Corrected Name';
+  context.S.record.dob = '10/04/1996';
+  context.S.record.permEn = 'Corrected Address';
   await context.dlPdf(true);
   context.S.record.brn = '22222222222222222';
   await context.dlPdf(true);
@@ -274,4 +277,16 @@ test('Manual Create retries a paid BRN and assigns a fresh payment key to a diff
   await context.dlPdf(true);
   expect(approvals).toEqual(['first-key', 'first-key', 'second-key', 'first-key']);
   expect(renders).toEqual(approvals);
+});
+
+test('Manual Create rejects a missing or incomplete BRN before requesting payment', async () => {
+  const api = jest.fn();
+  const { context, showErr } = loadDownload(api);
+  context.S.record.brn = '';
+  await context.dlPdf(true);
+  context.S.record.brn = '1234';
+  await context.dlPdf(true);
+  expect(api).not.toHaveBeenCalled();
+  expect(showErr).toHaveBeenCalledTimes(2);
+  expect(showErr).toHaveBeenLastCalledWith(expect.stringContaining('১৭ সংখ্যার'));
 });
