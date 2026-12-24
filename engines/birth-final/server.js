@@ -1145,7 +1145,7 @@ const titleCaseAddr = (s) => String(s == null ? '' : s)
 // Positions/fonts are the scan-measured replica values; QR + barcode come from
 // the shared engine (cert-engine.js) via buildAssets. No client JS needed:
 // everything (codes included) is baked into this HTML server-side.
-function buildCertificateHtml(d, assets) {
+function buildCertificateHtml(d, assets, { manual = false } = {}) {
     // collapse-proof spaces (replica uses &nbsp; for the double space in dobWords)
     const N = (s) => esc(s).replace(/ {2,}/g, (m) => '&nbsp;'.repeat(m.length));
     const bnL = String(d.permBn == null ? '' : d.permBn).split('\n');
@@ -1299,7 +1299,7 @@ function buildCertificateHtml(d, assets) {
   <div class="el txt f11 b" style="left:126.15mm; width:75mm; text-align:center; top:234.6mm; letter-spacing:0px; font-family:Arial, sans-serif;">Registrar</div>
 
   <!-- footer -->
-  <div class="el txt" style="left:1.1mm; width:208.6mm; text-align:center; padding-right:4.4mm; top:260.9mm; font-size:8.32pt; letter-spacing:0.15px;">This certificate is generated from bdris.gov.bd, and to verify this certificate, please scan the above QR Code &amp; Bar Code.</div>
+  <div class="el txt" style="left:1.1mm; width:208.6mm; text-align:center; padding-right:4.4mm; top:260.9mm; font-size:8.32pt; letter-spacing:0.15px;">${manual ? 'Prepared from manually entered information.' : 'This certificate is generated from bdris.gov.bd, and to verify this certificate, please scan the above QR Code &amp; Bar Code.'}</div>
 
 </div>
 
@@ -1462,21 +1462,11 @@ function toTemplateFields(d) {
     return t;
 }
 
-// Manual mode (verify down/failed): hand-filled output, ALWAYS
-// labelled manual/unverified on the output itself — never presented
-// as BDRIS-verified. Auto verify flow and its gate are untouched.
-const MANUAL_BANNER = '<div style="position:fixed;top:0;left:0;right:0;z-index:9999;background:#b45309;color:#fff;text-align:center;font:700 14px/1.4 sans-serif;padding:8px 12px;">MANUAL — হাতে পূরণ করা, BDRIS যাচাই হয়নি (UNVERIFIED)</div>';
-function withManualBanner(html) {
-    return /<body[^>]*>/i.test(html)
-        ? html.replace(/<body[^>]*>/i, m => m + MANUAL_BANNER)
-        : MANUAL_BANNER + html;
-}
 async function previewHandler(req, res, manual) {
     if (!requireRenderToken(req, res)) return;
     try {
         const d = toTemplateFields(req.body || {});
-        let html = buildCertificateHtml(d, await buildAssets(d));
-        if (manual) html = withManualBanner(html);
+        const html = buildCertificateHtml(d, await buildAssets(d), { manual });
         res.json({ success: true, html, manual: Boolean(manual) });
     } catch (e) {
         res.status(500).json({ success: false, error: 'Preview failed.' });
@@ -1526,7 +1516,7 @@ async function pdfHandler(req, res, manual) {
     if (!requireRenderToken(req, res)) return;
     const d = toTemplateFields(req.body || {});
     const { owner, attempt } = renderTokenScope(req.headers[RENDER_TOKEN_HEADER]);
-    const key = pdfKey('birth', owner, attempt, d);
+    const key = pdfKey(manual ? 'birth-manual' : 'birth', owner, attempt, d);
     const started = performance.now();
     let phaseStarted = started;
     const timings = [];
@@ -1544,8 +1534,7 @@ async function pdfHandler(req, res, manual) {
             if (cached) return cached;
             let context;
             try {
-                let html = buildCertificateHtml(d, await buildAssets(d));
-                if (manual) html = withManualBanner(html);
+                const html = buildCertificateHtml(d, await buildAssets(d), { manual });
                 mark('assets');
                 const browser = await getPdfBrowser();
                 mark('chrome');
