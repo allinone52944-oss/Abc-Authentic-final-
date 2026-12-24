@@ -118,6 +118,18 @@ function attemptKeyOf(body) {
   return k || null;
 }
 
+const MANUAL_KEY_PREFIX = 'manual-brn-';
+
+function manualPaymentKey(body) {
+  if (typeof body?.brn !== 'string') return null;
+  const brn = body.brn.trim()
+    .replace(/[০-৯]/g, digit => String(digit.charCodeAt(0) - 0x09e6))
+    .replace(/[\s-]+/g, '');
+  if (!/^\d{17}$/.test(brn)) return null;
+  const digest = crypto.createHash('sha256').update(brn).digest('hex');
+  return { brn, key: MANUAL_KEY_PREFIX + digest };
+}
+
 function orderKeyOf(engineId, attemptKey) {
   return engineId + ':' + attemptKey;
 }
@@ -347,11 +359,23 @@ function chargeGate(engineId, engineKind, mount, deps) {
       }
       const hasFee = Boolean(serviceId && Number.isFinite(price) && price > 0);
       const isBirth = engineKind === 'birth';
+      const isManualPdf = isBirth && rel === '/api/manual-pdf';
+      let manualPayment = null;
+      if (policy === 'manual' || isManualPdf) {
+        manualPayment = manualPaymentKey(req.body);
+        if (!manualPayment) {
+          return gateError(res, 400, 'INVALID_BRN', 'জন্ম নিবন্ধন নম্বর ঠিক ১৭ সংখ্যার হতে হবে।');
+        }
+        req.body.brn = manualPayment.brn;
+      }
 
       if (policy === 'render') {
         // A paid attempt may render again without a second charge, even
         // if pricing changes after verification.
-        const key = attemptKeyOf(req.body);
+        const key = isManualPdf ? manualPayment.key : attemptKeyOf(req.body);
+        if (isBirth && !isManualPdf && key?.startsWith(MANUAL_KEY_PREFIX)) {
+          return gateError(res, 402, 'CHARGE_REQUIRED', 'সনদ তৈরি করতে প্রথমে BDRIS যাচাই সম্পন্ন করুন।');
+        }
         const freeDeathRender = !isBirth && (price <= 0 || !serviceId);
         if (!freeDeathRender && !(key && await hasChargedOrder(db, userId, orderKeyOf(engineId, key)))) {
           if (isBirth && !hasFee) return birthPriceUnavailable(res);
@@ -375,9 +399,8 @@ function chargeGate(engineId, engineKind, mount, deps) {
         // Manual mode charges once when the engine produces the layout,
         // before the client requests the downloadable PDF.
         if (!hasFee) return birthPriceUnavailable(res);
-        let attemptKey = attemptKeyOf(req.body);
-        let generatedKey = false;
-        if (!attemptKey) { attemptKey = 'manual-' + crypto.randomUUID(); generatedKey = true; }
+        const attemptKey = manualPayment.key;
+        const generatedKey = !attemptKeyOf(req.body);
         const orderKey = orderKeyOf(engineId, attemptKey);
         const ref = txRefOf(engineId, attemptKey);
         if (await hasChargedOrder(db, userId, orderKey)) {
@@ -409,10 +432,10 @@ function chargeGate(engineId, engineKind, mount, deps) {
             throw e;
           }
           if (payment.status === 'refunded') {
-            return send.replace(402, { success: false, error: 'CHARGE_REQUIRED', message: 'এই অর্ডারটি রিফান্ড করা হয়েছে। নতুন করে তৈরি করুন (নতুন চার্জ প্রযোজ্য হবে)।' });
+            return send.replace(402, { success: false, error: 'CHARGE_REQUIRED', message: 'এই জন্ম নিবন্ধন নম্বরের পেমেন্ট ফেরত দেওয়া হয়েছে। সহায়তার জন্য সাপোর্টে যোগাযোগ করুন।' });
           }
           if (payment.charged && payment.status === 'completed') {
-            telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey, { manual: true }).catch(() => {});
+            telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey.slice(MANUAL_KEY_PREFIX.length), { manual: true }).catch(() => {});
           }
           if (generatedKey) {
             parsed.idempotency_key = attemptKey;
@@ -433,6 +456,9 @@ function chargeGate(engineId, engineKind, mount, deps) {
       }
 
       let attemptKey = attemptKeyOf(req.body);
+      if (isBirth && attemptKey?.startsWith(MANUAL_KEY_PREFIX)) {
+        return gateError(res, 400, 'INVALID_ATTEMPT', 'নতুন করে BDRIS যাচাই শুরু করুন।');
+      }
       let generatedKey = false;
       if (!attemptKey) {
         attemptKey = 'auto-' + crypto.randomUUID();

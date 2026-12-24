@@ -425,29 +425,38 @@ describe('render token (audit #5)', () => {
   });
 });
 
-test('Manual Create sends one charge notice after payment and no notice on repeat', async () => {
+test('Manual Create charges by registration number despite stale or changed browser keys', async () => {
   const { app } = appWith();
-  let recorded = false;
+  const recorded = new Set();
   db.__routeQuery([
     ['FROM services', [{ id: 7, price: 5 }]],
     ['FROM user_services', []],
     ['SELECT u.name', [{ name: 'Example', phone: '01000000000', name_bn: 'জন্ম সনদ' }]],
     ['FROM users', [{ balance: 50 }]],
-    ['INSERT INTO orders', () => { recorded = true; return []; }],
-    ['FROM orders', () => recorded ? [{ status: 'completed' }] : []],
+    ['INSERT INTO orders', (_sql, params) => { recorded.add(params[4]); return []; }],
+    ['FROM orders', (_sql, params) => recorded.has(params[1]) ? [{ status: 'completed' }] : []],
   ]);
   serviceCredits.availableFor.mockResolvedValue(0);
   serviceCredits.payForService.mockResolvedValue({ paidFromBalance: 5, newBalance: 45 });
 
-  const create = () => request(app).post(MOUNT + '/api/manual-preview').send({ idempotency_key: 'manual-fixture' });
-  await create().expect(200);
-  await create().expect(200);
-  await request(app).post(MOUNT + '/api/manual-pdf').send({ idempotency_key: 'manual-fixture' }).expect(200);
+  const first = '12345678901234567';
+  const second = '12345678901234568';
+  const create = (brn, idempotency_key) => request(app).post(MOUNT + '/api/manual-preview').send({ brn, idempotency_key });
+  const pdf = (brn, idempotency_key) => request(app).post(MOUNT + '/api/manual-pdf').send({ brn, idempotency_key });
 
+  await create(first, 'old-tab').expect(200);
+  await create('১২৩৪৫৬৭৮৯০১২৩৪৫৬৭', 'fresh-tab').expect(200);
+  await pdf(second, 'old-tab').expect(402);
   expect(serviceCredits.payForService).toHaveBeenCalledTimes(1);
   expect(telegramNotify.notifyManualCharge).toHaveBeenCalledTimes(1);
+
+  await create(second, 'old-tab').expect(200);
+  await pdf(second, 'old-tab').expect(200);
+  await create(first, 'fresh-tab').expect(200);
+  expect(serviceCredits.payForService).toHaveBeenCalledTimes(2);
+  expect(telegramNotify.notifyManualCharge).toHaveBeenCalledTimes(2);
   expect(telegramNotify.notifyManualCharge).toHaveBeenCalledWith(expect.objectContaining({
-    serviceLabel: 'জন্ম সনদ', fee: 5, orderId: 'manual-fixture',
+    serviceLabel: 'জন্ম সনদ', fee: 5, orderId: expect.stringMatching(/^[a-f0-9]{64}$/),
   }));
   expect(telegramNotify.notifyVerify).not.toHaveBeenCalled();
 });
@@ -455,7 +464,18 @@ test('Manual Create sends one charge notice after payment and no notice on repea
 test('paid Manual Create can retry when the wallet balance is now below the fee', async () => {
   routeDb({ balance: 0, chargedOrder: true });
   const { app } = appWith();
-  await request(app).post(MOUNT + '/api/manual-preview').send({ idempotency_key: 'already-paid' }).expect(200);
+  await request(app).post(MOUNT + '/api/manual-preview').send({
+    brn: '12345678901234567', idempotency_key: 'already-paid',
+  }).expect(200);
   expect(serviceCredits.payForService).not.toHaveBeenCalled();
   expect(telegramNotify.notifyManualCharge).not.toHaveBeenCalled();
+});
+
+test('Manual Create and download require a valid registration number', async () => {
+  routeDb({ chargedOrder: true });
+  const { app } = appWith();
+  for (const route of ['/api/manual-preview', '/api/manual-pdf']) {
+    await request(app).post(MOUNT + route).send({ brn: '123', idempotency_key: 'old-tab' }).expect(400);
+  }
+  expect(serviceCredits.payForService).not.toHaveBeenCalled();
 });
