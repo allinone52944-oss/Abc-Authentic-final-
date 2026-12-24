@@ -244,10 +244,11 @@ const bdrisEngineLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'RATE_LIMITED' },
 });
+let bdrisEngine = null;
 try {
   // NOTE: require index.js explicitly — the engine's own package.json
   // points "main" at its Studio server.js; the adapter is index.js.
-  const bdrisEngine = require('../engines/birth-final/index.js');
+  bdrisEngine = require('../engines/birth-final/index.js');
   bdrisEngine.init({});
   app.use('/api/bdris-engine', requireAuth, bdrisEngineLimiter,
     chargeGate('birth-final', 'birth', '/api/bdris-engine'), bdrisEngine.getApp());
@@ -691,6 +692,7 @@ async function gracefulShutdown() {
   const stops = [];
   if (bdrisApplyAdapter && typeof bdrisApplyAdapter.stop === 'function') stops.push(bdrisApplyAdapter.stop().catch(() => {}));
   if (deathEngine && typeof deathEngine.stop === 'function') stops.push(deathEngine.stop().catch(() => {}));
+  if (bdrisEngine && typeof bdrisEngine.stop === 'function') stops.push(bdrisEngine.stop().catch(() => {}));
   await Promise.race([
     Promise.all(stops),
     new Promise((r) => setTimeout(r, 10000)),

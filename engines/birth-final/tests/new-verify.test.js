@@ -87,3 +87,18 @@ describe('mapReportText', () => {
     assert.strictEqual(d.sex, 'Male');
   });
 });
+
+describe('engine child lifecycle (orphan/diag fix)', () => {
+  const fs = require('fs'); const path = require('path');
+  const idx = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+  const srv = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'backend', 'server.js'), 'utf8');
+  it('adapter exports stop and forwards verify diag to journal', () => {
+    assert.ok(/async function stop\(\)/.test(idx));
+    assert.ok(idx.includes('birth-verify-(map|diag)'));
+    assert.ok(/module\.exports = \{[^}]*stop/.test(idx));
+  });
+  it('backend shutdown stops birth engine child', () => {
+    assert.ok(srv.includes('let bdrisEngine = null;'));
+    assert.ok(srv.includes('bdrisEngine.stop()'));
+  });
+});

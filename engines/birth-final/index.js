@@ -65,8 +65,15 @@ function startEngine() {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   _proc.stdout.on('data', (d) => {
-    const s = String(d);
-    if (/running on port|listening/i.test(s)) console.log('[birth-final] engine up:', s.trim().slice(0, 120));
+    // Forward engine diag lines to the service journal. The old
+    // filter kept only "running on port" and silently dropped
+    // [birth-verify-map], so journalctl showed nothing (2026-12-24).
+    for (const line of String(d).split(/\r?\n/)) {
+      const s = line.trim();
+      if (!s) continue;
+      if (/running on port|listening/i.test(s)) console.log('[birth-final] engine up:', s.slice(0, 120));
+      else if (/^\[birth-verify-(map|diag)\]/.test(s)) console.log(s.slice(0, 300));
+    }
   });
   _proc.stderr.on('data', (d) => {
     console.error('[birth-final:engine]', String(d).slice(0, 500));
@@ -101,4 +108,27 @@ function getApp() {
 function getInfo() { return { engine: 'birth-proxy', port: ENGINE_PORT }; }
 async function generate() { return { ok: false, error: 'Use API' }; }
 async function run() { return { ok: false, error: 'Use API' }; }
-module.exports = { init, getInfo, getApp, generate, run };
+
+// GRACEFUL SHUTDOWN (symmetric with bdris-apply/death-final): stop
+// the engine child on service stop. Without this the child orphaned
+// on every deploy, kept port 3000 with OLD code, and the freshly
+// deployed engine died on EADDRINUSE while the proxy kept serving
+// the orphan (2026-12-24: verify fields blank, diag absent).
+function _waitProcExit(proc, ms) {
+  return new Promise((resolve) => {
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return resolve(true);
+    let done = false;
+    const t = setTimeout(() => { if (!done) { done = true; resolve(false); } }, ms);
+    proc.once('exit', () => { if (!done) { done = true; clearTimeout(t); resolve(true); } });
+  });
+}
+async function stop() {
+  const proc = _proc;
+  if (!proc) return { stopped: true, killed: false };
+  try { proc.kill('SIGTERM'); } catch (e) {}
+  if (await _waitProcExit(proc, 4000)) return { stopped: true, killed: false };
+  try { proc.kill('SIGKILL'); } catch (e) {}
+  const exited = await _waitProcExit(proc, 2000);
+  return { stopped: exited, killed: true };
+}
+module.exports = { init, getInfo, getApp, generate, run, stop };
