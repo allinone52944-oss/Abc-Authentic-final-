@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { runPdfJob, sendPdfBusy, pdfKey, getRecentPdf, rememberPdf, renderTokenScope } = require('../shared/pdf-work');
 const { spawn, spawnSync } = require('child_process');
-const { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs } = require('./new-verify');
+const { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, pdfStructureDiag } = require('./new-verify');
 
 // AUDIT #5 (2026-11-05): engine-side render check. The backend
 // charge gate mints a short-lived render token for every render it
@@ -975,6 +975,28 @@ function extractPdfText(buf) {
     });
 }
 
+
+// Image-only report fallback: render page 1 in the existing Chrome,
+// OCR the screenshot. Best-effort, temp file always removed.
+async function extractPdfTextViaOcr(buf) {
+    const tmp = path.join(os.tmpdir(), 'birth-verify-' + crypto.randomBytes(6).toString('hex') + '.pdf');
+    let page;
+    try {
+        fs.writeFileSync(tmp, buf);
+        const browser = await getPdfBrowser();
+        page = await browser.newPage();
+        await page.setViewport({ width: 1240, height: 1754 });
+        await page.goto('file://' + tmp + '#toolbar=0&navpanes=0&scrollbar=0', { waitUntil: 'networkidle0', timeout: 20000 }).catch(() => {});
+        await new Promise(r => setTimeout(r, 2500));
+        const shot = await page.screenshot({ type: 'png' });
+        return await ocrFromPng(Buffer.from(shot));
+    } catch (_) { return ''; }
+    finally {
+        try { if (page) await page.close(); } catch (_) {}
+        try { fs.unlinkSync(tmp); } catch (_) {}
+    }
+}
+
 app.post('/api/verify', async (req, res) => {
     const { brn, dob, nameEn, mobileNo, altcha } = req.body || {};
     if (!brn || !dob || !nameEn || !mobileNo) {
@@ -1005,8 +1027,11 @@ app.post('/api/verify', async (req, res) => {
         // Success: BDRIS returned the Birth Verification Report PDF.
         // It lives only in this request's memory; fields are mapped
         // from its text, entry values as the floor.
-        let text = await extractPdfText(buf);
-        if (!text || text.trim().length < 40) text = extractPdfTextJs(buf);
+        let text = await extractPdfTextPdfjs(buf);
+        let via = 'pdfjs';
+        if (!text || text.trim().length < 40) { text = await extractPdfText(buf); via = 'pymupdf'; }
+        if (!text || text.trim().length < 40) { text = extractPdfTextJs(buf); via = 'js'; }
+        if (!text || text.trim().length < 40) { text = await extractPdfTextViaOcr(buf); via = 'ocr'; }
         const data = normalizeBdrisData(mapReportText(text, {
             brn: String(brn).trim(),
             dob: String(dob).trim(),
@@ -1030,7 +1055,11 @@ app.post('/api/verify', async (req, res) => {
             ...BILINGUAL_LABELS.flatMap(([name]) => [name + 'Bn', name + 'En'])]
             .filter(k => !data[k]);
         if (miss.length) data.missingFields = miss;
-        console.log('[birth-verify-map] pdfBytes=' + buf.length + ' textLen=' + String(text || '').length + ' missing=' + miss.length);
+        const dg = pdfStructureDiag(buf);
+        console.log('[birth-verify-map] pdfBytes=' + buf.length + ' textLen=' + String(text || '').length + ' missing=' + miss.length + ' via=' + via +
+            ' streams=' + dg.streams + ' inflated=' + dg.inflated + ' tj=' + dg.tj + ' images=' + dg.images + ' objStm=' + dg.objStm +
+            ' type0=' + dg.type0 + ' cid=' + dg.cidFont + ' tt=' + dg.trueType + ' t1=' + dg.type1 + ' t3=' + dg.type3 +
+            ' toUni=' + dg.toUnicode + ' enc=' + dg.encrypted + ' filters=' + dg.filters);
         res.json({ success: true, data });
     } catch (e) {
         if (isBdrisConnectionError(e)) return sendBdrisConnectionError(res);

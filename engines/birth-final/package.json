@@ -8,8 +8,10 @@
     "express": "^5.2.1",
     "oracledb": "^7.0.1",
     "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^4.10.38",
     "puppeteer": "^25.12.0",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "tesseract.js": "^7.0.0"
   },
   "description": "BDRIS verification scraper + birth registration certificate PDF generator",
   "keywords": [],
