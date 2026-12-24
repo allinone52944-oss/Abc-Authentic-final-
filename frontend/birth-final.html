@@ -758,19 +758,30 @@ async function step2(){
   }finally{captchaBusy('b2',false);}
 }
 async function step3(){
-  if(document.getElementById('b3').disabled)return;
-  if(!S.record){showErr('আগে যাচাই করুন।');return;}
+  const create=document.getElementById('b3');
+  if(create.disabled)return;
+  if(!S.record){
+    showErr('সনদ তৈরির আগে জন্ম নিবন্ধন নম্বর ও জন্ম তারিখ যাচাই করুন।');
+    document.getElementById('b1').focus();
+    return;
+  }
   collectRecordFromForm();
   busy('b3',true,'সনদ তৈরি হচ্ছে…');
   try{
-    const r=await ABC.api(API+'/api/preview',{method:'POST',body:Object.assign({},S.record,{idempotency_key:S.attemptKey})});
-    const j=await r.json();
-    if(!j.success)throw new Error(j.message||j.error||'প্রিভিউ ব্যর্থ');
+    const r=await ABC.api(API+'/api/preview',{method:'POST',body:Object.assign({},S.record,{idempotency_key:S.attemptKey}),retryNetwork:false});
+    const j=await r.json().catch(()=>null);
+    if(!r.ok||!j?.success||typeof j.html!=='string'||!j.html.trim()){
+      throw new Error(j?.message||'সনদের প্রিভিউ পাওয়া যায়নি। আবার “সনদ তৈরি করুন” চাপুন।');
+    }
     document.getElementById('certFrame').srcdoc=j.html;
     showPreview();
     showOk('প্রিভিউ প্রস্তুত। নিচের বোতাম থেকে PDF ডাউনলোড করুন।');
-  }catch(e){showErr(e.message||'সনদ তৈরি ব্যর্থ।');}
-  busy('b3',false);
+  }catch(e){
+    showErr(e.message||'সনদের প্রিভিউ পাওয়া যায়নি। আবার চেষ্টা করুন।');
+    document.getElementById('err').scrollIntoView({block:'nearest'});
+  }finally{
+    busy('b3',false);
+  }
 }
 // তৈরি PDF-এর এক কপি সার্ভারে জমা হয় — ডেলিভারি ফাইল হিসেবে
 // গ্রাহকের ইতিহাসে থেকে যায়, যেকোনো ডিভাইস থেকে আবার নামানো যায়।

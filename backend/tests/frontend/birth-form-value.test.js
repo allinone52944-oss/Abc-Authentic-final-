@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const page = fs.readFileSync(path.join(__dirname, '../../../frontend/birth-final.html'), 'utf8');
+const page = fs.readFileSync(path.join(__dirname, '../../../frontend/birth-final.html'), 'utf8').replace(/\r\n/g, '\n');
 
 function loadForm(record) {
   const nodes = new Map();
@@ -157,7 +157,8 @@ test('record form is open before verify, create stays verify-gated', () => {
   expect(page).toContain('id="b3" onclick="step3()">সনদ তৈরি করুন');
   expect(page).toContain("document.getElementById('b3').disabled=pending;");
   // Create before verify: one clean verify-first line, no preview call.
-  expect(page).toContain("if(!S.record){showErr('আগে যাচাই করুন।');return;}");
+  expect(page).toContain("showErr('সনদ তৈরির আগে জন্ম নিবন্ধন নম্বর ও জন্ম তারিখ যাচাই করুন।');");
+  expect(page).toContain("document.getElementById('b1').focus();");
   // Manual pre-verify values sit in the DOM; collect yields no payload
   // until a verified record exists, and verify then overwrites them.
   const form = loadForm(null);
@@ -170,4 +171,35 @@ test('record form is open before verify, create stays verify-gated', () => {
   expect(form.getElementById('rec_nameEn').value).toBe('Verified Name');
   expect(form.getElementById('rec_sex').value).toBe('Male');
   expect(form.getElementById('recordFields').disabled).toBe(false);
+});
+
+
+test('Create before verification exposes the next action and makes no preview request', async () => {
+  const focus = jest.fn();
+  const showErr = jest.fn();
+  const api = jest.fn();
+  const nodes = { b3: { disabled: false }, b1: { focus } };
+  const context = { S: { record: null }, document: { getElementById: id => nodes[id] }, showErr, ABC: { api } };
+  vm.runInNewContext(page.slice(page.indexOf('async function step3(){'), page.indexOf('function reportEngineFailure(')), context);
+  await context.step3();
+  expect(showErr).toHaveBeenCalledTimes(1);
+  expect(focus).toHaveBeenCalledTimes(1);
+  expect(api).not.toHaveBeenCalled();
+});
+
+test('Create reports an empty preview and restores the button without re-verifying', async () => {
+  const busy = jest.fn();
+  const showErr = jest.fn();
+  const scrollIntoView = jest.fn();
+  const api = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, html: '' }) });
+  const nodes = { b3: { disabled: false }, err: { scrollIntoView } };
+  const context = { S: { record: {}, attemptKey: 'same-attempt' }, API: '/engine',
+    document: { getElementById: id => nodes[id] }, showErr, ABC: { api }, busy, collectRecordFromForm: () => {} };
+  vm.runInNewContext(page.slice(page.indexOf('async function step3(){'), page.indexOf('function reportEngineFailure(')), context);
+  await context.step3();
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(api.mock.calls[0][1].body.idempotency_key).toBe('same-attempt');
+  expect(showErr.mock.calls[0][0]).toContain('প্রিভিউ পাওয়া যায়নি');
+  expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  expect(busy).toHaveBeenLastCalledWith('b3', false);
 });
