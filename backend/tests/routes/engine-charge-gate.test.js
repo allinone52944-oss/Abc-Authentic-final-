@@ -105,6 +105,10 @@ describe('pure helpers', () => {
     expect(policyFor('birth', '/api/captcha', 'GET')).toBe('free');
     expect(policyFor('birth', '/api/solve-captcha', 'POST')).toBe('free');
     expect(policyFor('birth', '/api/verify', 'POST')).toBe('verify');
+    expect(policyFor('birth', '/api/altcha-challenge', 'GET')).toBe('free');
+    expect(policyFor('birth', '/api/manual-preview', 'POST')).toBe('manual');
+    expect(policyFor('birth', '/api/manual-pdf', 'POST')).toBe('render');
+    expect(policyFor('death', '/api/manual-preview', 'POST')).toBe('blocked');
     expect(policyFor('birth', '/api/preview', 'POST')).toBe('render');
     expect(policyFor('birth', '/generate-pdf', 'POST')).toBe('render');
     expect(policyFor('death', '/api/pdf', 'POST')).toBe('render');
