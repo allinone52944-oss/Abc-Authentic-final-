@@ -194,6 +194,38 @@
     .birth-verify-button:not(:disabled):hover::after { transform: none; }
     .birth-verify-button::after { display: none; }
   }
+
+  /* Premium verify dialog + checkbox (new everify design) */
+  .birth-dialog { transition: opacity .28s ease, transform .28s cubic-bezier(.2,.78,.25,1); }
+  .robot-card { display:flex; align-items:center; gap:14px; width:100%; text-align:left; cursor:pointer;
+    padding:16px 18px; border:1.5px solid #c7dcd0; border-radius:14px; background:linear-gradient(135deg,#f4faf6,#eaf5ee);
+    font:inherit; color:#19372d; transition:border-color .25s ease, box-shadow .25s ease, transform .18s ease, background .25s ease; }
+  .robot-card:hover { border-color:#0b6b4e; box-shadow:0 8px 22px rgba(6,86,60,.14); transform:translateY(-1px); }
+  .robot-card:active { transform:translateY(0) scale(.995); }
+  .robot-card[disabled] { cursor:default; opacity:.85; transform:none; }
+  .robot-box { flex:0 0 30px; width:30px; height:30px; border:2px solid #7fa893; border-radius:9px; background:#fff;
+    display:grid; place-items:center; transition:background .25s ease,border-color .25s ease,transform .25s cubic-bezier(.34,1.56,.64,1); }
+  .robot-box svg { width:19px; height:19px; }
+  .robot-box path { stroke:#fff; stroke-width:3.2; fill:none; stroke-linecap:round; stroke-linejoin:round;
+    stroke-dasharray:24; stroke-dashoffset:24; transition:stroke-dashoffset .38s ease .05s; }
+  .robot-card.verifying .robot-box { border-color:#0b6b4e; }
+  .robot-spin { width:17px; height:17px; border-radius:50%; border:2.5px solid #bfe0cf; border-top-color:#0b6b4e;
+    animation:sp .7s linear infinite; }
+  .robot-card.verified { border-color:#0b6b4e; background:linear-gradient(135deg,#e7f6ec,#d9f0e2); box-shadow:0 8px 22px rgba(6,86,60,.16); }
+  .robot-card.verified .robot-box { background:#0b6b4e; border-color:#0b6b4e; transform:scale(1.08); }
+  .robot-card.verified .robot-box path { stroke-dashoffset:0; }
+  .robot-label { font-size:16px; font-weight:700; line-height:1.3; }
+  .robot-sub { font-size:13px; color:#496357; margin-top:2px; transition:opacity .2s ease; }
+  .manual-banner { display:none; margin:0 0 14px; padding:14px 16px; border-radius:14px;
+    background:linear-gradient(135deg,#fff7e8,#ffedd5); border:1.5px solid #f0c27a; color:#7c4a03;
+    font-size:14px; line-height:1.55; animation:fadeUp .3s ease; }
+  .manual-banner.on { display:block; }
+  .mode-switch { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .mode-switch button { flex:1 1 160px; min-height:46px; }
+  @media (prefers-reduced-motion: reduce) {
+    .robot-card,.robot-box,.robot-box path,.birth-dialog { transition:none !important; animation:none !important; }
+    .robot-spin { animation:none !important; }
+  }
 </style>
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/registration-layout.css?v=20261110-1">
@@ -248,6 +280,14 @@
             <label for="dob">জন্ম তারিখ</label>
             <input id="dob" name="dob" autocomplete="off" type="text" placeholder="দিন-মাস-বছর (যেমন 05-06-2001)" inputmode="numeric">
           </div>
+          <div class="field">
+            <label for="nameEn">নাম (ইংরেজি)</label>
+            <input id="nameEn" name="nameEn" autocomplete="off" type="text" placeholder="যেমন Mohammad Ayan">
+          </div>
+          <div class="field">
+            <label for="mobile">মোবাইল নম্বর</label>
+            <input id="mobile" name="mobile" autocomplete="off" type="tel" inputmode="numeric" placeholder="যেমন 01XXXXXXXXX">
+          </div>
         </div>
         <div class="birth-identity-footer">
           <div class="birth-fee">
@@ -260,6 +300,9 @@
           </div>
         </div>
       </section>
+      <div class="mode-switch" id="modeSwitch">
+        <button type="button" class="btn-secondary" id="bManualMode" onclick="enterManual()">Manual mode — হাতে পূরণ করে তৈরি</button>
+      </div>
       <div class="birth-notice" id="birthEntryNotice">
         <div id="birthMessages">
           <div class="err" id="err" role="alert"></div>
@@ -269,38 +312,40 @@
       </div>
       <section class="birth-panel birth-record" id="w3" aria-labelledby="recordHeading">
         <h3 class="birth-heading" id="recordHeading">সনদের তথ্য</h3>
+        <div class="manual-banner" id="manualBanner"><strong>Manual mode</strong> — হাতে পূরণ করা তথ্যে তৈরি হবে, <strong>BDRIS যাচাই হবে না</strong>। আউটপুটেও “MANUAL — UNVERIFIED” লেখা থাকবে।</div>
         <p class="birth-record-note" id="recordNote">সব ঘর পূরণ করে “সনদ তৈরি করুন” চাপুন — যাচাই শেষ হলেই সনদ তৈরি হবে।</p>
         <fieldset id="recordFields" class="birth-record-fields" aria-label="সনদের তথ্য">
           <div id="recView"></div>
         </fieldset>
-        <div class="birth-record-footer"><button type="button" class="btn" id="b3" onclick="step3()">সনদ তৈরি করুন →</button></div>
+        <div class="birth-record-footer">
+          <button type="button" class="btn-secondary" id="bExitManual" onclick="exitManual()" hidden>← Auto যাচাইয়ে ফিরুন</button>
+          <button type="button" class="btn" id="bManualCreate" onclick="manualCreate()" hidden>Manual তৈরি করুন →</button>
+          <button type="button" class="btn" id="b3" onclick="step3()">সনদ তৈরি করুন →</button>
+        </div>
       </section>
     </div>
 
     <dialog class="birth-dialog" id="w2" aria-labelledby="captchaHeading" aria-describedby="captchaInstruction">
       <div class="birth-dialog-header">
         <div>
-          <h3 id="captchaHeading">ক্যাপচা যাচাই</h3>
-          <p id="captchaInstruction">ছবির অক্ষরগুলো লিখে যাচাই করুন।</p>
+          <h3 id="captchaHeading">যাচাই</h3>
+          <p id="captchaInstruction">“আমি রোবট নই” ঘরে টিক দিয়ে যাচাই করুন।</p>
         </div>
         <button type="button" class="birth-dialog-close" onclick="closeCaptcha()" aria-label="পপআপ বন্ধ করুন">×</button>
       </div>
       <div class="birth-dialog-body">
-        <div class="birth-captcha-frame">
-          <img class="captcha-img" id="capImg" alt="BDRIS ক্যাপচা" hidden>
-          <span id="captchaNote" role="status"></span>
+        <button type="button" class="robot-card" id="robotCard" onclick="tickRobot()" aria-pressed="false">
+          <span class="robot-box" id="robotBox"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5 L9.5 18 L20 6"/></svg></span>
+          <span>
+            <span class="robot-label" id="robotLabel">আমি রোবট নই</span>
+            <span class="robot-sub" id="robotSub" style="display:block;">সব তথ্য ঠিক থাকলে ঘরে টিক দিন</span>
+          </span>
+        </button>
+        <div style="height:14px;"></div>
+        <button type="button" class="btn birth-verify-button" id="b2" onclick="step2()" disabled>যাচাই করুন →</button>
+        <div class="mode-switch">
+          <button type="button" class="btn-secondary" onclick="enterManual()">যাচাই হচ্ছে না? Manual mode</button>
         </div>
-        <form onsubmit="event.preventDefault();step2()">
-          <div class="field">
-            <label for="capAns">ক্যাপচা উত্তর</label>
-            <input id="capAns" placeholder="ছবির অক্ষর লিখুন" autocomplete="off" autocapitalize="off" spellcheck="false" disabled>
-          </div>
-          <div class="birth-captcha-actions">
-            <button type="button" class="btn-secondary" id="bRefresh" onclick="step1()">নতুন ছবি</button>
-            <button type="button" class="btn-secondary" id="bAuto" onclick="autoSolve()" hidden>স্বয়ংক্রিয় সমাধান</button>
-          </div>
-          <button type="submit" class="btn birth-verify-button" id="b2" disabled>যাচাই করুন →</button>
-        </form>
         <div class="birth-notice" id="birthCaptchaNotice"></div>
       </div>
     </dialog>
@@ -353,7 +398,7 @@ async function loadPrice(){
     if (el) el.textContent = 'সেবা চার্জ লোড করা যায়নি';
   }
 }
-const S={sessionId:null,brn:'',dob:'',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false,createAfterVerify:false,creating:false,captchaLoadedAt:0};
+const S={sessionId:null,brn:'',dob:'',nameEn:'',mobile:'',altchaPayload:null,robotState:'idle',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false,createAfterVerify:false,creating:false,captchaLoadedAt:0,manual:false,manualAttemptKey:null,manualRecord:null};
 const recordFields=[
   ['office1','অফিসের নাম'],['office2','অফিসের ঠিকানা'],
   ['brn','জন্ম নিবন্ধন নম্বর'],['nameBn','নাম (বাংলা)'],['nameEn','নাম (ইংরেজি)'],
@@ -423,21 +468,29 @@ function syncEntryToRecord(){
   const recDob=document.getElementById('rec_dob');
   if(recBrn)recBrn.value=brn;
   if(recDob)recDob.value=dob?dob.replace(/-/g,'/'):'';
-  return {brn,dob};
+  const nameEn=document.getElementById('nameEn').value.trim();
+  const recName=document.getElementById('rec_nameEn');
+  if(recName&&nameEn)recName.value=nameEn;
+  const mobile=asciiDigits(document.getElementById('mobile').value).replace(/\D/g,'');
+  return {brn,dob,nameEn,mobile};
 }
 function readEntryIdentity(){
-  const {brn,dob}=syncEntryToRecord();
-  if(!/^\d{17}$/.test(brn))return {brn,dob,error:'BRN ঠিক ১৭ সংখ্যার হতে হবে।'};
-  if(!document.getElementById('dob').value.trim())return {brn,dob,error:'জন্ম তারিখ দিন।'};
-  if(!dob)return {brn,dob,error:'জন্ম তারিখ ঠিকভাবে দিন (দিন-মাস-বছর)।'};
+  const {brn,dob,nameEn,mobile}=syncEntryToRecord();
+  if(!/^\d{17}$/.test(brn))return {brn,dob,nameEn,mobile,error:'BRN ঠিক ১৭ সংখ্যার হতে হবে।'};
+  if(!document.getElementById('dob').value.trim())return {brn,dob,nameEn,mobile,error:'জন্ম তারিখ দিন।'};
+  if(!dob)return {brn,dob,nameEn,mobile,error:'জন্ম তারিখ ঠিকভাবে দিন (দিন-মাস-বছর)।'};
+  if(!nameEn)return {brn,dob,nameEn,mobile,error:'ইংরেজি নাম দিন।'};
+  if(!/^[A-Za-z]+(?:[ '-][A-Za-z]+)*$/.test(nameEn))return {brn,dob,nameEn,mobile,error:'নাম ইংরেজি অক্ষরে দিন।'};
+  if(!/^01[3-9]\d{8}$/.test(mobile))return {brn,dob,nameEn,mobile,error:'মোবাইল নম্বর ঠিক ১১ সংখ্যার দিন।'};
   document.getElementById('brn').value=brn;
   document.getElementById('dob').value=dob;
-  return {brn,dob,error:''};
+  document.getElementById('mobile').value=mobile;
+  return {brn,dob,nameEn,mobile,error:''};
 }
 function bindEntryForm(){
-  for(const id of ['brn','dob']){
+  for(const id of ['brn','dob','nameEn','mobile']){
     const input=document.getElementById(id);
-    input.addEventListener('input',syncEntryToRecord);
+    input.addEventListener('input',()=>{syncEntryToRecord();resetRobot();});
     input.addEventListener('change',syncEntryToRecord);
     input.addEventListener('keydown',event=>{
       if(event.key==='Enter'){event.preventDefault();openCaptcha();}
@@ -595,28 +648,30 @@ function syncVerificationControls(){
   const pending=S.captchaPending;
   const verified=Boolean(S.record);
   const locked=Boolean(S.attemptKey)&&!S.editingIdentity;
-  const captchaReady=Boolean(S.sessionId)&&!verified;
-  for(const id of ['brn','dob'])document.getElementById(id).readOnly=pending||locked;
+  for(const id of ['brn','dob','nameEn','mobile'])document.getElementById(id).readOnly=pending||locked;
   const initial=document.getElementById('b1');
-  initial.hidden=verified;
+  initial.hidden=verified||S.manual;
   initial.disabled=pending;
   initial.textContent=pending?'অপেক্ষা করুন…':'যাচাই করে তথ্য আনুন →';
   const edit=document.getElementById('bEditIdentity');
-  edit.hidden=!locked||verified;
+  edit.hidden=!locked||verified||S.manual;
   edit.disabled=pending;
-  const refresh=document.getElementById('bRefresh');
-  refresh.disabled=pending||verified;
-  const auto=document.getElementById('bAuto');
-  auto.hidden=!captchaReady;
-  auto.disabled=pending||S.autoSolving||!captchaReady;
-  document.getElementById('capImg').hidden=!captchaReady;
-  document.getElementById('capAns').disabled=pending||!captchaReady;
-  const note=document.getElementById('captchaNote');
-  note.hidden=captchaReady;
-  note.textContent=refresh.hasAttribute('aria-busy')?'ক্যাপচা আনা হচ্ছে…':'ক্যাপচা পেতে নতুন ছবি চাপুন।';
-  const verify=document.getElementById('b2');
-  verify.disabled=pending||!captchaReady;
-  // Form stays open before verify; Create runs verify first (step3).
+  document.getElementById('modeSwitch').hidden=S.manual||verified;
+  document.getElementById('manualBanner').classList.toggle('on',S.manual);
+  document.getElementById('bExitManual').hidden=!S.manual;
+  document.getElementById('bManualCreate').hidden=!S.manual;
+  document.getElementById('b3').hidden=S.manual;
+  const card=document.getElementById('robotCard');
+  card.disabled=pending||S.robotState==='verifying'||S.robotState==='verified';
+  card.classList.toggle('verifying',S.robotState==='verifying');
+  card.classList.toggle('verified',S.robotState==='verified');
+  card.setAttribute('aria-pressed',S.robotState==='verified'?'true':'false');
+  document.getElementById('robotBox').innerHTML=S.robotState==='verifying'
+    ? '<span class="robot-spin" aria-hidden="true"></span>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5 L9.5 18 L20 6"/></svg>';
+  document.getElementById('robotLabel').textContent=S.robotState==='verified'?'Verified ✓':S.robotState==='verifying'?'যাচাই হচ্ছে…':'আমি রোবট নই';
+  document.getElementById('robotSub').textContent=S.robotState==='verified'?'এবার “যাচাই করুন” চাপুন':S.robotState==='verifying'?'এক মুহূর্ত অপেক্ষা করুন':'সব তথ্য ঠিক থাকলে ঘরে টিক দিন';
+  document.getElementById('b2').disabled=pending||S.robotState!=='verified'||!S.altchaPayload;
   document.getElementById('b3').disabled=pending||S.creating;
 }
 
@@ -626,10 +681,49 @@ function captchaBusy(id,on,label){
   syncVerificationControls();
 }
 
-function clearConsumedCaptcha(){
-  S.sessionId=null;
-  S.captchaLoadedAt=0;
-  document.getElementById('capAns').value='';
+function clearConsumedCaptcha(){ resetRobot(); }
+function resetRobot(){
+  if(S.robotState==='verifying')return;
+  S.altchaPayload=null;
+  S.robotState='idle';
+  syncVerificationControls();
+}
+// Customer ticks the box themselves; their browser solves the
+// ALTCHA proof-of-work challenge fetched untouched from BDRIS.
+async function tickRobot(){
+  if(S.captchaPending||S.robotState==='verifying'||S.robotState==='verified')return;
+  const identity=readEntryIdentity();
+  if(identity.error){showErr(identity.error);return;}
+  S.robotState='verifying';syncVerificationControls();
+  try{
+    const r=await ABC.api(API+'/api/altcha-challenge',{timeout:25000,retryNetwork:false});
+    const j=await r.json().catch(()=>null);
+    if(!r.ok||!j?.success||!j.challenge)throw new Error(j?.error||'যাচাই ঘর আনা যায়নি — আবার টিক দিন।');
+    const c=j.challenge;
+    const started=Date.now();
+    const enc=new TextEncoder();
+    let number=null;
+    const max=Number(c.maxnumber)||1000000;
+    for(let n=0;n<=max;n++){
+      const digest=await crypto.subtle.digest('SHA-256',enc.encode(String(c.salt)+n));
+      const hex=[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
+      if(hex===c.challenge){number=n;break;}
+      if(n%200===199)await new Promise(res=>setTimeout(res,0));
+    }
+    if(number===null)throw new Error('যাচাই ঘর মেলেনি — আবার টিক দিন।');
+    S.altchaPayload=btoa(JSON.stringify({algorithm:c.algorithm,challenge:c.challenge,number,salt:c.salt,signature:c.signature,took:Date.now()-started}));
+    S.brn=identity.brn;S.dob=identity.dob;S.nameEn=identity.nameEn;S.mobile=identity.mobile;
+    if(!S.attemptKey||S.editingIdentity){
+      S.attemptKey=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'att-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+      S.verifyUnconfirmed=false;
+    }
+    S.editingIdentity=false;
+    S.robotState='verified';
+    clearResultMessage();
+  }catch(e){
+    S.altchaPayload=null;S.robotState='idle';
+    showErr(e.message||'যাচাই ঘর আনা যায়নি — আবার টিক দিন।');
+  }finally{syncVerificationControls();}
 }
 
 function showCaptcha(){
@@ -652,20 +746,11 @@ captchaDialog.addEventListener('cancel',event=>{
 
 function openCaptcha(){
   if(S.captchaPending||S.record||captchaDialog.open)return;
-  // Re-read the entry fields every press: a value changed after the
-  // captcha loaded must not verify against the stale BRN/DOB.
   const identity=readEntryIdentity();
   if(identity.error){S.createAfterVerify=false;showErr(identity.error);return;}
-  // Server captcha sessions live 5 minutes; reopening the dialog
-  // with a stale image only earns a CAPTCHA_EXPIRED verify failure.
-  const captchaStale=S.sessionId&&Date.now()-S.captchaLoadedAt>4*60*1000;
-  if(!S.sessionId||captchaStale||identity.brn!==S.brn||identity.dob!==S.dob){
-    if(S.sessionId)clearConsumedCaptcha();
-    step1();
-    return;
-  }
+  if(identity.brn!==S.brn||identity.dob!==S.dob||identity.nameEn!==S.nameEn||identity.mobile!==S.mobile)resetRobot();
   showCaptcha();
-  document.getElementById('capAns').focus();
+  syncVerificationControls();
 }
 
 function editIdentity(){
@@ -679,99 +764,22 @@ function editIdentity(){
   document.getElementById('brn').focus();
 }
 
-async function step1(){
-  if(S.captchaPending||S.record)return;
-  const identity=readEntryIdentity();
-  if(identity.error){S.createAfterVerify=false;showErr(identity.error);return;}
-  const brn=identity.brn;
-  const dob=identity.dob;
-  const sameAttempt=S.attemptKey&&S.brn===brn&&S.dob===dob;
-  let captchaLoaded=false;
-  showCaptcha();
-  captchaBusy('bRefresh',true,'ছবি আনা হচ্ছে…');
-  try{
-    const r=await ABC.api(API+'/api/captcha',{timeout:25000,retryNetwork:false});
-    const j=await r.json().catch(()=>null);
-    if(!r.ok||!j?.success||!j.sessionId||!j.image){
-      const fallback=r.status===504?'ক্যাপচা আনার অনুরোধের সময় শেষ হয়েছে।':'ক্যাপচা সার্ভারের জবাব পাওয়া যায়নি। আবার চেষ্টা করুন।';
-      throw new Error(j?.message||(j?.error!=='NETWORK_ERROR'&&j?.error)||fallback);
-    }
-    S.brn=brn;S.dob=dob;
-    S.sessionId=j.sessionId;
-    S.captchaLoadedAt=Date.now();
-    S.editingIdentity=false;
-    // A replacement captcha for the same verification keeps its charge key.
-    if(!sameAttempt){
-      S.attemptKey=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'att-'+Date.now()+'-'+Math.random().toString(36).slice(2);
-      S.verifyUnconfirmed=false;
-    }
-    hideFailReceipt();
-    document.getElementById('capImg').src=j.image;
-    document.getElementById('capAns').value='';
-    captchaLoaded=true;
-  }catch(e){showErr(e.message||'ক্যাপচা আনতে ব্যর্থ। আবার চেষ্টা করুন।');}
-  finally{
-    captchaBusy('bRefresh',false);
-    if(captchaLoaded&&captchaDialog.open)document.getElementById('capAns').focus();
-  }
-}
-async function autoSolve(){
-  if(!captchaDialog.open||S.captchaPending||S.autoSolving||!S.sessionId||S.record)return;
-  const sessionId=S.sessionId;
-  const answer=document.getElementById('capAns');
-  answer.focus();
-  if(answer.value.trim())return;
-  const stillCurrent=()=>captchaDialog.open&&S.sessionId===sessionId&&!S.captchaPending&&!S.record;
-  S.autoSolving=true;
-  busy('bAuto',true,'চেষ্টা চলছে…');
-  syncVerificationControls();
-  try{
-    const r=await ABC.api(API+'/api/solve-captcha',{method:'POST',body:{sessionId},retryNetwork:false});
-    const j=await r.json().catch(()=>null);
-    if(!stillCurrent())return;
-    if(j?.code==='CAPTCHA_EXPIRED'){
-      clearConsumedCaptcha();
-      showErr('ক্যাপচার মেয়াদ শেষ হয়েছে। “নতুন ছবি” চাপুন।');
-      return;
-    }
-    if(answer.value.trim())return;
-    if(!r.ok||!j?.success||!j.answer)throw new Error('Auto answer unavailable');
-    answer.value=j.answer;
-    showOk('স্বয়ংক্রিয় সমাধান বসানো হয়েছে ✓');
-  }catch(_){
-    if(stillCurrent()&&!answer.value.trim())showErr('স্বয়ংক্রিয় উত্তর পাওয়া যায়নি। ছবির উত্তর নিজে লিখে যাচাই করুন।');
-  }finally{
-    S.autoSolving=false;
-    busy('bAuto',false);
-    syncVerificationControls();
-  }
-}
 async function step2(){
-  if(!captchaDialog.open||S.captchaPending||!S.sessionId||S.record)return;
-  const ans=document.getElementById('capAns').value.trim();
-  if(!ans){showErr('ক্যাপচা উত্তর লিখুন।');return;}
-  const sessionId=S.sessionId;
+  if(!captchaDialog.open||S.captchaPending||S.robotState!=='verified'||!S.altchaPayload||S.record)return;
   let receivedRecord=false;
-  captchaBusy('b2',true,'BDRIS যাচাই চলছে… (৩০-৬০ সেকেন্ড লাগতে পারে)');
+  captchaBusy('b2',true,'BDRIS যাচাই চলছে…');
   try{
-    // The answer is single-use even though the charge has an idempotency key.
-    const r=await ABC.api(API+'/api/verify',{method:'POST',body:{sessionId,brn:S.brn,dob:S.dob,captcha:ans,idempotency_key:S.attemptKey},timeout:65000,retryNetwork:false});
+    const r=await ABC.api(API+'/api/verify',{method:'POST',body:{brn:S.brn,dob:S.dob,nameEn:S.nameEn,mobileNo:S.mobile,altcha:S.altchaPayload,idempotency_key:S.attemptKey},timeout:65000,retryNetwork:false});
     const j=await r.json().catch(()=>null);
     if(!j)throw new Error('Verification response unavailable');
     if(!r.ok||!j.success||!j.data){
-      const confirmedFailure=j.code==='CAPTCHA_EXPIRED'||j.code==='BDRIS_CONNECTION_FAILED'||(r.ok&&j.success===false);
+      const confirmedFailure=j.code==='BDRIS_CONNECTION_FAILED'||(r.ok&&j.success===false);
       if(!confirmedFailure&&(r.status>=500||r.ok))throw new Error('Verification result unavailable');
       const message=j.message||j.error||'যাচাই ব্যর্থ।';
-      if(confirmedFailure){
-        if(!S.verifyUnconfirmed)reportEngineFailure('birth-final',S.brn,message);
-        clearConsumedCaptcha();
-      }
-      if(j.code==='BDRIS_NO_RECORD'){
-        closeCaptcha();
-        showErr(message);
-        return;
-      }
-      showErr(message+(confirmedFailure?' আবার যাচাই করতে “নতুন ছবি” চাপুন।':''));
+      if(confirmedFailure&&!S.verifyUnconfirmed)reportEngineFailure('birth-final',S.brn,message);
+      resetRobot();
+      if(j.code==='BDRIS_NO_RECORD'){closeCaptcha();showErr(message);return;}
+      showErr(message);
       return;
     }
     receivedRecord=true;
@@ -785,17 +793,73 @@ async function step2(){
     S.createAfterVerify=false;
     closeCaptcha(true);
     showOk('যাচাই করা তথ্য পাওয়া গেছে। সেবা চার্জ কাটা হয়েছে।');hideFailReceipt();
-    // One Create press: verify success continues straight to output.
     if(createNow)step3();
     ABC.api('/auth/me').then(r=>r.ok?r.json():null).then(d=>showWalletBalance(d?.user)).catch(()=>{});
   }catch(e){
+    resetRobot();
     if(receivedRecord)showErr('যাচাই করা তথ্য দেখানো যায়নি।');
     else{
       S.verifyUnconfirmed=true;
-      clearConsumedCaptcha();
-      showErr('যাচাইয়ের ফল পাওয়া যায়নি। একই তথ্য দিয়ে আবার চেষ্টা করতে “নতুন ছবি” চাপুন।');
+      showErr('যাচাইয়ের ফল পাওয়া যায়নি। আবার টিক দিয়ে চেষ্টা করুন।');
     }
-  }finally{captchaBusy('b2',false);}
+  }finally{captchaBusy('b2',false);syncVerificationControls();}
+}
+// --- Manual mode: clean separate section, never claimed verified ---
+function enterManual(){
+  closeCaptcha();
+  S.manual=true;
+  S.createAfterVerify=false;
+  document.getElementById('w1').hidden=true;
+  document.getElementById('recordNote').textContent='সব ঘর হাতে পূরণ করে “Manual তৈরি করুন” চাপুন।';
+  clearResultMessage();
+  syncVerificationControls();
+  document.getElementById('w3').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});
+}
+function exitManual(){
+  S.manual=false;
+  document.getElementById('w1').hidden=false;
+  document.getElementById('recordNote').textContent='সব ঘর পূরণ করে “সনদ তৈরি করুন” চাপুন — যাচাই শেষ হলেই সনদ তৈরি হবে।';
+  syncVerificationControls();
+}
+function collectManualFromForm(){
+  const record={};
+  for(const [key] of recordFields){
+    const input=document.getElementById('rec_'+key);
+    if(input)record[key]=recordDateFields.has(key)?normalizeRecordDate(input.value):key==='sex'?normalizeSexValue(input.value):input.value;
+    for(const alias of recordFieldAliases[key]||[])record[alias]=record[key];
+  }
+  const entry=syncEntryToRecord();
+  if(!record.brn)record.brn=entry.brn;
+  if(!record.dob&&entry.dob)record.dob=entry.dob.replace(/-/g,'/');
+  if(!record.nameEn)record.nameEn=entry.nameEn;
+  delete record.dobWords;
+  return record;
+}
+async function manualCreate(){
+  if(!S.manual||S.creating)return;
+  S.creating=true;
+  if(!S.manualAttemptKey)S.manualAttemptKey=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'manual-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+  S.manualRecord=collectManualFromForm();
+  busy('bManualCreate',true,'Manual তৈরি হচ্ছে…');
+  try{
+    const r=await ABC.api(API+'/api/manual-preview',{method:'POST',body:Object.assign({},S.manualRecord,{idempotency_key:S.manualAttemptKey}),timeout:60000,retryNetwork:false});
+    const j=await r.json().catch(()=>null);
+    if(!r.ok||!j?.success||typeof j.html!=='string'||!j.html.trim()){
+      throw new Error(j?.message||j?.error||'Manual প্রিভিউ পাওয়া যায়নি। আবার চাপুন।');
+    }
+    if(j.idempotency_key)S.manualAttemptKey=j.idempotency_key;
+    S.pdf=null;
+    document.getElementById('certFrame').srcdoc=j.html;
+    showPreview();
+    showOk('Manual প্রিভিউ প্রস্তুত — BDRIS যাচাই হয়নি। নিচের বোতাম থেকে PDF ডাউনলোড করুন।');
+    ABC.api('/auth/me').then(r=>r.ok?r.json():null).then(d=>showWalletBalance(d?.user)).catch(()=>{});
+  }catch(e){
+    showErr(e.message||'Manual তৈরি ব্যর্থ। আবার চেষ্টা করুন।');
+  }finally{
+    S.creating=false;
+    busy('bManualCreate',false);
+    syncVerificationControls();
+  }
 }
 async function step3(){
   const create=document.getElementById('b3');
@@ -863,15 +927,15 @@ function reportEngineJob(engineId, refNo, name, blob, fname){
   }catch(e){return Promise.resolve(false);}
 }
 async function dlPdf(){
-  if(!S.record||document.getElementById('b4').disabled)return;
-  collectRecordFromForm();
+  if((!S.record&&!S.manualRecord)||document.getElementById('b4').disabled)return;
+  if(S.manual)S.manualRecord=collectManualFromForm();else collectRecordFromForm();
   busy('b4',true,'PDF তৈরি হচ্ছে…');
   try{
-    const body=Object.assign({},S.record,{idempotency_key:S.attemptKey});
+    const body=Object.assign({},S.manual?S.manualRecord:S.record,{idempotency_key:S.manual?S.manualAttemptKey:S.attemptKey});
     const key=JSON.stringify(body);
     let pdf=S.pdf;
     if(!pdf||pdf.key!==key){
-      const r=await ABC.api(API+'/generate-pdf',{method:'POST',body,timeout:75000,retryNetwork:false});
+      const r=await ABC.api(API+(S.manual?'/api/manual-pdf':'/generate-pdf'),{method:'POST',body,timeout:75000,retryNetwork:false});
       if(!r.ok){
         const error=await r.json().catch(()=>({}));
         if(error.error==='PDF_BUSY'){showErr(error.message);return;}
@@ -881,7 +945,7 @@ async function dlPdf(){
       pdf={key,blob:await r.blob(),saved:false,saving:false};
       S.pdf=pdf;
     }
-    const filename='Certificate_'+(S.record.brn||S.brn)+'.pdf';
+    const filename='Certificate_'+((S.manual?S.manualRecord:S.record).brn||S.brn)+'.pdf';
     const a=document.createElement('a');
     const url=URL.createObjectURL(pdf.blob);
     a.href=url;
@@ -890,7 +954,7 @@ async function dlPdf(){
     setTimeout(()=>URL.revokeObjectURL(url),60000);
     if(!pdf.saved&&!pdf.saving){
       pdf.saving=true;
-      reportEngineJob('birth-final',S.brn,S.record.nameEn||S.record.nameBn||'',pdf.blob,filename).then(saved=>{
+      reportEngineJob('birth-final',S.brn,(S.manual?S.manualRecord:S.record).nameEn||(S.manual?S.manualRecord:S.record).nameBn||'',pdf.blob,filename).then(saved=>{
         pdf.saved=saved;
         pdf.saving=false;
       });

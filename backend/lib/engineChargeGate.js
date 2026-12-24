@@ -86,10 +86,12 @@ async function telegramGateNotify(db, engineId, serviceId, userId, price, attemp
 // previously charged attempt; `free` paths pass through untouched.
 function policyFor(engineKind, relPath, method) {
   if (method === 'GET' && relPath === '/api/captcha') return 'free';
+  if (engineKind === 'birth' && method === 'GET' && relPath === '/api/altcha-challenge') return 'free';
+  if (engineKind === 'birth' && method === 'POST' && relPath === '/api/manual-preview') return 'manual';
   if (method === 'POST' && relPath === '/api/solve-captcha') return 'free';
   if (method === 'POST' && relPath === '/api/verify') return 'verify';
   if (engineKind === 'birth') {
-    if (method === 'POST' && (relPath === '/api/preview' || relPath === '/generate-pdf')) return 'render';
+    if (method === 'POST' && (relPath === '/api/preview' || relPath === '/generate-pdf' || relPath === '/api/manual-pdf')) return 'render';
   } else if (engineKind === 'death') {
     if (method === 'POST' && (relPath === '/api/preview' || relPath === '/api/pdf')) return 'render';
   }
@@ -361,6 +363,57 @@ function chargeGate(engineId, engineKind, mount, deps) {
           return gateError(res, 500, 'GATE_FAILED', 'চার্জ যাচাইয়ে সমস্যা হয়েছে — আবার চেষ্টা করুন।');
         }
         req.headers[RENDER_TOKEN_HEADER] = token;
+        return next();
+      }
+
+
+      if (policy === 'manual') {
+        // Manual mode (verify down/failed): hand-filled output,
+        // labelled unverified by the engine. Same price, charged
+        // once per attempt ONLY when the output is produced.
+        if (!hasFee) return birthPriceUnavailable(res);
+        const { balance, lockedCredit } = await balanceAndCredit(db, serviceCredits, userId, serviceId);
+        if (balance + lockedCredit < price) {
+          return gateError(res, 402, 'INSUFFICIENT_BALANCE', `পর্যাপ্ত ব্যালেন্স নেই। তৈরি করতে ৳${price} প্রয়োজন, বর্তমান ব্যালেন্স ৳${balance}।`);
+        }
+        let attemptKey = attemptKeyOf(req.body);
+        let generatedKey = false;
+        if (!attemptKey) { attemptKey = 'manual-' + crypto.randomUUID(); generatedKey = true; }
+        const orderKey = orderKeyOf(engineId, attemptKey);
+        const ref = txRefOf(engineId, attemptKey);
+        if (await hasChargedOrder(db, userId, orderKey)) {
+          const token = mintRenderToken(engineKind, userId, attemptKey);
+          if (!token) return gateError(res, 500, 'GATE_FAILED', 'চার্জ যাচাইয়ে সমস্যা হয়েছে — আবার চেষ্টা করুন।');
+          req.headers[RENDER_TOKEN_HEADER] = token;
+          return next();
+        }
+        const token = mintRenderToken(engineKind, userId, attemptKey);
+        if (!token) return gateError(res, 500, 'GATE_FAILED', 'চার্জ যাচাইয়ে সমস্যা হয়েছে — আবার চেষ্টা করুন।');
+        req.headers[RENDER_TOKEN_HEADER] = token;
+        interceptVerifyResponse(res, async (status, body, send) => {
+          let parsed = null;
+          try { parsed = JSON.parse(body.toString('utf8')); } catch (_) { parsed = null; }
+          if (!(status === 200 && parsed && parsed.success === true && typeof parsed.html === 'string')) {
+            return send.forward(status, body); // failed output: never charged
+          }
+          let orderStatus;
+          try {
+            orderStatus = await chargeAndRecordOrder(db, serviceCredits, userId, serviceId, price, ref, orderKey);
+          } catch (e) {
+            if (/INSUFFICIENT_BALANCE/.test(e.message)) {
+              return send.replace(402, { success: false, error: 'INSUFFICIENT_BALANCE', message: `পর্যাপ্ত ব্যালেন্স নেই। তৈরি করতে ৳${price} প্রয়োজন।` });
+            }
+            throw e;
+          }
+          if (orderStatus === 'refunded') {
+            return send.replace(402, { success: false, error: 'CHARGE_REQUIRED', message: 'এই অর্ডারটি রিফান্ড করা হয়েছে। নতুন করে তৈরি করুন (নতুন চার্জ প্রযোজ্য হবে)।' });
+          }
+          if (generatedKey) {
+            parsed.idempotency_key = attemptKey;
+            return send.forward(status, Buffer.from(JSON.stringify(parsed)));
+          }
+          return send.forward(status, body);
+        });
         return next();
       }
 

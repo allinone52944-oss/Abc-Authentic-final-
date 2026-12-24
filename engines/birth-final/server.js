@@ -11,6 +11,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { runPdfJob, sendPdfBusy, pdfKey, getRecentPdf, rememberPdf, renderTokenScope } = require('../shared/pdf-work');
 const { spawn, spawnSync } = require('child_process');
+const { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText } = require('./new-verify');
 
 // AUDIT #5 (2026-11-05): engine-side render check. The backend
 // charge gate mints a short-lived render token for every render it
@@ -912,102 +913,106 @@ function normalizeBdrisData(data) {
     return out;
 }
 
-app.post('/api/verify', async (req, res) => {
-    const { sessionId, brn, dob, captcha } = req.body || {};
-    const s = sessions.get(sessionId);
-    if (!s) return sendCaptchaExpired(res);
-    if (!brn || !dob || !captcha) {
-        return res.status(400).json({ success: false, error: 'BRN, DOB and captcha answer are required.' });
-    }
-    sessions.delete(sessionId); // one-shot session
-    // Birth search only: POST /UBRNVerification/Search from the home form.
-    const formPage = '/';
-    const searchPath = '/UBRNVerification/Search';
-
-    let dobFmt = String(dob).trim().replace(/\//g, '-');
-    // yyyy-MM-dd আকারে normalize করো (input yyyy-MM-dd বা dd-MM-yyyy যাই হোক)
-    const dm = dobFmt.match(/^(\d{1,4})-(\d{1,2})-(\d{1,4})$/);
-    if (dm) {
-        if (dm[1].length === 4) dobFmt = `${dm[1]}-${dm[2].padStart(2, '0')}-${dm[3].padStart(2, '0')}`;
-        else if (dm[3].length === 4) dobFmt = `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
-    }
-
+// --- New everify design (2026-12-24): ALTCHA checkbox + JSON search ---
+// The customer ticks "I'm not a robot" in OUR dialog; their browser
+// solves the ALTCHA proof-of-work challenge (fetched untouched from
+// everify through /api/altcha-challenge) and the payload THEY produced
+// is submitted here. The server never solves or fakes the checkbox.
+app.get('/api/altcha-challenge', async (req, res) => {
     try {
-        const body = new URLSearchParams({
-            __RequestVerificationToken: s.token,
-            CaptchaDeText: s.captchaDeText,
-            ubrn: String(brn).trim(),
-            BirthDate: dobFmt,
-            CaptchaInputText: String(captcha).trim()
+        const r = await fetch(EVERIFY + '/altcha/v1/challenge', {
+            signal: AbortSignal.timeout(CAPTCHA_TIMEOUT_MS),
+            headers: { 'User-Agent': UA, 'Accept': 'application/json' }
         });
-        const r = await fetch(EVERIFY + searchPath, {
+        const j = await r.json().catch(() => null);
+        if (!r.ok || !j || !j.challenge || !j.salt || !j.signature) {
+            return res.status(502).json({ success: false, error: 'যাচাই ঘর আনা যায়নি — আবার চেষ্টা করুন।' });
+        }
+        res.set('Cache-Control', 'no-store').json({ success: true, challenge: j });
+    } catch (e) {
+        if (isBdrisConnectionError(e)) return sendBdrisConnectionError(res);
+        res.status(502).json({ success: false, error: 'যাচাই ঘর আনা যায়নি — আবার চেষ্টা করুন।' });
+    }
+});
+
+// Report PDF -> text via PyMuPDF when present (same python the NID
+// engines use). Best-effort: a miss keeps entry values, never blocks.
+let _pdfPyCmd;
+function findPdfPython() {
+    if (_pdfPyCmd !== undefined) return _pdfPyCmd;
+    const cands = [];
+    if (process.env.PYTHON_PATH) cands.push([process.env.PYTHON_PATH]);
+    cands.push(['python3'], ['python'], ['py', '-3']);
+    for (const c of cands) {
+        try {
+            const r = spawnSync(c[0], c.slice(1).concat(['-c', 'import fitz']), { windowsHide: true, timeout: 15000 });
+            if (r.status === 0) { _pdfPyCmd = c; return _pdfPyCmd; }
+        } catch (e) {}
+    }
+    _pdfPyCmd = null;
+    return null;
+}
+function extractPdfText(buf) {
+    return new Promise((resolve) => {
+        const pyCmd = findPdfPython();
+        if (!pyCmd) return resolve('');
+        let out = '';
+        let done = false;
+        const finish = (v) => { if (!done) { done = true; resolve(v); } };
+        let py;
+        try {
+            py = spawn(pyCmd[0], pyCmd.slice(1).concat(['-c',
+                'import sys,fitz; d=fitz.open(stream=sys.stdin.buffer.read(), filetype="pdf"); print("\\n".join(p.get_text() for p in d))']),
+                { windowsHide: true });
+        } catch (e) { return finish(''); }
+        const killer = setTimeout(() => { try { py.kill(); } catch (_) {} finish(''); }, 20000);
+        py.stdout.on('data', d => { out += d; });
+        py.stderr.on('data', () => {});
+        py.on('error', () => { clearTimeout(killer); finish(''); });
+        py.on('close', code => { clearTimeout(killer); finish(code === 0 ? out : ''); });
+        py.stdin.on('error', () => {});
+        py.stdin.end(buf);
+    });
+}
+
+app.post('/api/verify', async (req, res) => {
+    const { brn, dob, nameEn, mobileNo, altcha } = req.body || {};
+    if (!brn || !dob || !nameEn || !mobileNo) {
+        return res.status(400).json({ success: false, error: 'নম্বর, জন্ম তারিখ, ইংরেজি নাম ও মোবাইল নম্বর দিন।' });
+    }
+    if (!altcha) {
+        return res.status(400).json({ success: false, code: 'ALTCHA_REQUIRED', error: '“আমি রোবট নই” ঘরে টিক দিয়ে যাচাই করুন।' });
+    }
+    try {
+        const r = await fetch(EVERIFY + '/birth-death-verification-service/api/verification', {
             method: 'POST',
             signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
             headers: {
                 'User-Agent': UA,
-                'Cookie': jarHeader(s.jar),
-                'Content-Type': 'application/x-www-form-urlencoded',
-                'Referer': EVERIFY + formPage
+                'Content-Type': 'application/json',
+                'Accept': 'application/pdf, application/json',
+                'Referer': EVERIFY + '/'
             },
-            body
+            body: JSON.stringify(buildVerificationBody({ brn, dob, nameEn, mobileNo, altcha }))
         });
-        const html = await r.text();
-
-        // An upstream HTTP error is not a captcha or result-parser failure.
-        // BDRIS can also return its generic ASP.NET error page with HTTP 200;
-        // detect both before trying to scrape cells from that page.
-        const upstreamErrorPage = /<title>\s*Error\s*<\/title>/i.test(html)
-            && /An error occurred while processing your request/i.test(html);
-        if (!r.ok || upstreamErrorPage) {
-            const statusNote = r.ok ? '' : ` (HTTP ${r.status})`;
-            return res.json({
-                success: false,
-                code: 'BDRIS_UPSTREAM_ERROR',
-                error: 'BDRIS সার্ভার এই মুহূর্তে ফলাফল দিতে পারেনি। কিছুক্ষণ পর নতুন ক্যাপচা নিয়ে আবার চেষ্টা করুন।' + statusNote
-            });
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (!r.ok || !isPdfBuffer(buf)) {
+            let j = null;
+            try { j = JSON.parse(buf.toString('utf8')); } catch (_) {}
+            const clean = cleanVerifyError(r.status, j);
+            return res.json({ success: false, code: clean.code, error: clean.error });
         }
-
-        // Verify diagnostic (audit item 2, 2026-11-07): the BDRIS result
-        // page is NO LONGER written to disk. It used to be saved as
-        // last-result.html and only deleted on success — a failed verify
-        // left a full page of personal data on disk, and the single shared
-        // filename raced between concurrent verifies (one attempt's success
-        // deleted another's diagnostic). The page now lives only in this
-        // request's memory (this `html` variable) and is dropped when the
-        // handler returns. A parse failure still returns the same debug
-        // excerpt (`debug: tds.slice(0, 40)` — cell texts only, no raw
-        // page) in the response, so nothing is lost for debugging.
-
-        if (/error in data retr/i.test(html)) {
-            return res.json({ success: false, error: 'BDRIS error: Error in Data retrieving. Please retry another time.' });
-        }
-
-        const responseText = decodeHtmlEntities(stripNonContent(html).replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
-        if (/\bcaptcha (?:is (?:not valid|invalid)|does not match)\b/i.test(responseText)) {
-            return res.json({ success: false, code: 'CAPTCHA_INVALID', error: 'ক্যাপচার উত্তর মেলেনি।' });
-        }
-        if (/\bno record found\b/i.test(responseText)) {
-            return res.json({
-                success: false,
-                code: 'BDRIS_NO_RECORD',
-                error: 'এই জন্ম নিবন্ধন নম্বর ও জন্মতারিখে রেকর্ড পাওয়া যায়নি। নম্বর ও তারিখ মিলিয়ে দেখুন।'
-            });
-        }
-
-        const rows = [];
-        const tds = extractTdTexts(html, rows);
-        // NB footer table-r baire (<p>/<div>) hole td-th parse-e ashe na —
-        // pura html theke office location niche nao, nahole office2 khali thake.
-        // NB footer table-r baire (<p>/<div>) hole td-th parse-e ashe na —
-        // pura html theke office location niche nao, nahole office2 khali thake.
-        // PERMANENT: namkora extractNbFooterLocation (upore) — entity decode-soho.
-        if (!tds.some(t => /location of the register office/i.test(t))) {
-            const fb = extractNbFooterLocation(html);
-            if (fb) tds.push(fb);
-        }
-        const data = normalizeBdrisData(mapResultData(tds, rows));
-
-        // 6 fallback pairs provided by user (BIRTH records only)
+        // Success: BDRIS returned the Birth Verification Report PDF.
+        // It lives only in this request's memory; fields are mapped
+        // from its text, entry values as the floor.
+        const text = await extractPdfText(buf);
+        const data = normalizeBdrisData(mapReportText(text, {
+            brn: String(brn).trim(),
+            dob: String(dob).trim(),
+            nameEn: String(nameEn).trim()
+        }));
+        // QR fallback: untouched existing logic (result page carries
+        // no extractable QR key in the new design either).
         const qrFallbackList = [
             { code: 'DZIH', url: 'https://bdris.gov.bd/certificate/verify?key=Y2p7chu0b0iI8aWymonnhfkpKoOKE3J5kRsiGb0ZVOe0SqgyoCnMtFT+wx+Ikn/O' },
             { code: 'DMIQ', url: 'https://bdris.gov.bd/certificate/verify?key=5gsdKUqk6MwdcGXYQrJJ3oFDeWtXYcK8sjPw9HTPyimw/CAb4Mia41mwDYBdwU/z' },
@@ -1016,45 +1021,18 @@ app.post('/api/verify', async (req, res) => {
             { code: 'IRIA', url: 'https://bdris.gov.bd/certificate/verify?key=znKwFj1Z1NAmN1Pgt4f/wcjTogYsu7aOytY8p2pk3OvTRDJkegjZjefRlv1GgJ+u' },
             { code: 'ERRD', url: 'https://bdris.gov.bd/certificate/verify?key=S/m6tkNVXq24lDXol5XRdF6zC/FRDZq327Fk7Ur9UJX94kJHLkB5tA2nX83QsVYF' }
         ];
-        // Select one randomly (fallback when the result page carries no QR key)
         const randomQr = qrFallbackList[Math.floor(Math.random() * qrFallbackList.length)];
         data.verificationCode = randomQr.code;
-        data.verificationUrl = randomQr.url; // Use as default fallback
+        data.verificationUrl = randomQr.url;
         data.recordType = 'birth';
-
-        // Auto-extract verification URL/QR from BDRIS response if present (override if found)
-        // Pattern: https://bdris.gov.bd/certificate/verify?key=...
-        const verifyUrlMatch = html.match(/https:\/\/bdris\.gov\.bd\/certificate\/verify\?key=[A-Za-z0-9+\/=%_-]+/);
-        if (verifyUrlMatch) {
-            data.verificationUrl = verifyUrlMatch[0];
-        }
-        // Also check for QR code image src that might contain the key
-        const qrImgMatch = html.match(/<img[^>]+src=["']([^"']*(?:qr|QR|verify)[^"']*)["']/i);
-        if (qrImgMatch && !verifyUrlMatch) {
-            data.qrImageSrc = qrImgMatch[1];
-        }
-        if (!data.brn && !data.nameEn) {
-            if (/\bdoes not match\b/i.test(responseText)) {
-                return res.json({
-                    success: false,
-                    code: 'BDRIS_VERIFICATION_REJECTED',
-                    error: 'BDRIS যাচাই গ্রহণ করেনি। নিবন্ধন নম্বর ও জন্মতারিখ মিলিয়ে আবার চেষ্টা করুন।'
-                });
-            }
-            return res.json({ success: false, error: 'Could not read the result. Fetch a new captcha and try again. (no file saved; see debug excerpt)', debug: tds.slice(0, 40) });
-        }
-        // Missing-field diagnostic — builder app-e ki ki parse hocche dekhte parben.
-        // (registrationOffice NA — output-e office1+office2 i canonical address.)
-        const miss = ['registrationDate', 'issuanceDate', 'office1', 'office2',
+        const miss = ['registrationDate', 'office1', 'office2',
             ...BILINGUAL_LABELS.flatMap(([name]) => [name + 'Bn', name + 'En'])]
             .filter(k => !data[k]);
         if (miss.length) data.missingFields = miss;
-        // Success: data frontend-e geche; the in-memory result page (html)
-        // is dropped when this handler returns — nothing on disk.
         res.json({ success: true, data });
     } catch (e) {
         if (isBdrisConnectionError(e)) return sendBdrisConnectionError(res);
-        res.status(500).json({ success: false, error: e.message });
+        res.status(500).json({ success: false, error: 'যাচাই ব্যর্থ — আবার চেষ্টা করুন।' });
     }
 });
 
@@ -1467,16 +1445,28 @@ function toTemplateFields(d) {
     return t;
 }
 
-app.post('/api/preview', async (req, res) => {
+// Manual mode (verify down/failed): hand-filled output, ALWAYS
+// labelled manual/unverified on the output itself — never presented
+// as BDRIS-verified. Auto verify flow and its gate are untouched.
+const MANUAL_BANNER = '<div style="position:fixed;top:0;left:0;right:0;z-index:9999;background:#b45309;color:#fff;text-align:center;font:700 14px/1.4 sans-serif;padding:8px 12px;">MANUAL — হাতে পূরণ করা, BDRIS যাচাই হয়নি (UNVERIFIED)</div>';
+function withManualBanner(html) {
+    return /<body[^>]*>/i.test(html)
+        ? html.replace(/<body[^>]*>/i, m => m + MANUAL_BANNER)
+        : MANUAL_BANNER + html;
+}
+async function previewHandler(req, res, manual) {
     if (!requireRenderToken(req, res)) return;
     try {
         const d = toTemplateFields(req.body || {});
-        const html = buildCertificateHtml(d, await buildAssets(d));
-        res.json({ success: true, html });
+        let html = buildCertificateHtml(d, await buildAssets(d));
+        if (manual) html = withManualBanner(html);
+        res.json({ success: true, html, manual: Boolean(manual) });
     } catch (e) {
         res.status(500).json({ success: false, error: 'Preview failed.' });
     }
-});
+}
+app.post('/api/preview', (req, res) => previewHandler(req, res, false));
+app.post('/api/manual-preview', (req, res) => previewHandler(req, res, true));
 
 let pdfBrowser;
 let pdfBrowserLaunch;
@@ -1515,7 +1505,7 @@ async function getPdfBrowser() {
     return pdfBrowserLaunch;
 }
 
-app.post('/generate-pdf', async (req, res) => {
+async function pdfHandler(req, res, manual) {
     if (!requireRenderToken(req, res)) return;
     const d = toTemplateFields(req.body || {});
     const { owner, attempt } = renderTokenScope(req.headers[RENDER_TOKEN_HEADER]);
@@ -1537,7 +1527,8 @@ app.post('/generate-pdf', async (req, res) => {
             if (cached) return cached;
             let context;
             try {
-                const html = buildCertificateHtml(d, await buildAssets(d));
+                let html = buildCertificateHtml(d, await buildAssets(d));
+                if (manual) html = withManualBanner(html);
                 mark('assets');
                 const browser = await getPdfBrowser();
                 mark('chrome');
@@ -1586,7 +1577,9 @@ app.post('/generate-pdf', async (req, res) => {
         console.error('PDF generation error:', err);
         if (!res.destroyed) res.status(500).json({ success: false, error: 'Failed to generate PDF' });
     }
-});
+}
+app.post('/generate-pdf', (req, res) => pdfHandler(req, res, false));
+app.post('/api/manual-pdf', (req, res) => pdfHandler(req, res, true));
 
 if (require.main === module) {
     const srv = app.listen(port, '127.0.0.1', () => {

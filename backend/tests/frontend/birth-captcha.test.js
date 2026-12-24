@@ -1,60 +1,37 @@
 'use strict';
-
+/* New everify design wiring: ALTCHA checkbox ticked by the customer,
+   name+mobile entry fields, clean separate manual mode. */
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 
 const page = fs.readFileSync(path.join(__dirname, '../../../frontend/birth-final.html'), 'utf8');
 
-function startCaptchaRequest() {
-  const nodes = new Map();
-  const getElementById = id => {
-    if (!nodes.has(id)) {
-      nodes.set(id, { value: '', focus: jest.fn(), hasAttribute: () => false });
-    }
-    return nodes.get(id);
-  };
-  let resolve;
-  const api = jest.fn(() => new Promise(done => { resolve = done; }));
-  const S = { sessionId: 'fixture', captchaPending: false, autoSolving: false };
-  const context = {
-    S, API: '/bdris-engine', ABC: { api }, document: { getElementById },
-    captchaDialog: { open: true }, busy: jest.fn(), showErr: jest.fn(), showOk: jest.fn(),
-    clearConsumedCaptcha: jest.fn(),
-  };
-  vm.runInNewContext(
-    page.slice(page.indexOf('function syncVerificationControls()'), page.indexOf('function captchaBusy(')) +
-      page.slice(page.indexOf('async function autoSolve()'), page.indexOf('async function step2()')),
-    context
-  );
-  const pending = context.autoSolve();
-  return { ...context, api, getElementById, pending, resolve };
-}
-
-test('an unavailable automatic answer leaves manual entry usable and shows a Bengali message', async () => {
-  const request = startCaptchaRequest();
-  expect(request.getElementById('capAns').disabled).toBe(false);
-  expect(request.getElementById('b2').disabled).toBe(false);
-  expect(request.api).toHaveBeenCalledWith('/bdris-engine/api/solve-captcha', expect.objectContaining({ retryNetwork: false }));
-  request.resolve({ ok: false, json: async () => ({ error: 'NETWORK_ERROR' }) });
-  await request.pending;
-  expect(request.showErr).toHaveBeenCalledWith('স্বয়ংক্রিয় উত্তর পাওয়া যায়নি। ছবির উত্তর নিজে লিখে যাচাই করুন।');
-  expect(request.S.sessionId).toBe('fixture');
-  expect(request.getElementById('bAuto').disabled).toBe(false);
+test('entry form carries name and mobile, synced to record', () => {
+  expect(page).toContain('id="nameEn"');
+  expect(page).toContain('id="mobile"');
+  expect(page).toContain("document.getElementById('rec_nameEn')");
+  expect(page).toContain('/^01[3-9]\\d{8}$/');
 });
 
-test('a late answer leaves manual input and a replacement captcha alone', async () => {
-  const typed = startCaptchaRequest();
-  typed.getElementById('capAns').value = 'manual';
-  typed.resolve({ ok: true, json: async () => ({ success: true, answer: 'late' }) });
-  await typed.pending;
-  expect(typed.getElementById('capAns').value).toBe('manual');
-  expect(typed.showOk).not.toHaveBeenCalled();
+test('customer ticks robot checkbox; payload is theirs', () => {
+  expect(page).toContain('id="robotCard"');
+  expect(page).toContain('আমি রোবট নই');
+  expect(page).toContain("API+'/api/altcha-challenge'");
+  expect(page).toContain('crypto.subtle.digest');
+  expect(page).toContain('altcha:S.altchaPayload');
+  expect(page).not.toContain('id="capAns"');
+});
 
-  const replaced = startCaptchaRequest();
-  replaced.S.sessionId = 'replacement';
-  replaced.resolve({ ok: false, json: async () => ({ code: 'CAPTCHA_EXPIRED' }) });
-  await replaced.pending;
-  expect(replaced.clearConsumedCaptcha).not.toHaveBeenCalled();
-  expect(replaced.showErr).not.toHaveBeenCalled();
+test('manual mode is separate and labelled unverified', () => {
+  expect(page).toContain('id="manualBanner"');
+  expect(page).toContain('BDRIS যাচাই হবে না');
+  expect(page).toContain("API+'/api/manual-preview'");
+  expect(page).toContain("'/api/manual-pdf'");
+  expect(page).toContain('function enterManual()');
+  expect(page).toContain('function exitManual()');
+});
+
+test('premium motion respects reduced motion', () => {
+  expect(page).toContain('.robot-card.verified .robot-box path');
+  expect(page).toContain('@media (prefers-reduced-motion: reduce)');
 });
