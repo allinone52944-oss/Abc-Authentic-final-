@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { runPdfJob, sendPdfBusy, pdfKey, getRecentPdf, rememberPdf, renderTokenScope } = require('../shared/pdf-work');
 const { spawn, spawnSync } = require('child_process');
-const { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText } = require('./new-verify');
+const { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs } = require('./new-verify');
 
 // AUDIT #5 (2026-11-05): engine-side render check. The backend
 // charge gate mints a short-lived render token for every render it
@@ -945,7 +945,7 @@ function findPdfPython() {
     cands.push(['python3'], ['python'], ['py', '-3']);
     for (const c of cands) {
         try {
-            const r = spawnSync(c[0], c.slice(1).concat(['-c', 'import fitz']), { windowsHide: true, timeout: 15000 });
+            const r = spawnSync(c[0], c.slice(1).concat(['-c', 'import importlib; importlib.import_module("pymupdf") if importlib.util.find_spec("pymupdf") else importlib.import_module("fitz")']), { windowsHide: true, timeout: 15000 });
             if (r.status === 0) { _pdfPyCmd = c; return _pdfPyCmd; }
         } catch (e) {}
     }
@@ -962,7 +962,7 @@ function extractPdfText(buf) {
         let py;
         try {
             py = spawn(pyCmd[0], pyCmd.slice(1).concat(['-c',
-                'import sys,fitz; d=fitz.open(stream=sys.stdin.buffer.read(), filetype="pdf"); print("\\n".join(p.get_text() for p in d))']),
+                'import sys;\ntry:\n import pymupdf\nexcept ImportError:\n import fitz as pymupdf\nd=pymupdf.open(stream=sys.stdin.buffer.read(), filetype="pdf"); print("\\n".join(p.get_text(sort=True) for p in d))']),
                 { windowsHide: true });
         } catch (e) { return finish(''); }
         const killer = setTimeout(() => { try { py.kill(); } catch (_) {} finish(''); }, 20000);
@@ -1005,7 +1005,8 @@ app.post('/api/verify', async (req, res) => {
         // Success: BDRIS returned the Birth Verification Report PDF.
         // It lives only in this request's memory; fields are mapped
         // from its text, entry values as the floor.
-        const text = await extractPdfText(buf);
+        let text = await extractPdfText(buf);
+        if (!text || text.trim().length < 40) text = extractPdfTextJs(buf);
         const data = normalizeBdrisData(mapReportText(text, {
             brn: String(brn).trim(),
             dob: String(dob).trim(),
@@ -1029,6 +1030,7 @@ app.post('/api/verify', async (req, res) => {
             ...BILINGUAL_LABELS.flatMap(([name]) => [name + 'Bn', name + 'En'])]
             .filter(k => !data[k]);
         if (miss.length) data.missingFields = miss;
+        console.log('[birth-verify-map] pdfBytes=' + buf.length + ' textLen=' + String(text || '').length + ' missing=' + miss.length);
         res.json({ success: true, data });
     } catch (e) {
         if (isBdrisConnectionError(e)) return sendBdrisConnectionError(res);
