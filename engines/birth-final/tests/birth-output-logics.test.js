@@ -115,6 +115,17 @@ describe('logic 2 — form birthplace override + both languages (render path)', 
         assert.equal(t.pobBn, 'ইটালি');
     });
 
+    it('prints Kuwait in both languages, including Bengali spelling variants and stale suffixes', () => {
+        for (const pobBn of ['কুয়েত', 'কুয়েত', 'কুয়েত, বাংলাদেশ', 'Kuwait']) {
+            const t = toTemplateFields({ pobEn: 'Kuwait, Bangladesh', pobBn });
+            assert.equal(t.pobEn, 'Kuwait');
+            assert.equal(t.pobBn, 'কুয়েত');
+        }
+        const data = normalizeBdrisData({ placeOfBirthEn: 'Kuwait City, Kuwait', placeOfBirthBn: 'কুয়েত সিটি, কুয়েত' });
+        assert.equal(data.placeOfBirthEn, 'Kuwait');
+        assert.equal(data.placeOfBirthBn, 'কুয়েত');
+    });
+
     it('form birthplace already a single country stays as-is', () => {
         const t = toTemplateFields({ pobEn: 'united kingdom', pobBn: 'যুক্তরাজ্য' });
         assert.equal(t.pobEn, 'United Kingdom');
