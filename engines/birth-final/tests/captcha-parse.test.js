@@ -25,7 +25,7 @@ Module._load = function (request, ...rest) {
   if (request.includes('pdf-work')) return { runPdfJob: () => {}, sendPdfBusy: () => {}, pdfKey: () => '', getRecentPdf: () => null, rememberPdf: () => {}, renderTokenScope: () => '' };
   return origLoad.call(this, request, ...rest);
 };
-const { parseFormPage } = require('../server');
+const { parseFormPage, verifyPageDiag } = require('../server');
 Module._load = origLoad;
 
 const TOK = '<input name="__RequestVerificationToken" type="hidden" value="tok1" />';
@@ -65,4 +65,15 @@ describe('parseFormPage variants', () => {
   it('missing token and det named together', () => {
     assert.throws(() => parseFormPage(IMG), /যাচাই টোকেন, ক্যাপচা ঘর পাওয়া যায়নি/);
   });
+});
+
+it('verifyPageDiag: scrubbed markers, cookie names only', () => {
+  const d = verifyPageDiag('<title>Just a moment...</title><form></form>',
+    { chain: ['302 everify.bdris.gov.bd/', '200 everify.bdris.gov.bd/UBRNVerification'], status: 200, final: 'everify.bdris.gov.bd/UBRNVerification', ctype: 'text/html' },
+    { ASPNET_SessionId: 'SECRETVALUE' });
+  assert.strictEqual(d.hasToken, false);
+  assert.strictEqual(d.hasForm, true);
+  assert.strictEqual(d.blockHint, true);
+  assert.deepStrictEqual(d.cookies, ['ASPNET_SessionId']);
+  assert.ok(!JSON.stringify(d).includes('SECRETVALUE'));
 });

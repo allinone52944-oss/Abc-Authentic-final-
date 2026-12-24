@@ -159,7 +159,7 @@ function sendCaptchaExpired(res) {
     return res.status(400).json({ success: false, error: 'ক্যাপচার মেয়াদ শেষ হয়েছে।', code: 'CAPTCHA_EXPIRED' });
 }
 
-async function eGet(path, jar, signal, extraHeaders) {
+async function eGet(path, jar, signal, extraHeaders, diag) {
     // Manual redirects: Node fetch only exposes the final response's
     // Set-Cookie, so a session cookie set on a 302 hop (BDRIS does
     // this) was silently lost and the form page came back without a
@@ -179,6 +179,7 @@ async function eGet(path, jar, signal, extraHeaders) {
             }
         });
         storeCookies(r.headers.getSetCookie ? r.headers.getSetCookie() : [], jar);
+        if (diag) { const u = new URL(url); diag.chain.push(r.status + ' ' + u.host + u.pathname); diag.status = r.status; diag.final = u.host + u.pathname; diag.ctype = (r.headers.get('content-type') || '').split(';')[0]; }
         const loc = r.headers.get ? r.headers.get('location') : null;
         if (r.status >= 300 && r.status < 400 && loc && hop < 5) {
             url = new URL(loc, url).toString();
@@ -228,6 +229,29 @@ function captchaImgUrl(html) {
     return u;
 }
 
+// Scrubbed journal diagnostic: what page actually came back when the
+// form markers are missing. No token/captcha/cookie VALUES, no body —
+// status, final host/path, content type, title, marker presence,
+// cookie NAMES only. One line the user can paste from journalctl.
+function verifyPageDiag(html, diag, jar) {
+    const text = String(html || '');
+    const title = (text.match(/<title[^>]*>([^<]{0,80})<\/title>/i) || [])[1] || '';
+    return {
+        ...(diag || {}),
+        bytes: text.length,
+        title: decodeHtmlEntities(title).trim().slice(0, 80),
+        hasToken: /__RequestVerificationToken/i.test(text),
+        hasCaptchaField: /CaptchaDeText/i.test(text),
+        hasCaptchaImg: /DefaultCaptcha\/Generate/i.test(text),
+        hasForm: /<form[\s>]/i.test(text),
+        blockHint: /cloudflare|attention required|access denied|are you a robot|just a moment/i.test(text),
+        cookies: Object.keys(jar || {})
+    };
+}
+function logVerifyDiag(stage, html, diag, jar) {
+    try { console.log('[birth-verify-diag] ' + stage + ' ' + JSON.stringify(verifyPageDiag(html, diag, jar))); } catch (_) {}
+}
+
 function parseFormPage(html) {
     const text = String(html || '');
     const token = hiddenFieldValue(text, '__RequestVerificationToken');
@@ -272,7 +296,11 @@ async function solveCaptchaWithGemini(captchaB64, mimeType) {
 // Birth search only (UBRNVerification on the home page). The token+captcha
 // must come from the SAME form page that will receive the search POST.
 app.get('/api/captcha', async (req, res) => {
-    const pagePath = '/';
+    // The birth form lives at /UBRNVerification (death twin uses
+    // /UDRNVerification); home '/' no longer carries token/captcha,
+    // which read as token+captcha+image all missing. Try the real
+    // form first, home only as fallback.
+    const pagePaths = ['/UBRNVerification', '/'];
     let lastErr = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
         // Fresh session (new cookie jar) and fresh timeout per attempt:
@@ -281,10 +309,21 @@ app.get('/api/captcha', async (req, res) => {
         const signal = AbortSignal.timeout(CAPTCHA_TIMEOUT_MS);
         try {
             const jar = {};
-            const pageRes = await eGet(pagePath, jar, signal);
-            if (!pageRes.ok) throw new Error('BDRIS যাচাই পেজ থেকে HTTP ' + pageRes.status + ' এসেছে।');
-            const html = await pageRes.text();
-            const { token, captchaDeText, imgUrl } = parseFormPage(html);
+            let parsed = null, pagePath = pagePaths[0], pageErr = null;
+            for (const cand of pagePaths) {
+                const diag = { chain: [] };
+                const pageRes = await eGet(cand, jar, signal, {
+                    'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate',
+                    'Sec-Fetch-Site': 'none', 'Upgrade-Insecure-Requests': '1'
+                }, diag);
+                const html = await pageRes.text();
+                logVerifyDiag('captcha-page attempt=' + attempt + ' path=' + cand, html, diag, jar);
+                if (!pageRes.ok) { pageErr = new Error('BDRIS যাচাই পেজ থেকে HTTP ' + pageRes.status + ' এসেছে।'); continue; }
+                try { parsed = parseFormPage(html); pagePath = cand; break; }
+                catch (e) { pageErr = e; }
+            }
+            if (!parsed) throw pageErr || new Error('BDRIS যাচাই পেজ পড়া যায়নি — আবার চেষ্টা করুন।');
+            const { token, captchaDeText, imgUrl } = parsed;
 
             const imgRes = await eGet(imgUrl, jar, signal, {
                 'Referer': EVERIFY + pagePath,
@@ -921,7 +960,7 @@ app.post('/api/verify', async (req, res) => {
     }
     sessions.delete(sessionId); // one-shot session
     // Birth search only: POST /UBRNVerification/Search from the home form.
-    const formPage = '/';
+    const formPage = '/UBRNVerification';
     const searchPath = '/UBRNVerification/Search';
 
     let dobFmt = String(dob).trim().replace(/\//g, '-');
@@ -1609,4 +1648,4 @@ function logLine(s) {
 process.on('uncaughtException', (e) => { logLine('UNCAUGHT: ' + (e && e.stack || e)); });
 process.on('unhandledRejection', (e) => { logLine('UNHANDLED: ' + (e && e.stack || e)); });
 
-module.exports = { app, buildCertificateHtml, buildAssets, normalizeBdrisData, normalizePlaceOfBirthEn, normalizePlaceOfBirthBn, toTemplateFields, verifyRenderToken, RENDER_TOKEN_HEADER, parseFormPage };
+module.exports = { app, verifyPageDiag, buildCertificateHtml, buildAssets, normalizeBdrisData, normalizePlaceOfBirthEn, normalizePlaceOfBirthBn, toTemplateFields, verifyRenderToken, RENDER_TOKEN_HEADER, parseFormPage };
