@@ -37,6 +37,8 @@ function makeState(relations, over = {}) {
   state.radios = relations.map((v) => ({
     value: typeof v === 'string' ? v : v.value,
     checked: !!(v && v.checked),
+    form: v && v.form,
+    disabled: !!(v && v.disabled),
     offsetParent: v && v.hidden ? null : {},
     getClientRects: () => (v && v.hidden ? [] : [{}]),
     click() { state.clicked.push(this.value); state.radios.forEach((r) => { r.checked = r === this; }); },
@@ -49,6 +51,7 @@ function fakePage(state) {
     querySelector: (sel) => {
       const s = String(sel);
       if (s.includes('relationWithApplicant') && s.includes(':checked')) return state.radios.find((r) => r.checked) || null;
+      if (s.startsWith('#otp,')) return state.otp || null;
       if (s.includes('declaration')) return state.declaration;
       if (s === '#applicantName') return state.applicantName;
       if (s === 'form') return {};
@@ -167,6 +170,22 @@ describe('item 3: exact relation on the site', () => {
     const r2 = await makeHandler(st2)._ensureDocsAttestation({ wantRelation: 'MOTHER' });
     assert.strictEqual(r2.relationExact, true);
     assert.strictEqual(r2.relation, 'MOTHER');
+  });
+  it('reads the exact checked relation inside the collapsed OTP form', async () => {
+    const form = {};
+    const otp = { form, offsetParent: {}, getClientRects: () => [{}] };
+    const retained = { value: 'SELF', checked: true, hidden: true, form };
+    const st = makeState([retained, { value: 'OTHERS', hidden: true, form }], { otp });
+    const h = makeHandler(st);
+    const exact = await h._ensureDocsAttestation({ wantRelation: 'SELF' });
+    assert.strictEqual(exact.relationExact, true);
+    assert.strictEqual(exact.relationVisible, false);
+    assert.strictEqual((await h._ensureDocsAttestation({ wantRelation: 'OTHERS' })).relationExact, false);
+    assert.deepStrictEqual(st.clicked, []);
+    const disabled = makeState([{ ...retained, disabled: true }], { otp });
+    assert.strictEqual((await makeHandler(disabled)._ensureDocsAttestation({ wantRelation: 'SELF' })).relationExact, false);
+    const unrelated = makeState([{ ...retained, form: {} }], { otp });
+    assert.strictEqual((await makeHandler(unrelated)._ensureDocsAttestation({ wantRelation: 'SELF' })).relationExact, false);
   });
   it('no substitution chain survives in the bot; S4 autofix is exact-or-nothing', () => {
     assert.doesNotMatch(handlerSrc, /vis\.find\(\(r\) => r\.value === 'SELF'\)/);

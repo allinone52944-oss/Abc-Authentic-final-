@@ -2653,22 +2653,28 @@ class StepHandler {
       const out = { declaration: null, relation: null, relationVisible: false, nameFilled: false, namePresent: false };
       const isVis = (e) => !!(e && e.offsetParent !== null && e.getClientRects && e.getClientRects().length);
       // Relation first: picking it may auto-fill #applicantName.
-      let radios = [];
-      try { radios = Array.from(document.querySelectorAll('input[name="relationWithApplicant"]') || []); } catch { radios = []; }
+      const otp = document.querySelector('#otp, input[name="otp"], input[placeholder="OTP"]');
+      const otpForm = isVis(otp) ? otp.form : null;
+      const radios = Array.from(document.querySelectorAll('input[name="relationWithApplicant"]'));
+      const active = radios.filter(r => (!otpForm || r.form === otpForm)
+        && !r.disabled && !(r.matches && r.matches(':disabled')));
       if (radios.length) {
         const same = (v) => v === want
           || (['OTHER', 'OTHERS'].includes(want) && ['OTHER', 'OTHERS'].includes(v));
-        let checked = radios.find((r) => r.checked && isVis(r));
+        const visible = active.filter(isVis);
+        let checked = visible.find(r => r.checked);
         if (want && !(checked && same(String(checked.value || '')))) {
-          // Exact chosen radio only — absent means click nothing.
-          const t = radios.filter(isVis).find((r) => same(String(r.value || '')));
-          if (t) { try { t.click(); } catch { /* read-back decides */ } }
-          checked = radios.find((r) => r.checked && isVis(r));
+          const target = visible.find(r => same(String(r.value || '')));
+          if (target) { try { target.click(); } catch { /* read-back decides */ } }
+          checked = active.find(r => r.checked && isVis(r));
         }
-        const any = checked || radios.find((r) => r.checked);
-        out.relation = any ? String(any.value || '') : null;
+        // On the OTP step the earlier section is collapsed. A checked,
+        // enabled control in this same form still carries the chosen value.
+        const retained = otpForm && !active.some(isVis) ? active.filter(r => r.checked) : [];
+        const selected = checked || (retained.length === 1 ? retained[0] : null);
+        out.relation = selected ? String(selected.value || '') : null;
         out.relationVisible = !!checked;
-        out.relationExact = want ? !!(checked && same(String(checked.value || ''))) : null;
+        out.relationExact = want ? !!(selected && same(out.relation)) : null;
       }
       const boxes = [];
       for (const sel of ['input[name="declaration"]', '#declaration']) {
