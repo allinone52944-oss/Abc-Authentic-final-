@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { runPdfJob, sendPdfBusy, pdfKey, getRecentPdf, rememberPdf, renderTokenScope } = require('../shared/pdf-work');
 const { spawn, spawnSync } = require('child_process');
-const { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, pdfStructureDiag } = require('./new-verify');
+const { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, pdfStructureDiag } = require('./new-verify');
 
 // AUDIT #5 (2026-11-05): engine-side render check. The backend
 // charge gate mints a short-lived render token for every render it
@@ -919,20 +919,9 @@ function normalizeBdrisData(data) {
 // everify through /api/altcha-challenge) and the payload THEY produced
 // is submitted here. The server never solves or fakes the checkbox.
 app.get('/api/altcha-challenge', async (req, res) => {
-    try {
-        const r = await fetch(EVERIFY + '/altcha/v1/challenge', {
-            signal: AbortSignal.timeout(CAPTCHA_TIMEOUT_MS),
-            headers: { 'User-Agent': UA, 'Accept': 'application/json' }
-        });
-        const j = await r.json().catch(() => null);
-        if (!r.ok || !j || !j.challenge || !j.salt || !j.signature) {
-            return res.status(502).json({ success: false, error: 'যাচাই ঘর আনা যায়নি — আবার চেষ্টা করুন।' });
-        }
-        res.set('Cache-Control', 'no-store').json({ success: true, challenge: j });
-    } catch (e) {
-        if (isBdrisConnectionError(e)) return sendBdrisConnectionError(res);
-        res.status(502).json({ success: false, error: 'যাচাই ঘর আনা যায়নি — আবার চেষ্টা করুন।' });
-    }
+    const out = await fetchAltchaChallenge({ base: EVERIFY, ua: UA, timeoutMs: CAPTCHA_TIMEOUT_MS });
+    if (!out.ok) return res.status(502).json({ success: false, code: out.code, error: out.error });
+    res.set('Cache-Control', 'no-store').json({ success: true, challenge: out.challenge });
 });
 
 // Report PDF -> text via PyMuPDF when present (same python the NID
