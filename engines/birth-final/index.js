@@ -72,7 +72,7 @@ function startEngine() {
       const s = line.trim();
       if (!s) continue;
       if (/running on port|listening/i.test(s)) console.log('[birth-final] engine up:', s.slice(0, 120));
-      else if (/^\[birth-verify-(map|diag)\]/.test(s)) console.log(s.slice(0, 300));
+      else if (/^\[(birth-verify-(map|diag)|birth-altcha)\]/.test(s)) console.log(s.slice(0, 300));
     }
   });
   _proc.stderr.on('data', (d) => {

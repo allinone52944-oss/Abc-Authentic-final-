@@ -3,7 +3,7 @@
    Run: node --test engines/birth-final/tests/new-verify.test.js */
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
-const { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, pdfStructureDiag } = require('../new-verify');
+const { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, pdfStructureDiag } = require('../new-verify');
 
 describe('buildVerificationBody', () => {
   it('new-design fields, date normalized', () => {
@@ -140,5 +140,29 @@ describe('pdf extraction robustness (textLen=0 live diag)', () => {
     const text = await extractPdfTextPdfjs(pdf);
     assert.ok(text.includes("Father's Name"), text);
     assert.ok(text.includes('Father En'), text);
+  });
+});
+
+describe('fetchAltchaChallenge', () => {
+  const resp = (status, body, ctype='application/json') => ({ ok: status<300, status, headers:{get:()=>ctype}, json: async()=>body });
+  it('503 HTML twice -> BDRIS_DOWN one line + diag, no values', async () => {
+    const logs=[]; let n=0;
+    const out = await fetchAltchaChallenge({ base:'https://everify.bdris.gov.bd', ua:'x', sleep:async()=>{}, log:l=>logs.push(l),
+      fetchImpl: async()=>{n++; return resp(503,null,'text/html');} });
+    assert.strictEqual(n,2); assert.strictEqual(out.code,'BDRIS_DOWN');
+    assert.ok(out.error.includes('down')); assert.ok(logs[0].includes('status=503'));
+    assert.ok(logs[0].includes('host=everify.bdris.gov.bd'));
+  });
+  it('retry succeeds', async () => {
+    let n=0;
+    const out = await fetchAltchaChallenge({ base:'https://everify.bdris.gov.bd', ua:'x', sleep:async()=>{}, log:()=>{},
+      fetchImpl: async()=> (++n===1 ? resp(503,null,'text/html') : resp(200,{challenge:'c',salt:'s',signature:'g'})) });
+    assert.strictEqual(out.ok,true); assert.strictEqual(out.challenge.challenge,'c');
+  });
+  it('network fail -> unreachable diag err code only', async () => {
+    const logs=[];
+    const out = await fetchAltchaChallenge({ base:'https://everify.bdris.gov.bd', ua:'x', sleep:async()=>{}, log:l=>logs.push(l),
+      fetchImpl: async()=>{ const e=new Error('x'); e.cause={code:'ECONNRESET'}; throw e; } });
+    assert.strictEqual(out.code,'BDRIS_UNREACHABLE'); assert.ok(logs[0].includes('ECONNRESET'));
   });
 });

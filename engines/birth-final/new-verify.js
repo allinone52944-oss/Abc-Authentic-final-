@@ -263,4 +263,37 @@ async function ocrFromPng(pngBuf) {
   } catch (_) { return ''; }
 }
 
-module.exports = { buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, pdfStructureDiag };
+
+/* Fetch ALTCHA challenge untouched from everify. One bounded retry on
+   upstream 5xx/network (everify returned 503 HTML "Service
+   Unavailable" on 2026-12-24 23:13 Dhaka while home was also 503 —
+   tick failed with no journal line because the error was swallowed).
+   Diag: status/host/content-type only, never challenge values. */
+async function fetchAltchaChallenge({ fetchImpl, base, ua, timeoutMs = 18000, log = console.log, sleep } = {}) {
+  const doFetch = fetchImpl || fetch;
+  const wait = sleep || ((ms) => new Promise(r => setTimeout(r, ms)));
+  let last = { status: 0, code: 'ALTCHA_FETCH_FAILED', error: 'যাচাই ঘর আনা যায়নি — আবার টিক দিন।' };
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const r = await doFetch(base + '/altcha/v1/challenge', {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'User-Agent': ua, 'Accept': 'application/json', 'Referer': base + '/' },
+      });
+      const ctype = (r.headers && r.headers.get && r.headers.get('content-type')) || '';
+      const j = await r.json().catch(() => null);
+      log(`[birth-altcha] attempt=${attempt} host=${new URL(base).host} status=${r.status} ctype=${ctype.split(';')[0] || '-'} ok=${!!(r.ok && j && j.challenge && j.salt && j.signature)}`);
+      if (r.ok && j && j.challenge && j.salt && j.signature) return { ok: true, challenge: j };
+      last = r.status >= 500
+        ? { status: r.status, code: 'BDRIS_DOWN', error: 'BDRIS সার্ভার এই মুহূর্তে down আছে — কিছুক্ষণ পর আবার টিক দিন, অথবা Manual mode ব্যবহার করুন।' }
+        : { status: r.status, code: 'ALTCHA_FETCH_FAILED', error: 'যাচাই ঘর আনা যায়নি — আবার টিক দিন।' };
+      if (r.status < 500) break;
+    } catch (e) {
+      log(`[birth-altcha] attempt=${attempt} host=${new URL(base).host} status=0 err=${(e && (e.cause && e.cause.code || e.name)) || 'fetch-failed'}`);
+      last = { status: 0, code: 'BDRIS_UNREACHABLE', error: 'BDRIS সার্ভারে পৌঁছানো যাচ্ছে না — কিছুক্ষণ পর আবার টিক দিন, অথবা Manual mode ব্যবহার করুন।' };
+    }
+    if (attempt === 1) await wait(800);
+  }
+  return { ok: false, ...last };
+}
+
+module.exports = { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, pdfStructureDiag };
