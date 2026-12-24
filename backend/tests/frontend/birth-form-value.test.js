@@ -108,8 +108,7 @@ test('sex is a Male/Female dropdown carrying the payload value', () => {
 });
 
 test('create and pdf collect from the form before sending', () => {
-  expect(page).toContain("collectRecordFromForm();\n  busy('b3'");
-  expect(page).toContain("collectRecordFromForm();\n  busy('b4'");
+  expect(page).toContain('const record=manual?collectManualFromForm():collectRecordFromForm();');
   expect(page).toContain("key==='permBn'||key==='permEn'?'textarea':'input'");
 });
 
@@ -118,6 +117,8 @@ test('entry form values normalize and carry into the record form', () => {
   // Bengali digits + grouped paste in BRN, slash date in DOB.
   form.getElementById('brn').value = '২০০০ ১২৩৪-৫৬৭৮ ৯০১২৩';
   form.getElementById('dob').value = '৫/৬/২০০১';
+  form.getElementById('nameEn').value = 'Example Person';
+  form.getElementById('mobile').value = '01900000000';
   const identity = form.readEntryIdentity();
   expect(identity.error).toBe('');
   expect(identity.brn).toBe('20001234567890123');
@@ -143,7 +144,7 @@ test('entry date accepts ddmmyyyy and yyyymmdd, rejects impossible dates', () =>
 
 test('entry press re-reads fields and Enter submits the entry form', () => {
   expect(page).toContain('const identity=readEntryIdentity();\n  if(identity.error){S.createAfterVerify=false;showErr(identity.error);return;}');
-  expect(page).toContain('if(!S.sessionId||captchaStale||identity.brn!==S.brn||identity.dob!==S.dob)');
+  expect(page).toContain('identity.nameEn!==S.nameEn||identity.mobile!==S.mobile)resetRobot();');
   expect(page).toContain("if(event.key==='Enter'){event.preventDefault();openCaptcha();}");
   expect(page).toContain('bindEntryForm();');
   // No maxlength truncating a grouped/pasted BRN before normalization.
@@ -189,18 +190,14 @@ test('Create before verification starts verify in the same press, no preview req
   expect(api).not.toHaveBeenCalled();
   // Verify success continues straight to Create; closing the dialog
   // or editing identity cancels the pending create.
-  expect(page).toContain('const createNow=S.createAfterVerify;');
-  expect(page).toContain('if(createNow)step3();');
+  expect(page).toContain('createNow=S.createAfterVerify;');
+  expect(page).toContain("}finally{captchaBusy('b2',false);syncVerificationControls();}\n  if(createNow)await step3();");
   expect(page).toContain('if(!keepPendingCreate)S.createAfterVerify=false;');
 });
 
-test('verify bugs: stale captcha refreshes, preview waits, double create guarded', () => {
-  // Server captcha sessions live 5 minutes; a stale dialog image is
-  // refreshed instead of earning a CAPTCHA_EXPIRED verify failure.
-  expect(page).toContain('Date.now()-S.captchaLoadedAt>4*60*1000');
-  expect(page).toContain('S.captchaLoadedAt=Date.now();');
-  // Preview render can exceed the 15s API default.
-  expect(page).toContain("timeout:60000,retryNetwork:false});\n    const j=await r.json()");
+test('direct PDF gets a render timeout and guarded Create', () => {
+  expect(page).toContain("timeout:75000,retryNetwork:false");
+  expect(page).not.toContain('id="certFrame"');
   // Auto-create after verify cannot double-fire with a manual press.
   expect(page).toContain('if(create.disabled||S.creating)return;');
   expect(page).toContain('S.creating=true;');
@@ -209,20 +206,44 @@ test('verify bugs: stale captcha refreshes, preview waits, double create guarded
   expect(page).not.toContain("reportEngineFailure('birth-final',S.brn,'সনদ তৈরি ব্যর্থ')");
 });
 
-test('Create reports an empty preview and restores the button without re-verifying', async () => {
+function loadDownload(api) {
   const busy = jest.fn();
   const showErr = jest.fn();
-  const scrollIntoView = jest.fn();
-  const api = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, html: '' }) });
-  const nodes = { b3: { disabled: false }, err: { scrollIntoView } };
-  const context = { S: { record: {}, attemptKey: 'same-attempt', creating: false }, API: '/engine',
-    document: { getElementById: id => nodes[id] }, showErr, ABC: { api }, busy,
-    collectRecordFromForm: () => {}, syncVerificationControls: () => {} };
-  vm.runInNewContext(page.slice(page.indexOf('async function step3(){'), page.indexOf('function reportEngineFailure(')), context);
+  const show = jest.fn();
+  const link = { click: jest.fn(), remove: jest.fn() };
+  const nodes = { b3: { disabled: false }, bManualCreate: { disabled: false }, err: { scrollIntoView: jest.fn() } };
+  const record = { brn: '12345678901234567', nameEn: 'Example Person' };
+  const context = {
+    S: { record, attemptKey: 'same-attempt', manualAttemptKey: 'manual-key', creating: false }, API: '/engine',
+    document: { getElementById: id => nodes[id], createElement: () => link, body: { appendChild: jest.fn() } },
+    showErr, showOk: jest.fn(), ServiceSuccess: { show }, ABC: { api }, busy, collectRecordFromForm: () => record,
+    collectManualFromForm: () => record, syncVerificationControls: () => {}, setTimeout: jest.fn(),
+    URL: { createObjectURL: () => 'blob:example' }, reportEngineJob: jest.fn().mockResolvedValue(true),
+  };
+  vm.runInNewContext(page.slice(page.indexOf('async function dlPdf(manual){'), page.lastIndexOf('renderRecordFields();')), context);
+  vm.runInNewContext(page.slice(page.indexOf('function manualCreate(){'), page.indexOf('function reportEngineFailure(')), context);
+  return { context, link, show, showErr, busy };
+}
+
+test('verified Create downloads directly once and shows success only after the PDF arrives', async () => {
+  const api = jest.fn().mockResolvedValue({ ok: true, headers: { get: () => 'application/pdf' }, blob: async () => 'fake PDF' });
+  const { context, link, show } = loadDownload(api);
+  await Promise.all([context.step3(), context.step3()]);
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(api).toHaveBeenCalledWith('/engine/generate-pdf', expect.objectContaining({
+    body: expect.objectContaining({ idempotency_key: 'same-attempt' }),
+  }));
+  expect(link.click).toHaveBeenCalledTimes(1);
+  expect(show).toHaveBeenCalledTimes(1);
+});
+
+test('Create reports a failed PDF and restores the button without re-verifying', async () => {
+  const api = jest.fn().mockResolvedValue({ ok: true, headers: { get: () => 'text/html' } });
+  const { context, link, show, showErr, busy } = loadDownload(api);
   await context.step3();
   expect(api).toHaveBeenCalledTimes(1);
-  expect(api.mock.calls[0][1].body.idempotency_key).toBe('same-attempt');
-  expect(showErr.mock.calls[0][0]).toContain('প্রিভিউ পাওয়া যায়নি');
-  expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  expect(showErr.mock.calls[0][0]).toContain('PDF পাওয়া যায়নি');
+  expect(link.click).not.toHaveBeenCalled();
+  expect(show).not.toHaveBeenCalled();
   expect(busy).toHaveBeenLastCalledWith('b3', false);
 });
