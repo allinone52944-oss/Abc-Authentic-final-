@@ -214,10 +214,12 @@ function loadDownload(api) {
   const nodes = { b3: { disabled: false }, bManualCreate: { disabled: false }, err: { scrollIntoView: jest.fn() } };
   const record = { brn: '12345678901234567', nameEn: 'Example Person' };
   const context = {
-    S: { record, attemptKey: 'same-attempt', manualAttemptKey: 'manual-key', creating: false }, API: '/engine',
+    S: { record, attemptKey: 'same-attempt', manualAttempts: new Map(), creating: false }, API: '/engine',
     document: { getElementById: id => nodes[id], createElement: () => link, body: { appendChild: jest.fn() } },
     showErr, showOk: jest.fn(), ServiceSuccess: { show }, ABC: { api }, busy, collectRecordFromForm: () => record,
-    collectManualFromForm: () => record, syncVerificationControls: () => {}, setTimeout: jest.fn(),
+    collectManualFromForm: () => record, normalizeEntryBrn: value => String(value).replace(/\D/g, ''),
+    window: { crypto: true }, crypto: { randomUUID: jest.fn().mockReturnValueOnce('first-key').mockReturnValueOnce('second-key') },
+    showWalletBalance: jest.fn(), syncVerificationControls: () => {}, setTimeout: jest.fn(),
     URL: { createObjectURL: () => 'blob:example' }, reportEngineJob: jest.fn().mockResolvedValue(true),
   };
   vm.runInNewContext(page.slice(page.indexOf('async function dlPdf(manual){'), page.lastIndexOf('renderRecordFields();')), context);
@@ -246,4 +248,30 @@ test('Create reports a failed PDF and restores the button without re-verifying',
   expect(link.click).not.toHaveBeenCalled();
   expect(show).not.toHaveBeenCalled();
   expect(busy).toHaveBeenLastCalledWith('b3', false);
+});
+
+test('Manual Create retries a paid BRN and assigns a fresh payment key to a different BRN', async () => {
+  const approvals = [];
+  const renders = [];
+  const api = jest.fn(async (url, options) => {
+    if (url.endsWith('/manual-preview')) {
+      approvals.push(options.body.idempotency_key);
+      return { ok: true, json: async () => ({ success: true, html: '<main />' }) };
+    }
+    if (url.endsWith('/manual-pdf')) {
+      renders.push(options.body.idempotency_key);
+      if (renders.length === 1) return { ok: false, json: async () => ({ message: 'fixture failure' }) };
+      return { ok: true, headers: { get: () => 'application/pdf' }, blob: async () => 'fixture PDF' };
+    }
+    return { ok: true, json: async () => ({ user: {} }) };
+  });
+  const { context } = loadDownload(api);
+  await context.dlPdf(true);
+  await context.dlPdf(true);
+  context.S.record.brn = '22222222222222222';
+  await context.dlPdf(true);
+  context.S.record.brn = '12345678901234567';
+  await context.dlPdf(true);
+  expect(approvals).toEqual(['first-key', 'first-key', 'second-key', 'first-key']);
+  expect(renders).toEqual(approvals);
 });

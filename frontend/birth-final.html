@@ -415,7 +415,7 @@ async function loadPrice(){
     if (el) el.textContent = 'সেবা চার্জ লোড করা যায়নি';
   }
 }
-const S={sessionId:null,brn:'',dob:'',nameEn:'',mobile:'',altchaPayload:null,robotState:'idle',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false,createAfterVerify:false,creating:false,captchaLoadedAt:0,manual:false,manualAttemptKey:null};
+const S={sessionId:null,brn:'',dob:'',nameEn:'',mobile:'',altchaPayload:null,robotState:'idle',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false,createAfterVerify:false,creating:false,captchaLoadedAt:0,manual:false,manualAttempts:new Map()};
 const recordFields=[
   ['office1','অফিসের নাম'],['office2','অফিসের ঠিকানা'],
   ['brn','জন্ম নিবন্ধন নম্বর'],['nameBn','নাম (বাংলা)'],['nameEn','নাম (ইংরেজি)'],
@@ -904,18 +904,27 @@ async function dlPdf(manual){
   syncVerificationControls();
   try{
     const record=manual?collectManualFromForm():collectRecordFromForm();
+    let attemptKey=S.attemptKey;
     if(manual){
-      if(!S.manualAttemptKey)S.manualAttemptKey=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'manual-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+      const identity=normalizeEntryBrn(record.brn)||JSON.stringify([record.dob,record.nameEn?.trim().toLowerCase(),record.nameBn?.trim()]);
+      attemptKey=S.manualAttempts.get(identity);
+      if(!attemptKey){
+        attemptKey=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'manual-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+        S.manualAttempts.set(identity,attemptKey);
+      }
       // This endpoint authorizes the existing manual fee. Its HTML stays off screen.
-      const approval=await ABC.api(API+'/api/manual-preview',{method:'POST',body:{...record,idempotency_key:S.manualAttemptKey},timeout:60000,retryNetwork:false});
+      const approval=await ABC.api(API+'/api/manual-preview',{method:'POST',body:{...record,idempotency_key:attemptKey},timeout:60000,retryNetwork:false});
       const result=await approval.json().catch(()=>null);
       if(!approval.ok||!result?.success||typeof result.html!=='string'||!result.html.trim()){
         throw new Error(result?.message||result?.error||'Manual PDF প্রস্তুত করা যায়নি। আবার চেষ্টা করুন।');
       }
-      if(result.idempotency_key)S.manualAttemptKey=result.idempotency_key;
+      if(result.idempotency_key){
+        attemptKey=result.idempotency_key;
+        S.manualAttempts.set(identity,attemptKey);
+      }
       ABC.api('/auth/me').then(r=>r.ok?r.json():null).then(d=>showWalletBalance(d?.user)).catch(()=>{});
     }
-    const body={...record,idempotency_key:manual?S.manualAttemptKey:S.attemptKey};
+    const body={...record,idempotency_key:attemptKey};
     const key=JSON.stringify([manual,body]);
     let pdf=S.pdf;
     if(!pdf||pdf.key!==key){

@@ -375,10 +375,6 @@ function chargeGate(engineId, engineKind, mount, deps) {
         // Manual mode charges once when the engine produces the layout,
         // before the client requests the downloadable PDF.
         if (!hasFee) return birthPriceUnavailable(res);
-        const { balance, lockedCredit } = await balanceAndCredit(db, serviceCredits, userId, serviceId);
-        if (balance + lockedCredit < price) {
-          return gateError(res, 402, 'INSUFFICIENT_BALANCE', `পর্যাপ্ত ব্যালেন্স নেই। তৈরি করতে ৳${price} প্রয়োজন, বর্তমান ব্যালেন্স ৳${balance}।`);
-        }
         let attemptKey = attemptKeyOf(req.body);
         let generatedKey = false;
         if (!attemptKey) { attemptKey = 'manual-' + crypto.randomUUID(); generatedKey = true; }
@@ -389,6 +385,10 @@ function chargeGate(engineId, engineKind, mount, deps) {
           if (!token) return gateError(res, 500, 'GATE_FAILED', 'চার্জ যাচাইয়ে সমস্যা হয়েছে — আবার চেষ্টা করুন।');
           req.headers[RENDER_TOKEN_HEADER] = token;
           return next();
+        }
+        const { balance, lockedCredit } = await balanceAndCredit(db, serviceCredits, userId, serviceId);
+        if (balance + lockedCredit < price) {
+          return gateError(res, 402, 'INSUFFICIENT_BALANCE', `পর্যাপ্ত ব্যালেন্স নেই। তৈরি করতে ৳${price} প্রয়োজন, বর্তমান ব্যালেন্স ৳${balance}।`);
         }
         const token = mintRenderToken(engineKind, userId, attemptKey);
         if (!token) return gateError(res, 500, 'GATE_FAILED', 'চার্জ যাচাইয়ে সমস্যা হয়েছে — আবার চেষ্টা করুন।');

@@ -451,3 +451,11 @@ test('Manual Create sends one charge notice after payment and no notice on repea
   }));
   expect(telegramNotify.notifyVerify).not.toHaveBeenCalled();
 });
+
+test('paid Manual Create can retry when the wallet balance is now below the fee', async () => {
+  routeDb({ balance: 0, chargedOrder: true });
+  const { app } = appWith();
+  await request(app).post(MOUNT + '/api/manual-preview').send({ idempotency_key: 'already-paid' }).expect(200);
+  expect(serviceCredits.payForService).not.toHaveBeenCalled();
+  expect(telegramNotify.notifyManualCharge).not.toHaveBeenCalled();
+});
