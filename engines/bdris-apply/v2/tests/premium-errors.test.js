@@ -79,6 +79,13 @@ describe('exact reason alone', () => {
     assert.equal(f('Click to select your birth date [personInfoForBirth.father.personBirthDate]'),
       'Click to select your birth date');
   });
+  it('gives the duplicate record guidance once, even when formatted twice', () => {
+    const { c } = load();
+    const reason = 'এই জন্ম নিবন্ধন নম্বর দ্বারা একাধিক জন্মের রেকর্ড পাওয়া গেছে - ************1234';
+    const expected = reason + '। সংশ্লিষ্ট নিবন্ধন কার্যালয়ে তথ্য যাচাই করুন।';
+    assert.equal(c.cleanErrorText('× check_circle Error! ' + reason), expected);
+    assert.equal(c.cleanErrorText(c.cleanErrorText('! ' + reason)), expected);
+  });
   it('joined reasons split, pointers/consequences drop beside a reason', () => {
     const { c } = load();
     assert.deepEqual([...c.cleanErrorLines([
