@@ -19,10 +19,16 @@ jest.mock('../../lib/serviceCredits', () => ({
   availableFor: jest.fn(),
 }));
 
+jest.mock('../../lib/telegramNotify', () => ({
+  notifyManualCharge: jest.fn(async () => true),
+  notifyVerify: jest.fn(async () => true),
+}));
+
 const express = require('express');
 const request = require('supertest');
 const db = require('../../db');
 const serviceCredits = require('../../lib/serviceCredits');
+const telegramNotify = require('../../lib/telegramNotify');
 const {
   chargeGate, isVerifySuccess, policyFor,
   mintRenderToken, verifyRenderToken, RENDER_TOKEN_HEADER,
@@ -57,7 +63,7 @@ function downstream(mode, calls, tokens) {
     if (req.url === '/api/captcha') {
       return res.json({ success: true, image: 'data:image/png;base64,xx', sessionId: 'sess-1' });
     }
-    if (req.url === '/generate-pdf') {
+    if (req.url === '/generate-pdf' || req.url === '/api/manual-pdf') {
       return res.type('application/pdf').send(Buffer.from('%PDF-1.4 fixture'));
     }
     return res.json({ success: true, html: '<h1>cert</h1>' });
@@ -417,4 +423,31 @@ describe('render token (audit #5)', () => {
     expect(c.status).toBe(200);
     expect(tokens).toHaveLength(0);
   });
+});
+
+test('Manual Create sends one charge notice after payment and no notice on repeat', async () => {
+  const { app } = appWith();
+  let recorded = false;
+  db.__routeQuery([
+    ['FROM services', [{ id: 7, price: 5 }]],
+    ['FROM user_services', []],
+    ['SELECT u.name', [{ name: 'Example', phone: '01000000000', name_bn: 'জন্ম সনদ' }]],
+    ['FROM users', [{ balance: 50 }]],
+    ['INSERT INTO orders', () => { recorded = true; return []; }],
+    ['FROM orders', () => recorded ? [{ status: 'completed' }] : []],
+  ]);
+  serviceCredits.availableFor.mockResolvedValue(0);
+  serviceCredits.payForService.mockResolvedValue({ paidFromBalance: 5, newBalance: 45 });
+
+  const create = () => request(app).post(MOUNT + '/api/manual-preview').send({ idempotency_key: 'manual-fixture' });
+  await create().expect(200);
+  await create().expect(200);
+  await request(app).post(MOUNT + '/api/manual-pdf').send({ idempotency_key: 'manual-fixture' }).expect(200);
+
+  expect(serviceCredits.payForService).toHaveBeenCalledTimes(1);
+  expect(telegramNotify.notifyManualCharge).toHaveBeenCalledTimes(1);
+  expect(telegramNotify.notifyManualCharge).toHaveBeenCalledWith(expect.objectContaining({
+    serviceLabel: 'জন্ম সনদ', fee: 5, orderId: 'manual-fixture',
+  }));
+  expect(telegramNotify.notifyVerify).not.toHaveBeenCalled();
 });

@@ -137,6 +137,21 @@ describe('telegramNotify sending', () => {
     expect(body.text).not.toContain('Fatema');
   });
 
+  test('manual charge notice shows the fee and service history', async () => {
+    process.env.TELEGRAM_BOT_TOKEN = FAKE_TOKEN;
+    const fetchImpl = okFetch();
+    await telegramNotify.notifyManualCharge({
+      userName: 'Example', userPhone: '01000000000',
+      serviceLabel: 'জন্ম সনদ', fee: 5, orderId: 'manual-fixture',
+    }, fetchImpl);
+    const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(body.text).toContain('হাতে পূরণ করা সনদের চার্জ সম্পন্ন');
+    expect(body.text).toContain('৳৫');
+    expect(body.text).toContain('ঢাকা');
+    expect(body.text).not.toContain('যাচাই সফল');
+    expect(body.reply_markup.inline_keyboard[0][0].url).toBe('https://abc-authentic.store/history.html');
+  });
+
   test('success posts the owner-approved headline, masked, with fee + order', async () => {
     process.env.TELEGRAM_BOT_TOKEN = FAKE_TOKEN;
     const fetchImpl = okFetch();

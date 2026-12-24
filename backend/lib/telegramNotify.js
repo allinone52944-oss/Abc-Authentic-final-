@@ -172,6 +172,13 @@ function notifyVerify(params = {}, fetchImpl = globalThis.fetch) {
   return sendNotice(text, fetchImpl, actions.history);
 }
 
+function notifyManualCharge(params = {}, fetchImpl = globalThis.fetch) {
+  return sendNotice(
+    serviceMessage('📝 <b>হাতে পূরণ করা সনদের চার্জ সম্পন্ন</b>', params, 'রেফারেন্স'),
+    fetchImpl, actions.history
+  );
+}
+
 function notifySuccess(params = {}, fetchImpl = globalThis.fetch) {
   const service = label(params.serviceLabel, 'ডিজিটাল সেবা');
   const fileStatus = params.fileReady === true ? 'ফাইল ডাউনলোডের জন্য প্রস্তুত' : '';
@@ -226,6 +233,7 @@ async function notifyReportReady(db, { userId, orderId, engineId, serviceLabel }
 module.exports = {
   notifyOrder,
   notifyVerify,
+  notifyManualCharge,
   notifySuccess,
   notifyPaidFailure,
   notifyReportReady,

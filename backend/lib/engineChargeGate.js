@@ -61,10 +61,9 @@ const { alertMissingPrice } = require('./missingPriceAlert');
 const serviceCreditsModule = require('./serviceCredits');
 const telegramNotify = require('./telegramNotify'); // group notifications (2026-11-28)
 
-// Telegram group notification for a birth/death verification
-// (2026-11-28). Fire-and-forget: runs after the charge commits and
-// can never fail the verify (all errors swallowed inside).
-async function telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey) {
+// Telegram delivery runs separately from the gate so notification
+// failures never affect the service response.
+async function telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey, { manual = false } = {}) {
   try {
     const r = await db.query(
       `SELECT u.name, u.phone, s.name_bn FROM users u
@@ -74,11 +73,16 @@ async function telegramGateNotify(db, engineId, serviceId, userId, price, attemp
     const row = r.rows[0];
     if (!row) return;
     const label = row.name_bn || engineId;
-    await telegramNotify.notifyVerify({
-      userName: row.name, userPhone: row.phone, type: label,
+    const details = {
+      userName: row.name, userPhone: row.phone,
       fee: price > 0 ? price : undefined, orderId: price > 0 ? attemptKey : undefined,
-    });
-  } catch (_) { /* Telegram never fails a verify */ }
+    };
+    if (manual) {
+      await telegramNotify.notifyManualCharge({ ...details, serviceLabel: label });
+    } else {
+      await telegramNotify.notifyVerify({ ...details, type: label });
+    }
+  } catch (_) { /* preserve the service response */ }
 }
 
 // Paths (relative to the engine mount) and their gate policy.
@@ -213,13 +217,13 @@ async function chargeOnce(client, serviceCredits, userId, serviceId, price, ref)
 // re-expose the record on re-verify.
 async function chargeAndRecordOrder(db, serviceCredits, userId, serviceId, price, ref, orderKey) {
   const run = async (client) => {
-    await chargeOnce(client, serviceCredits, userId, serviceId, price, ref);
+    const charge = await chargeOnce(client, serviceCredits, userId, serviceId, price, ref);
     await recordOrder(client, userId, serviceId, price, orderKey);
     const r = await client.query(
       'SELECT status FROM orders WHERE user_id = $1 AND idempotency_key = $2 LIMIT 1',
       [userId, orderKey]
     );
-    return r.rows[0] ? r.rows[0].status : null;
+    return { status: r.rows[0]?.status ?? null, charged: charge === 'charged' };
   };
   if (typeof db.withTransaction === 'function') return db.withTransaction(run);
   // DB doubles without withTransaction (tests): sequential, old shape.
@@ -368,9 +372,8 @@ function chargeGate(engineId, engineKind, mount, deps) {
 
 
       if (policy === 'manual') {
-        // Manual mode (verify down/failed): hand-filled output,
-        // labelled unverified by the engine. Same price, charged
-        // once per attempt ONLY when the output is produced.
+        // Manual mode charges once when the engine produces the layout,
+        // before the client requests the downloadable PDF.
         if (!hasFee) return birthPriceUnavailable(res);
         const { balance, lockedCredit } = await balanceAndCredit(db, serviceCredits, userId, serviceId);
         if (balance + lockedCredit < price) {
@@ -396,17 +399,20 @@ function chargeGate(engineId, engineKind, mount, deps) {
           if (!(status === 200 && parsed && parsed.success === true && typeof parsed.html === 'string')) {
             return send.forward(status, body); // failed output: never charged
           }
-          let orderStatus;
+          let payment;
           try {
-            orderStatus = await chargeAndRecordOrder(db, serviceCredits, userId, serviceId, price, ref, orderKey);
+            payment = await chargeAndRecordOrder(db, serviceCredits, userId, serviceId, price, ref, orderKey);
           } catch (e) {
             if (/INSUFFICIENT_BALANCE/.test(e.message)) {
               return send.replace(402, { success: false, error: 'INSUFFICIENT_BALANCE', message: `পর্যাপ্ত ব্যালেন্স নেই। তৈরি করতে ৳${price} প্রয়োজন।` });
             }
             throw e;
           }
-          if (orderStatus === 'refunded') {
+          if (payment.status === 'refunded') {
             return send.replace(402, { success: false, error: 'CHARGE_REQUIRED', message: 'এই অর্ডারটি রিফান্ড করা হয়েছে। নতুন করে তৈরি করুন (নতুন চার্জ প্রযোজ্য হবে)।' });
+          }
+          if (payment.charged && payment.status === 'completed') {
+            telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey, { manual: true }).catch(() => {});
           }
           if (generatedKey) {
             parsed.idempotency_key = attemptKey;
@@ -455,9 +461,9 @@ function chargeGate(engineId, engineKind, mount, deps) {
           telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey).catch(() => {});
           return send.forward(status, body);
         }
-        let orderStatus;
+        let payment;
         try {
-          orderStatus = await chargeAndRecordOrder(
+          payment = await chargeAndRecordOrder(
             db, serviceCredits, userId, serviceId, price, ref, orderKey);
         } catch (e) {
           if (/INSUFFICIENT_BALANCE/.test(e.message)) {
@@ -477,7 +483,7 @@ function chargeGate(engineId, engineKind, mount, deps) {
         // no new charge is taken. (A deleted row is different: the
         // record inserts fresh as 'completed' and forwards — that
         // delete-reversal is a separate, still-open conflict.)
-        if (orderStatus === 'refunded') {
+        if (payment.status === 'refunded') {
           return send.replace(402, {
             success: false, error: 'CHARGE_REQUIRED',
             message: 'এই অর্ডারটি রিফান্ড করা হয়েছে। প্রিভিউ/PDF খুলতে নতুন করে যাচাই করুন (নতুন চার্জ প্রযোজ্য হবে)।',
