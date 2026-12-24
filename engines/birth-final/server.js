@@ -160,27 +160,87 @@ function sendCaptchaExpired(res) {
 }
 
 async function eGet(path, jar, signal, extraHeaders) {
-    const r = await fetch(EVERIFY + path, {
-        signal,
-        headers: {
-            'User-Agent': UA,
-            'Cookie': jarHeader(jar),
-            'Accept': 'text/html,image/avif,image/webp,image/apng,image/*,*/*',
-            'Accept-Language': 'en-US,en;q=0.9,bn;q=0.8',
-            'Cache-Control': 'no-cache',
-            ...(extraHeaders || {})
+    // Manual redirects: Node fetch only exposes the final response's
+    // Set-Cookie, so a session cookie set on a 302 hop (BDRIS does
+    // this) was silently lost and the form page came back without a
+    // usable captcha. Follow hops ourselves, storing cookies each hop.
+    let url = /^https?:\/\//i.test(path) ? path : EVERIFY + path;
+    for (let hop = 0; hop <= 5; hop++) {
+        const r = await fetch(url, {
+            signal,
+            redirect: 'manual',
+            headers: {
+                'User-Agent': UA,
+                'Cookie': jarHeader(jar),
+                'Accept': 'text/html,image/avif,image/webp,image/apng,image/*,*/*',
+                'Accept-Language': 'en-US,en;q=0.9,bn;q=0.8',
+                'Cache-Control': 'no-cache',
+                ...(extraHeaders || {})
+            }
+        });
+        storeCookies(r.headers.getSetCookie ? r.headers.getSetCookie() : [], jar);
+        const loc = r.headers.get ? r.headers.get('location') : null;
+        if (r.status >= 300 && r.status < 400 && loc && hop < 5) {
+            url = new URL(loc, url).toString();
+            continue;
         }
-    });
-    storeCookies(r.headers.getSetCookie ? r.headers.getSetCookie() : [], jar);
-    return r;
+        return r;
+    }
+    throw new Error('BDRIS যাচাই পেজ বারবার ঘুরিয়ে দিচ্ছে — আবার চেষ্টা করুন।');
+}
+
+function decodeHtmlEntities(s) {
+    return String(s || '')
+        .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+        .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
+        .replace(/&quot;/gi, '"').replace(/&apos;/gi, "'")
+        .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+        .replace(/&amp;/gi, '&');
+}
+
+// Attribute value from a tag, any order, double/single/unquoted.
+function tagAttr(tag, name) {
+    const m = tag.match(new RegExp('(?:^|\\s)' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i'));
+    if (!m) return null;
+    return decodeHtmlEntities(m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3]));
+}
+
+function hiddenFieldValue(html, fieldName) {
+    const tags = html.match(/<input\b[^>]*>/gi) || [];
+    for (const tag of tags) {
+        const name = tagAttr(tag, 'name') || tagAttr(tag, 'id');
+        if (name && name.toLowerCase() === fieldName.toLowerCase()) {
+            const v = tagAttr(tag, 'value');
+            if (v !== null) return v;
+        }
+    }
+    return null;
+}
+
+function captchaImgUrl(html) {
+    // Any attribute (src/data-src/srcset), absolute, protocol-relative
+    // or relative, entity-encoded or plain, any query shape.
+    const decoded = decodeHtmlEntities(html).replace(/\\\//g, '/');
+    const m = decoded.match(/(?:https?:)?(?:\/\/everify\.bdris\.gov\.bd)?\/?DefaultCaptcha\/Generate(?:\?[^\s"'<>\\)]*)?/i);
+    if (!m) return null;
+    let u = m[0].replace(/^(?:https?:)?\/\/everify\.bdris\.gov\.bd/i, '');
+    if (u[0] !== '/') u = '/' + u;
+    return u;
 }
 
 function parseFormPage(html) {
-    const tok = html.match(/name="__RequestVerificationToken"[^>]*value="([^"]+)"/);
-    const det = html.match(/name="CaptchaDeText"[^>]*value="([^"]+)"/);
-    const img = html.match(/src="(\/DefaultCaptcha\/Generate\?t=[^"]+)"/);
-    if (!tok || !det || !img) throw new Error('Could not parse verification page.');
-    return { token: tok[1], captchaDeText: det[1], imgUrl: img[1] };
+    const text = String(html || '');
+    const token = hiddenFieldValue(text, '__RequestVerificationToken');
+    const captchaDeText = hiddenFieldValue(text, 'CaptchaDeText');
+    const imgUrl = captchaImgUrl(text);
+    const missing = [];
+    if (!token) missing.push('যাচাই টোকেন');
+    if (captchaDeText === null || captchaDeText === '') missing.push('ক্যাপচা ঘর');
+    if (!imgUrl) missing.push('ক্যাপচা ছবি');
+    if (missing.length) {
+        throw new Error('BDRIS যাচাই পেজে ' + missing.join(', ') + ' পাওয়া যায়নি — আবার চেষ্টা করুন।');
+    }
+    return { token, captchaDeText, imgUrl };
 }
 
 // --- captcha auto-solve (optional helper) ------------------------------------
@@ -213,9 +273,12 @@ async function solveCaptchaWithGemini(captchaB64, mimeType) {
 // must come from the SAME form page that will receive the search POST.
 app.get('/api/captcha', async (req, res) => {
     const pagePath = '/';
-    const signal = AbortSignal.timeout(CAPTCHA_TIMEOUT_MS);
     let lastErr = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
+        // Fresh session (new cookie jar) and fresh timeout per attempt:
+        // a shared signal let attempt 1 eat the whole budget, so the
+        // fresh-session retry never really ran.
+        const signal = AbortSignal.timeout(CAPTCHA_TIMEOUT_MS);
         try {
             const jar = {};
             const pageRes = await eGet(pagePath, jar, signal);
@@ -231,7 +294,7 @@ app.get('/api/captcha', async (req, res) => {
             });
             if (!imgRes.ok) throw new Error('BDRIS থেকে ক্যাপচা ছবির জবাব আসেনি।');
             const buf = Buffer.from(await imgRes.arrayBuffer());
-            if (!buf.length) throw new Error('Empty captcha image.');
+            if (!buf.length) throw new Error('ক্যাপচা ছবি খালি এসেছে — আবার চেষ্টা করুন।');
             if (buf.slice(0, 6).toString('ascii').indexOf('GIF') !== 0)
                 throw new Error('ছবি ঠিকমতো আসেনি — আবার চেষ্টা করুন।');
             // BDRIS-এর লাল-X placeholder (bot-block) ধরা পড়লে retry
@@ -264,7 +327,8 @@ app.get('/api/captcha', async (req, res) => {
             if (attempt < 3) await new Promise(r => setTimeout(r, 1200));
         }
     }
-    res.status(500).json({ success: false, error: 'Could not load captcha: ' + (lastErr && lastErr.message) });
+    // One clean line, the real reason only — no English wrapper.
+    res.status(500).json({ success: false, error: (lastErr && lastErr.message) || 'ক্যাপচা ছবি আসেনি — আবার চেষ্টা করুন।' });
 });
 
 // --- offline captcha solver (solve_local.py: opencv + ddddocr, zero API) ----
@@ -1545,4 +1609,4 @@ function logLine(s) {
 process.on('uncaughtException', (e) => { logLine('UNCAUGHT: ' + (e && e.stack || e)); });
 process.on('unhandledRejection', (e) => { logLine('UNHANDLED: ' + (e && e.stack || e)); });
 
-module.exports = { app, buildCertificateHtml, buildAssets, normalizeBdrisData, normalizePlaceOfBirthEn, normalizePlaceOfBirthBn, toTemplateFields, verifyRenderToken, RENDER_TOKEN_HEADER };
+module.exports = { app, buildCertificateHtml, buildAssets, normalizeBdrisData, normalizePlaceOfBirthEn, normalizePlaceOfBirthBn, toTemplateFields, verifyRenderToken, RENDER_TOKEN_HEADER, parseFormPage };
