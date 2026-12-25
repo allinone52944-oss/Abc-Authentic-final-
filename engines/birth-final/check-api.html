@@ -143,7 +143,7 @@ function dobToWords(s) {
   const day = parseInt(m[1], 10), mn = m[2].padStart(2, '0'), yr = parseInt(m[3], 10);
   let ys = 'Two Thousand';
   if (yr >= 2000) { const r = yr - 2000; if (r > 0 && r < 20) ys += ' ' + ones[r]; else if (r >= 20) ys += ' ' + tens[Math.floor(r / 10)] + (r % 10 ? ' ' + ones[r % 10] : ''); }
-  else { const r = yr - 1900; ys = 'Nineteen Hundred'; if (r > 0 && r < 20) ys += ' ' + ones[r]; else if (r >= 20) ys += ' ' + tens[Math.floor(r / 10)] + (r % 10 ? ' ' + ones[r % 10] : ''); }
+  else { const r = yr - 1900; ys = r < 10 ? 'Nineteen Hundred' : 'Nineteen'; if (r > 0 && r < 20) ys += ' ' + ones[r]; else if (r >= 20) ys += ' ' + tens[Math.floor(r / 10)] + (r % 10 ? ' ' + ones[r % 10] : ''); }
   return { date: m[1].padStart(2, '0') + '/' + mn + '/' + m[3], words: days[day] + ' of ' + months[mn] + '  ' + ys };
 }
 async function vCaptcha() {

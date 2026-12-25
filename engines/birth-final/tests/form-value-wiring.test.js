@@ -40,4 +40,10 @@ describe('birth form value wiring (server mapping)', () => {
     assert.equal(t.dob, '05/06/2001');
     assert.match(t.dobWords, /^Fifth of June/);
   });
+  it('dobWords year style: Nineteen Ninety Six, no Hundred', () => {
+    assert.equal(toTemplateFields({ dob: '18/06/1996' }).dobWords, 'Eighteenth of June  Nineteen Ninety Six');
+    assert.equal(toTemplateFields({ dob: '03/01/2000' }).dobWords, 'Third of January  Two Thousand');
+    assert.equal(toTemplateFields({ dob: '02/10/2022' }).dobWords, 'Second of October  Two Thousand Twenty Two');
+    assert.equal(toTemplateFields({ dob: '01/01/1968' }).dobWords, 'First of January  Nineteen Sixty Eight');
+  });
 });
