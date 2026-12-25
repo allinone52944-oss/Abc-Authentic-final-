@@ -455,7 +455,7 @@ function dobToWords(dobStr) {
   }
   let ys = 'Two Thousand';
   if (year >= 2000) { const r = year - 2000; if (r > 0 && r < 20) ys += ' ' + ones[r]; else if (r >= 20) ys += ' ' + tens[Math.floor(r/10)] + (r%10 ? ' ' + ones[r%10] : ''); }
-  else { const r = year - 1900; ys = 'Nineteen Hundred'; if (r > 0 && r < 20) ys += ' ' + ones[r]; else if (r >= 20) ys += ' ' + tens[Math.floor(r/10)] + (r%10 ? ' ' + ones[r%10] : ''); }
+  else { const r = year - 1900; ys = r < 10 ? 'Nineteen Hundred' : 'Nineteen'; if (r > 0 && r < 20) ys += ' ' + ones[r]; else if (r >= 20) ys += ' ' + tens[Math.floor(r/10)] + (r%10 ? ' ' + ones[r%10] : ''); }
   return { date, words: days[day] + ' of ' + monthName + '  ' + ys };
 }
 
