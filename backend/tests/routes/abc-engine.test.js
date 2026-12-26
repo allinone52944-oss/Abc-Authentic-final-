@@ -82,6 +82,16 @@ test('server exchanges a 120-second HMAC, scopes the cookie and hides the upstre
   }
 });
 
+test('branding keeps the application bundle executable', async () => {
+  fetch.mockResolvedValueOnce(new Response('const render = ({voter:x}) => ({voter:x,label:"Voter"});', {
+    headers: { 'Content-Type': 'application/javascript' },
+  }));
+  const res = await get('assets/main.js', proof + '; bdv_sess=example').expect(200);
+  expect(() => new (require('node:vm').Script)(res.text)).not.toThrow();
+  expect(res.text).toContain('label:"ABC Engine"');
+  expect(res.text).toContain('{voter:x}');
+});
+
 test('only the scoped session is sent with data requests, including byte ranges', async () => {
   fetch.mockResolvedValueOnce(new Response(Buffer.from([1, 2]), {
     status: 206, headers: { 'Content-Type': 'application/octet-stream', 'Content-Range': 'bytes 1-2/4' },

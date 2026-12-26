@@ -75,7 +75,10 @@ function brandText(text, config, isHtml, isScript) {
   }
   // Keep the app's identifier references intact; restyle its visible copy.
   if (isHtml || isScript) value = value.replace(/ভোটার তথ্য ইঞ্জিন(?:\s*\(Cloud R2\))?/g, 'ABC Engine')
-    .replace(/ভোটার/g, 'নিবন্ধন').replace(/\bvoter\b/gi, 'ABC Engine');
+    .replace(/ভোটার/g, 'নিবন্ধন');
+  // A space in an unquoted property name breaks the entire bundle.
+  if (isHtml) value = value.replace(/\bvoter\b/gi, 'ABC Engine');
+  if (isScript) value = value.replace(/(["'])voter\1/gi, '$1ABC Engine$1');
   if (value.toLowerCase().includes(host) || value.includes(config.secret)) throw new Error('Unsafe upstream response');
   return value;
 }
