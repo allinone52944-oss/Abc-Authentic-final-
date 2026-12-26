@@ -263,6 +263,28 @@ describe('image-only report OCR chain (live 2026-12-26 textLen=0)', () => {
     assert.strictEqual(d.motherNationalityEn, undefined);
     assert.strictEqual(d.fatherNationalityBn, undefined);
   });
+  it('maps image-report headings with portal typos and keeps the footer out of nationality', () => {
+    const d = mapReportText([
+      'REGISTRATION DATE REGSITRATION OFFICE ISSUANCE DATE',
+      '21/12/2026 অঞ্চল - ৮, নমুনা সিটি কর্পোরেশন',
+      'DATE OF BIRTH BIRTH REGSITRATION NUMBER GENDER',
+      '| 20/10/1994 20001112223334445 Female',
+      'শিরোনাম নাম বাংলায় NAME IN ENGLISH',
+      'মাতার নাম নমুনা মাতা SAMPLE MOTHER',
+      'মাতার জাতীয়তা',
+      'পিতার নাম নমুনা পিতা * SAMPLE FATHER |',
+      'পিতার জাতীয়তা',
+      'NB: This record is retrieved from Birth and Death Registration Database. Location of the Register office :',
+      'ZONE - 8, EXAMPLE CITY CORPORATION',
+    ].join('\n'), {});
+    assert.strictEqual(d.registrationDate, '21/12/2026');
+    assert.strictEqual(d.office1, 'অঞ্চল - ৮, নমুনা সিটি কর্পোরেশন');
+    assert.strictEqual(d.officeLocationRaw, 'Location of the Register office: ZONE - 8, EXAMPLE CITY CORPORATION');
+    assert.strictEqual(d.sex, 'Female');
+    assert.strictEqual(d.motherNameEn, 'SAMPLE MOTHER');
+    assert.strictEqual(d.fatherNameEn, 'SAMPLE FATHER');
+    assert.strictEqual(d.fatherNationalityEn, undefined);
+  });
   it('OCR smoke on synthetic image (OCR_SMOKE=1 only, traineddata download)', async (t) => {
     if (!process.env.OCR_SMOKE) { t.skip('set OCR_SMOKE=1'); return; }
     const { encodePng } = require('../new-verify');

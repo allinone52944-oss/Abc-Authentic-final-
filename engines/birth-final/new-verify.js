@@ -78,10 +78,11 @@ const OCR_LABEL_PATTERNS = [
   ['sex', /\bsex\b|\bgender\b|লিঙ্গ/i],
   ['name', /registered\s+person(?:['’]s)?\s+name|নিবন্ধিত\s*ব্যক্তির\s*নাম|\bname\b|নাম/i],
 ];
+const REGISTER_OFFICE_LOCATION_RE = /location\s+of\s+the\s+register\s+office\s*[:：]\s*([\s\S]*)/i;
 const REPORT_FOOTER_RE = /[©@]?\s*\bN\.?\s*B\.?\s*:|this record is retriev(?:ed|d)|birth and death registration database/i;
 const REPORT_NOISE_RE = /information\s*\(|this record is retrieved|birth and death registration database|government of|office of the registrar|local government division|birth verification report|^\s*[©@]?\s*nb\b/i;
 function splitScript(value) {
-  const v = String(value || '').replace(/[|©]/g, ' ').replace(/\s+/g, ' ').trim();
+  const v = String(value || '').replace(/[|©*]/g, ' ').replace(/\s+/g, ' ').trim();
   const bn = (v.match(/[ঀ-৿][ঀ-৿\s.,-]*[ঀ-৿]|[ঀ-৿]/g) || []).join(' ').replace(/\s+/g, ' ').trim();
   const en = v.replace(/[ঀ-৿]+/g, ' ').replace(/\s+/g, ' ')
     .replace(/^[\s:：,-]+|[\s:：,-]+$/g, '').trim();
@@ -91,10 +92,10 @@ function splitScript(value) {
 // values. Consume these grouped rows before scanning the bilingual table.
 function mapReportHeader(lines, data) {
   const date = String.raw`(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})`;
-  const registrationValues = new RegExp(`^\\W*(${date})\\s*[| ]*([A-Za-z][A-Za-z .,'’()&-]*?)(?:[| ]+(${date}))?\\s*[| ]*$`);
+  const registrationValues = new RegExp(`^\\W*(${date})\\s*[| ]*([A-Za-zঀ-৿][A-Za-zঀ-৿0-9 .,'’()&-]*?)(?:[| ]+(${date}))?\\s*[| ]*$`);
   const identityValues = new RegExp(`^\\W*(${date})\\s*[| ]*(\\d{17})\\s*[| ]*(female|male|other)?\\s*[| ]*$`, 'i');
   return lines.filter((line, index) => {
-    if (/registration\s+date.*registration\s+office/i.test(line)) {
+    if (/registration\s+date.*reg(?:istration|sitration)\s+office/i.test(line)) {
       const found = lines[index + 1]?.match(registrationValues);
       if (found) {
         data.registrationDate = found[1];
@@ -104,7 +105,7 @@ function mapReportHeader(lines, data) {
       }
       return false;
     }
-    if (/date\s+of\s+birth.*birth\s+registration\s+number/i.test(line)) {
+    if (/date\s+of\s+birth.*birth\s+reg(?:istration|sitration)\s+number/i.test(line)) {
       const found = lines[index + 1]?.match(identityValues);
       if (found) {
         if (found[3]) data.sex = found[3][0].toUpperCase() + found[3].slice(1).toLowerCase();
@@ -112,7 +113,7 @@ function mapReportHeader(lines, data) {
       }
       return false;
     }
-    return line && !/^শিরোনাম\s*[| ]*বাংলা\s*[| ]*english\s*[| ]*$/i.test(line);
+    return line && !/^শিরোনাম\s*[| ]*(?:নাম\s+)?বাংলা(?:য়|য়)?\s*[| ]*(?:name\s+in\s+)?english\s*[| ]*$/i.test(line);
   });
 }
 
@@ -123,7 +124,10 @@ function mapReportText(text, entry) {
     nameEn: entry.nameEn || '',
     recordType: 'birth',
   };
-  const rawLines = String(text || '').split(/\r?\n/).map(line => line.split(REPORT_FOOTER_RE, 1)[0].trim()).filter(Boolean)
+  const report = String(text || '');
+  const location = report.match(REGISTER_OFFICE_LOCATION_RE)?.[1].trim();
+  if (location) data.officeLocationRaw = 'Location of the Register office: ' + location.replace(/\s+/g, ' ');
+  const rawLines = report.split(REPORT_FOOTER_RE, 1)[0].split(/\r?\n/).map(line => line.trim()).filter(Boolean)
     .filter(l => !REPORT_NOISE_RE.test(l));
   /* Expand each line into {key,value} segments: a label may sit
      mid-line and several rows may share one OCR line. */

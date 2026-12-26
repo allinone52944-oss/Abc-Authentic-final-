@@ -1033,13 +1033,30 @@ app.post('/api/verify', async (req, res) => {
         let via = 'pdfjs';
         if (!text || text.trim().length < 40) { text = await extractPdfText(buf); via = 'pymupdf'; }
         if (!text || text.trim().length < 40) { text = extractPdfTextJs(buf); via = 'js'; }
-        let ocrDiag = null;
-        if (!text || text.trim().length < 40) { const o = await extractPdfTextViaOcr(buf); text = o.text; ocrDiag = o.diag; via = 'ocr'; }
-        const data = normalizeBdrisData(mapReportText(text, {
+        const entry = {
             brn: String(brn).trim(),
             dob: String(dob).trim(),
             nameEn: String(nameEn).trim()
-        }));
+        };
+        const parsedFields = ['registrationDate', 'office1', 'sex', 'fatherNameBn',
+            'fatherNameEn', 'motherNameBn', 'motherNameEn'];
+        const countFields = record => parsedFields.filter(key => record[key]).length;
+        let mapped = mapReportText(text, entry);
+        let ocrDiag = null;
+        const visibleFields = countFields(mapped);
+        // An image-only report may still yield bytes that look like PDF text.
+        // Run OCR when direct extraction could not recover the report fields.
+        if (visibleFields < parsedFields.length && pdfStructureDiag(buf).images) {
+            const ocr = await extractPdfTextViaOcr(buf);
+            ocrDiag = ocr.diag;
+            const candidate = mapReportText(ocr.text, entry);
+            if (countFields(candidate) > visibleFields) {
+                text = ocr.text;
+                via = 'ocr';
+                mapped = candidate;
+            }
+        }
+        const data = normalizeBdrisData(mapped);
         // QR fallback: untouched existing logic (result page carries
         // no extractable QR key in the new design either).
         const qrFallbackList = [
