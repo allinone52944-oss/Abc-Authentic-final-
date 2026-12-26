@@ -1043,9 +1043,9 @@
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/dashboard-polish.css?v=20261110-1">
 <link rel="stylesheet" href="/css/dashboard-v2.css?v=20261130-2">
-<script defer src="/js/service-navigation.js?v=20261222-services-1"></script>
+<script defer src="/js/service-navigation.js?v=20261226-abc-1"></script>
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261129-1">
-<script src="/js/sidebar-nav.js?v=20261202-3" defer></script>
+<script src="/js/sidebar-nav.js?v=20261226-abc-1" defer></script>
 </head>
 <body class="has-tabbar flagship-dashboard">
 <div id="dashboardAuthStatus" class="dashboard-load-status" role="status">
@@ -1421,7 +1421,7 @@
     </div>
   </div>
 </dialog>
-<script src="/js/app.js?v=26"></script>
+<script src="/js/app.js?v=28"></script>
 <script src="/banners/render.js?v=20261111-3"></script>
 <script>
 function escapeHtml(s) {
@@ -1900,6 +1900,7 @@ async function loadRecentOrders() {
 // Card copy is shared by desktop and mobile. Visibility, price and
 // availability come from the signed-in customer's service catalog.
 const ENGINE_CARDS = [
+  { engineId: 'abc-engine', href: '/abc-engine/', icon: '⚡', iconStyle: 'background:linear-gradient(135deg, #ecfdf5, #d1fae5);color:#065f46;', tag: 'স্বয়ংক্রিয় সেবা', tagM: 'স্বয়ংক্রিয়', tagStyle: 'background:#d1fae5;color:#065f46;', title: 'ABC Engine', desc: 'আপনার অ্যাকাউন্ট দিয়ে সরাসরি নতুন ট্যাবে খুলুন', btn: 'খুলুন ↗', chargeId: 'engChargeAbc' },
   { engineId: 'bdris-apply', href: '/bdris-apply.html', icon: '👶', iconStyle: 'background:linear-gradient(135deg, #eff6ff, #dbeafe);color:#1d4ed8;', tag: 'লাইভ আবেদন', tagM: 'আবেদন', tagStyle: 'background:#dbeafe;color:#1e40af;', title: 'জন্ম নিবন্ধন আবেদন', titleM: 'জন্ম আবেদন', desc: 'BDRIS রিয়েল-টাইম আবেদন, ড্রাফট সংরক্ষণ ও অটো-ফিল সেবা', btn: 'আবেদন শুরু →', btnM: 'শুরু →', chargeId: 'engChargeApply' },
   { engineId: 'birth-final', href: '/birth-final.html', icon: '📜', iconStyle: 'background:linear-gradient(135deg, #f0fdf4, #dcfce7);color:#15803d;', tag: 'তাৎক্ষণিক সনদ', tagM: 'সনদ', tagStyle: 'background:#dcfce7;color:#166534;', title: 'জন্ম নিবন্ধন সনদ', titleM: 'জন্ম সনদ', desc: 'ভেরিফাইড QR কোড ও নিখুঁত অফিসিয়াল ফরম্যাটে সনদ ডাউনলোড', btn: 'তৈরি করুন →', btnM: 'তৈরি →', chargeId: 'engChargeCert' },
   { engineId: 'nid-replica', href: '/nid-replica.html', icon: '🪪', iconStyle: 'background:linear-gradient(135deg, #faf5ff, #f3e8ff);color:#7e22ce;', tag: 'এইচডি প্রিন্ট', tagM: 'কার্ড', tagStyle: 'background:#f3e8ff;color:#6b21a8;', title: 'এনআইডি কার্ড রিপ্রিন্ট', titleM: 'এনআইডি রিপ্রিন্ট', desc: 'PDF এক্সট্রাক্ট, ছবি-স্বাক্ষর সম্পাদনা ও প্রিন্ট রেডি স্মার্ট কার্ড', btn: 'প্রিন্ট নিন →', btnM: 'প্রিন্ট →', chargeId: 'engChargeNid' },
@@ -1919,7 +1920,7 @@ function engineCardHtml(c, service, mobile) {
   const chargeId = mobile ? 'm' + c.chargeId[0].toUpperCase() + c.chargeId.slice(1) : c.chargeId;
   const destination = window.ServiceNavigation?.destination(service) ||
     (open ? c.href : '/service-detail.html?id=' + encodeURIComponent(service.id));
-  return '<a class="engine-card" href="' + escapeHtml(destination) + '">' +
+  return '<a class="engine-card" href="' + escapeHtml(destination) + '"' + (window.ServiceNavigation?.launchAttributes?.(service) || '') + '>' +
     '<div class="engine-card-top">' +
       '<div class="engine-icon-wrap" style="' + c.iconStyle + '">' + c.icon + '</div>' +
       '<span class="engine-tag" style="' + c.tagStyle + '">' + tag + '</span>' +
@@ -1960,7 +1961,7 @@ function renderServiceGrid(containerId, list) {
     const ico = escapeHtml((s.icon && s.icon !== '🛎️') ? s.icon : autoIcon(name));
     const destination = window.ServiceNavigation?.destination(s) || '/service-detail.html?id=' + encodeURIComponent(s.id);
     const isManual = s.type === 'manual' && !String(s.engine_id || '').trim();
-    return '<a class="svc2' + (s.featured ? ' svc2-featured' : '') + '" href="' + escapeHtml(destination) + '">' +
+    return '<a class="svc2' + (s.featured ? ' svc2-featured' : '') + '" href="' + escapeHtml(destination) + '"' + (window.ServiceNavigation?.launchAttributes?.(s) || '') + '>' +
       '<div class="ico">' + ico + '</div>' +
       (s.featured ? '<span class="svc2-badge">⭐ বিশেষ</span>' : '') +
       '<h4>' + name + '</h4>' +

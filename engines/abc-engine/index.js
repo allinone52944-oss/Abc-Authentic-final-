@@ -1,0 +1,155 @@
+'use strict';
+
+const { createHmac } = require('node:crypto');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
+
+const prefix = '/abc-engine/';
+const cookie = 'bdv_sess';
+const cookieOptions = { path: prefix, secure: true, httpOnly: true, sameSite: 'lax' };
+
+function configuration() {
+  const raw = process.env.ABC_ENGINE_UPSTREAM;
+  const secret = process.env.ABC_ENGINE_SSO_SECRET;
+  if (!raw || !secret?.trim()) return null;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+        url.pathname !== '/' || url.search || url.hash || url.hostname !== 'abc-bd.pages.dev') return null;
+    return { origin: url.origin, secret };
+  } catch { return null; }
+}
+
+function sessionCookie(response) {
+  for (const line of response.headers.getSetCookie()) {
+    const match = line.match(/^bdv_sess=([^;]*)/);
+    if (!match) continue;
+    const age = line.match(/;\s*max-age=(-?\d+)/i);
+    const expires = line.match(/;\s*expires=([^;]+)/i);
+    let lifetime;
+    if (age) lifetime = Number(age[1]) * 1000;
+    else if (expires) lifetime = Date.parse(expires[1]) - Date.now();
+    if (!match[1] || lifetime <= 0) return { value: '' };
+    if (!/^[\x21-\x7e]{1,4096}$/.test(match[1]) || /[;,\\"]/.test(match[1])) throw new Error('Invalid cookie');
+    const options = { ...cookieOptions, encode: String };
+    if (Number.isFinite(lifetime)) options.maxAge = Math.min(lifetime, 86400000);
+    return { value: match[1], options };
+  }
+  return null;
+}
+
+async function exchange(config, signal) {
+  const exp = Math.floor(Date.now() / 1000) + 120;
+  const sig = createHmac('sha256', config.secret).update('sso.v1.' + exp).digest('hex');
+  const response = await fetch(config.origin + '/api/auth', {
+    method: 'POST', redirect: 'manual', signal,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: config.origin },
+    body: JSON.stringify({ sso: exp + '.' + sig }),
+  });
+  const result = await response.json();
+  const session = sessionCookie(response);
+  if (!response.ok || result?.authenticated !== true || !session?.value) throw new Error('SSO failed');
+  return session;
+}
+
+// Only relative requests under the configured origin. Never interpret a
+// browser-supplied URL as an origin or pass a browser-provided SSO token.
+function targetFor(config, requestPath) {
+  const [path, query] = requestPath.split(/\?(.*)/s);
+  if (!path.startsWith(prefix) || /\\|\/\/|%(?:2e|2f|5c|25|00)|\/\.{1,2}(?:\/|$)/i.test(path)) return null;
+  const url = new URL(config.origin + path.slice(prefix.length - 1));
+  url.search = query || '';
+  if (url.origin !== config.origin || url.searchParams.has('sso')) return null;
+  return url;
+}
+
+function brandText(text, config, isHtml, isScript) {
+  const host = new URL(config.origin).hostname;
+  let value = text.replaceAll(config.origin + '/', prefix).replaceAll(config.origin, prefix);
+  if (isScript) value = value.replace(/\b[A-Z]+_ENGINE_CONFIG\b/g, 'ABC_ENGINE_CONFIG');
+  if (isHtml) {
+    value = value.replace(/<title[^>]*>[\s\S]*?<\/title>/i, '<title>ABC Engine</title>')
+      .replace(/<head\b[^>]*>/i, '$&<script src="/js/abc-session-guard.js?v=1"></script>')
+      .replace(/<base\b[^>]*>/gi, '')
+      .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi, '');
+  }
+  // Keep the app's identifier references intact; restyle its visible copy.
+  if (isHtml || isScript) value = value.replace(/ভোটার তথ্য ইঞ্জিন(?:\s*\(Cloud R2\))?/g, 'ABC Engine')
+    .replace(/ভোটার/g, 'নিবন্ধন').replace(/\bvoter\b/gi, 'ABC Engine');
+  if (value.toLowerCase().includes(host) || value.includes(config.secret)) throw new Error('Unsafe upstream response');
+  return value;
+}
+
+async function proxy(req, res, config, session, target) {
+  const controller = new AbortController();
+  res.once('close', () => controller.abort());
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
+  const headers = { Accept: req.get('Accept') || '*/*' };
+  if (req.get('Range')) headers.Range = req.get('Range');
+  const auth = target.pathname === '/api/auth';
+  const init = { method: req.method, redirect: 'manual', signal, headers };
+  if (req.method === 'POST') {
+    if (!req.is('application/json')) return res.sendStatus(415);
+    const renewed = await exchange(config, signal);
+    setSession(res, renewed);
+    return res.json({ authenticated: true, configured: true });
+  }
+  if (!['GET', 'HEAD'].includes(req.method)) headers.Origin = config.origin;
+
+  let issued;
+  if (!session && req.method !== 'DELETE') {
+    issued = await exchange(config, signal);
+    session = issued.value;
+  }
+  if (session) headers.Cookie = cookie + '=' + session;
+  const upstream = await fetch(target, init);
+  let rotated = sessionCookie(upstream);
+  if (auth && req.method === 'GET' && (upstream.ok || upstream.status === 401)) {
+    const state = upstream.ok ? await upstream.json() : {};
+    if (state.authenticated !== true) {
+      if (issued) throw new Error('Session unavailable');
+      rotated = await exchange(config, signal);
+    }
+    setSession(res, rotated || issued);
+    return res.json({ authenticated: true, configured: true });
+  }
+  setSession(res, rotated || issued);
+  if (upstream.status >= 300 && upstream.status < 400) {
+    await upstream.body?.cancel();
+    const location = upstream.headers.get('location');
+    if (!location) return res.sendStatus(502);
+    const next = new URL(location, target);
+    if (next.origin !== config.origin || next.searchParams.has('sso') || next.href.includes(config.secret)) {
+      return res.sendStatus(502);
+    }
+    const local = prefix + next.pathname.slice(1) + next.search;
+    if (!targetFor(config, local) || local.includes(target.hostname)) return res.sendStatus(502);
+    return res.redirect(upstream.status, local);
+  }
+  if (!upstream.ok) {
+    await upstream.body?.cancel();
+    if (upstream.status === 401) res.clearCookie(cookie, cookieOptions);
+    return res.status(upstream.status).json({ error: 'ENGINE_REQUEST_FAILED' });
+  }
+  const type = upstream.headers.get('content-type') || 'application/octet-stream';
+  if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;.*)?$/i.test(type) || type.includes(target.hostname)) throw new Error('Invalid media type');
+  res.status(upstream.status).set('Content-Type', type);
+  if (req.method === 'HEAD' || !upstream.body) return res.end();
+  if (/^(?:text\/|application\/(?:javascript|x-javascript|json|manifest\+json)|image\/svg\+xml)/i.test(type)) {
+    const text = await upstream.text();
+    return res.send(brandText(text, config, /^text\/html/i.test(type), /javascript/i.test(type)));
+  }
+  for (const name of ['content-range', 'accept-ranges']) {
+    const header = upstream.headers.get(name);
+    if (header && /^(bytes|bytes [0-9*\-/]+)$/.test(header)) res.set(name, header);
+  }
+  await pipeline(Readable.fromWeb(upstream.body), res);
+}
+
+function setSession(res, session) {
+  if (!session) return;
+  if (session.value) res.cookie(cookie, session.value, session.options);
+  else res.clearCookie(cookie, cookieOptions);
+}
+
+module.exports = { configuration, targetFor, proxy, prefix, cookieOptions };

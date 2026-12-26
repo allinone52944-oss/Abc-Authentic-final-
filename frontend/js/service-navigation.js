@@ -8,6 +8,7 @@
   const passportModes = Object.freeze({ mrp: 'passport', epassport: 'epassport' });
   const legacyPassportPages = Object.freeze({ passport: '/passport.html', epassport: '/epassport.html' });
   const enginePages = Object.freeze({
+    'abc-engine': '/abc-engine/',
     'auto-tin': '/auto-tin.html',
     'bdris-apply': '/bdris-apply.html',
     'birth-final': '/birth-final.html',
@@ -65,6 +66,7 @@
     if (service.passportGroup) {
       return passportRoutes.workspace + (service.category_id ? '?' + new URLSearchParams({ category: service.category_id }) : '');
     }
+    if (service.engine_id === 'abc-engine' && service.open === true) return enginePages['abc-engine'];
     const context = new URLSearchParams({
       service: service.id, flow: 'directory', category: service.category_id || 'uncategorized',
     });
@@ -77,7 +79,12 @@
     return page + (page.includes('?') ? '&' : '?') + context;
   }
 
-  window.ServiceNavigation = { destination, isManual, catalogHref, mountHistory, groupPassport };
+  function launchAttributes(service) {
+    return service.engine_id === 'abc-engine' && service.open === true
+      ? ' target="_blank" rel="noopener noreferrer"' : '';
+  }
+
+  window.ServiceNavigation = { destination, isManual, catalogHref, mountHistory, groupPassport, launchAttributes };
 
   function enhance() {
     document.querySelectorAll('.svc-card[onclick],.cat-card[onclick],.svc2[onclick],.back-nav[onclick]').forEach(function (node) {
@@ -284,6 +291,8 @@
     const isPassportWorkspace = location.pathname === passportRoutes.form;
     const mode = query.get('mode');
     const id = query.get('service');
+    // The launch endpoint checks catalog access directly, including bookmarked visits.
+    if (location.pathname === enginePages['abc-engine']) return;
     if (isPassportWorkspace && !Object.hasOwn(passportModes, mode)) return;
     if (!isPassportWorkspace && (!id || query.get('flow') !== 'directory')) return;
     if (!isPassportWorkspace && !Object.values(enginePages).some(page => page.split('?')[0] === location.pathname) &&

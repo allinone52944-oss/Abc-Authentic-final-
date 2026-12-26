@@ -1,0 +1,10 @@
+{
+  "id": "abc-engine",
+  "name": "ABC Engine",
+  "name_bn": "ABC Engine",
+  "version": "1.0.0",
+  "entry": "index.js",
+  "description": "Session-based launch of ABC Engine",
+  "description_bn": "বর্তমান অ্যাকাউন্ট দিয়ে ABC Engine খুলুন",
+  "capabilities": ["abc-engine"]
+}

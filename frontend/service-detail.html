@@ -131,8 +131,8 @@
 </div>
 
 <script src="/js/app.js?v=26"></script>
-<script src="/js/service-navigation.js?v=20261222-services-1"></script>
-<script src="/js/sidebar-nav.js?v=20261202-3" defer></script>
+<script src="/js/service-navigation.js?v=20261226-abc-1"></script>
+<script src="/js/sidebar-nav.js?v=20261226-abc-1" defer></script>
 <script>
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function bnNum(n){return Number(n||0).toLocaleString('bn-BD');}
@@ -254,7 +254,8 @@ async function init(){
     // above sends customers to /land-search.html etc., which do
     // not exist (unknown .html paths fall back to the login page,
     // which looked exactly like a forced logout, 2026-10-23).
-    if (s.engine_id === 'land-search') { engineUrl = '/land-khatian.html'; engineLabel = '⚡ এখনই খতিয়ান খুঁজুন →'; }
+    if (s.engine_id === 'abc-engine') { engineUrl = '/abc-engine/'; engineLabel = 'ABC Engine খুলুন ↗'; }
+    else if (s.engine_id === 'land-search') { engineUrl = '/land-khatian.html'; engineLabel = '⚡ এখনই খতিয়ান খুঁজুন →'; }
     else if (s.engine_id === 'land-scan') { engineUrl = '/land.html?mode=scan'; engineLabel = '⚡ এখনই নামে সম্পত্তি সন্ধান করুন →'; }
     else if (s.engine_id === 'land-verify') { engineUrl = '/land.html?mode=verify'; engineLabel = '⚡ এখনই জমি যাচাই করুন →'; }
     else if (s.engine_id === 'land-mouza-value') { engineUrl = '/land.html?mode=mouza'; engineLabel = '⚡ এখনই মৌজা মূল্য রিপোর্ট করুন →'; }
@@ -282,7 +283,7 @@ async function init(){
     const direct = nav?.destination(s);
     if (direct && !direct.startsWith('/service-detail.html?')) engineUrl = direct;
     actionHtml = '<div style="margin-top:10px;">' +
-      '<a class="btn btn-primary" style="width:100%;padding:15px;font-size:16px;font-weight:700;box-shadow:0 4px 14px rgba(37,99,235,0.3);" href="' + esc(engineUrl) + '">' + engineLabel + '</a>' +
+      '<a class="btn btn-primary" style="width:100%;padding:15px;font-size:16px;font-weight:700;box-shadow:0 4px 14px rgba(37,99,235,0.3);" href="' + esc(engineUrl) + '"' + (nav?.launchAttributes?.(s) || '') + '>' + engineLabel + '</a>' +
       '<div style="font-size:12px;color:#64748b;margin-top:8px;text-align:center;">ℹ️ এটি একটি পূর্ণাঙ্গ স্বয়ংক্রিয় সেবা। বাটনে ক্লিক করে সরাসরি প্রয়োজনীয় তথ্য দিয়ে কাজ সম্পন্ন করুন।</div>' +
     '</div>';
   } else {

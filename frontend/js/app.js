@@ -147,6 +147,19 @@
     } catch (e) {}
   }
 
+  // A logout in another tab must also clear this tab's in-memory access.
+  function leaveSession() {
+    accessToken = null;
+    try { sessionStorage.removeItem(LS_ACCESS); } catch {}
+    if (location.pathname !== '/login.html') location.replace('/login.html');
+  }
+  window.addEventListener('storage', event => {
+    if (event.key === LS_REFRESH && event.newValue === null) leaveSession();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && accessToken && !localStorage.getItem(LS_REFRESH)) leaveSession();
+  });
+
   async function refreshAccess() {
     let rt = null;
     try {
@@ -173,6 +186,8 @@
       if (!r.ok) return false;
       const d = await r.json().catch(() => null);
       if (!d || !d.access_token) return false;
+      // Ignore a late rotation after logout or a newer sign-in.
+      if (localStorage.getItem(LS_REFRESH) !== rt) return false;
       setTokens(d.access_token, d.refresh_token || rt);
       return true;
     } catch (e) {

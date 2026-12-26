@@ -7,6 +7,7 @@
 // ============================================================
 const express = require('express');
 const db = require('../db');
+const { setEngineSession, clearEngineSession } = require('../lib/abcEngineSession');
 const {
   hashPassword,
   verifyPassword,
@@ -452,6 +453,7 @@ router.post('/login', async (req, res) => {
       [user.id]
     );
     const tokens = await issueTokens(user.id, user.role, user.token_version);
+    setEngineSession(res, tokens, true);
     // IP is recorded so the admin লগ tab can answer "কে, কোথা থেকে
     // লগইন করল" (added 2026-10-21 at the owner's request).
     logActivity(user.id, 'auth.login', { ip: getClientIp(req) }).catch(() => {});
@@ -509,7 +511,10 @@ router.post('/refresh', async (req, res) => {
 
     const hash = hashRefreshToken(String(refresh_token));
     const graced = graceGet(hash);
-    if (graced) return res.json(graced);
+    if (graced) {
+      setEngineSession(res, graced);
+      return res.json(graced);
+    }
     // H-4 fix (2026-10-15): everything inside ONE transaction with FOR UPDATE —
     // concurrent refreshes can't both succeed; reuse of a rotated token = theft
     // → the whole token chain is revoked.
@@ -588,6 +593,7 @@ router.post('/refresh', async (req, res) => {
       return { access_token, refresh_token: minted.token };
     });
     gracePut(hash, tokens);
+    setEngineSession(res, tokens);
     return res.json(tokens);
   } catch (e) {
     safeLog('[auth] refresh error:', e.message);
@@ -598,6 +604,7 @@ router.post('/refresh', async (req, res) => {
 
 // ---- POST /api/auth/logout ------------------------------------
 router.post('/logout', async (req, res) => {
+  clearEngineSession(res);
   try {
     const { refresh_token } = req.body || {};
     if (refresh_token) {
@@ -618,6 +625,7 @@ router.post('/logout', async (req, res) => {
 // ---- POST /api/auth/logout-all (H-4 fix, 2026-10-15) -----------
 // Revokes EVERY refresh token of the user — "log out everywhere".
 router.post('/logout-all', requireAuth, async (req, res) => {
+  clearEngineSession(res);
   try {
     await db.query('UPDATE refresh_tokens SET revoked = TRUE WHERE user_id = $1 AND revoked = FALSE', [req.user.id]);
     await logActivity(req.user.id, 'auth.logout_all', {});

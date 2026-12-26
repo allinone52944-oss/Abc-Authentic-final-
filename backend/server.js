@@ -57,6 +57,8 @@ app.use(cors({
 }));
 app.post(['/api/bdris-apply/draft-save', '/api/bdris-apply/http-chain'],
   requireAuth, express.json({ limit: '20mb' }));
+// The engine's auth requests have their own small body limit.
+app.use('/abc-engine/', express.json({ limit: '8kb' }));
 app.use(express.json({ limit: '10mb' }));
 app.use(xssClean);
 app.use(sameOrigin);
@@ -202,6 +204,9 @@ async function maintenanceGate(req, res, next) {
   next();
 }
 app.use('/api/', maintenanceGate);
+
+// Serve protected documents and their subresources through the same entry gate.
+app.all(/^\/abc-engine(?:\/|$)/, maintenanceGate, apiLimiter, require('./lib/abcEngineSso'));
 
 // ---- Auth routes (strict rate limit: brute-force protection) --
 const authRoutes = require('./routes/auth');

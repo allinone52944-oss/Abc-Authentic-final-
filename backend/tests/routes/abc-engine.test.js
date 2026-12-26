@@ -1,0 +1,135 @@
+'use strict';
+
+jest.mock('../../db', () => require('../helpers/mockDb').createDbMock());
+const { createHmac, randomBytes } = require('node:crypto');
+const express = require('express');
+const request = require('supertest');
+const db = require('../../db');
+const { signAccess } = require('../../auth');
+const handler = require('../../lib/abcEngineSso');
+
+const { setEngineSession } = require('../../lib/abcEngineSession');
+const app = express();
+app.use(express.json());
+app.all(/^\/abc-engine(?:\/|$)/, handler);
+const host = 'https://abc-bd.pages.dev';
+const originalFetch = global.fetch;
+const previous = { ...process.env };
+const secret = randomBytes(32).toString('hex');
+const account = 'test-account';
+let proof;
+const get = (path = '', cookie = proof) => request(app).get('/abc-engine/' + path).set('Cookie', cookie);
+function accepted() {
+  return new Response('{"authenticated":true}', {
+    headers: { 'Set-Cookie': 'bdv_sess=opaque==; Path=/; Max-Age=600; Domain=pages.dev; Secure; SameSite=None' },
+  });
+}
+
+beforeEach(() => {
+  db.__reset();
+  process.env.ABC_ENGINE_SSO_SECRET = secret;
+  process.env.ABC_ENGINE_UPSTREAM = host;
+  global.fetch = jest.fn();
+  const res = { cookie: (name, value) => { proof = name + '=' + value; } };
+  setEngineSession(res, { access_token: signAccess({ id: account, tv: 3 }), refresh_token: 'refresh-fixture' });
+  db.query.mockResolvedValue({ rows: [{ schedule: {} }] });
+});
+
+afterEach(() => {
+  global.fetch = originalFetch;
+  process.env = { ...previous };
+  jest.restoreAllMocks();
+});
+
+test('only the bootstrap can be reached without a logged-in account', async () => {
+  await request(app).get('/abc-engine').expect(308).expect('Location', '/abc-engine/');
+  await request(app).get('/abc-engine/').expect(302).expect('Location', '/abc-engine.html');
+  for (const path of ['api/auth', 'assets/app.js', 'data/index.json', 'config.js']) {
+    await get(path, 'bdv_sess=upstream').expect(401);
+  }
+  await get('data/file', proof + 'tampered').expect(401);
+  expect(db.query).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('server exchanges a 120-second HMAC, scopes the cookie and hides the upstream', async () => {
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+  const exp = Math.floor(Date.now() / 1000) + 120;
+  const sig = createHmac('sha256', secret).update('sso.v1.' + exp).digest('hex');
+  fetch.mockResolvedValueOnce(accepted()).mockResolvedValueOnce(new Response(
+    '<head><title>Old title</title></head><script src="' + host + '/assets/main.js"></script>',
+    { headers: { 'Content-Type': 'text/html', 'Link': host, 'Set-Cookie': 'other=unsafe' } }
+  ));
+  const res = await get().set('Authorization', 'Bearer never-forward').expect(200);
+  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('rt.revoked = FALSE'),
+    [account, 3, expect.stringMatching(/^[a-f0-9]{64}$/)]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const [endpoint, login] = fetch.mock.calls[0];
+  expect(endpoint).toBe(host + '/api/auth');
+  expect(login.method).toBe('POST');
+  expect(JSON.parse(login.body)).toEqual({ sso: exp + '.' + sig });
+  expect(fetch.mock.calls[1][0].href).toBe(host + '/');
+  expect(fetch.mock.calls[1][1].headers.Cookie).toBe('bdv_sess=opaque==');
+  expect(res.headers['cache-control']).toContain('no-store');
+  expect(res.headers['set-cookie']).toHaveLength(1);
+  expect(res.headers['set-cookie'][0]).toMatch(/^bdv_sess=opaque==;.*Path=\/abc-engine\/;.*HttpOnly; Secure; SameSite=Lax/);
+  expect(res.headers['set-cookie'][0]).not.toContain('Domain');
+  expect(res.text).toContain('<title>ABC Engine</title>');
+  expect(res.text).toContain('/js/abc-session-guard.js');
+  expect(res.text).toContain('/abc-engine/assets/main.js');
+  for (const value of [host, secret, sig, 'never-forward']) {
+    expect(JSON.stringify(res.headers) + res.text).not.toContain(value);
+  }
+});
+
+test('only the scoped session is sent with data requests, including byte ranges', async () => {
+  fetch.mockResolvedValueOnce(new Response(Buffer.from([1, 2]), {
+    status: 206, headers: { 'Content-Type': 'application/octet-stream', 'Content-Range': 'bytes 1-2/4' },
+  }));
+  const res = await get('data/chunk.bin?part=2', proof + '; bdv_sess=example; unrelated=private')
+    .set('Range', 'bytes=1-2').set('Authorization', 'Bearer private').expect(206);
+  expect(res.body).toEqual(Buffer.from([1, 2]));
+  expect(res.headers['content-range']).toBe('bytes 1-2/4');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const [target, options] = fetch.mock.calls[0];
+  expect(target.href).toBe(host + '/data/chunk.bin?part=2');
+  expect(options.headers).toEqual({ Cookie: 'bdv_sess=example', Range: 'bytes=1-2', Accept: '*/*' });
+});
+
+test('does not grant access to closed, disabled, revoked or ambiguous services', async () => {
+  for (const rows of [[], [{}, {}], [{ schedule: { open: '08:00', close: '20:00', days: [-1] } }]]) {
+    db.query.mockResolvedValueOnce({ rows });
+    await get('data/test').expect(403);
+  }
+  await get().set('Sec-Fetch-Site', 'cross-site').expect(403);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('rejects missing secrets, unsafe upstream settings and forged launch parameters', async () => {
+  await get('?sso=injected').expect(400);
+  await get('assets/%2F%2Fexample.com').expect(400);
+  process.env.ABC_ENGINE_UPSTREAM = 'https://example.org/';
+  await get().expect(503);
+  process.env.ABC_ENGINE_UPSTREAM = host;
+  delete process.env.ABC_ENGINE_SSO_SECRET;
+  await get().expect(503);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test.each([200, 401])('renews an expired session server-side without exposing the exchange response (%i)', async status => {
+  fetch.mockResolvedValueOnce(Response.json({ authenticated: false }, { status })).mockResolvedValueOnce(accepted());
+  const res = await get('api/auth', proof + '; bdv_sess=expired').expect(200);
+  expect(res.body.authenticated).toBe(true);
+  expect(res.headers['set-cookie'][0]).toContain('bdv_sess=opaque==');
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test('keeps redirects local and discards private provider failures', async () => {
+  const cookies = proof + '; bdv_sess=example';
+  fetch.mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: host + '/assets/main.js' } }));
+  await get('a', cookies).expect(302).expect('Location', '/abc-engine/assets/main.js');
+  fetch.mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: 'https://example.org' } }));
+  await get('b', cookies).expect(502);
+  fetch.mockRejectedValueOnce(new Error(host + secret));
+  await get().expect(502, { error: 'ENGINE_CONNECTION_FAILED' });
+});

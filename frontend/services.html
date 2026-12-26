@@ -203,8 +203,8 @@
 </div>
 
 <script src="/js/app.js?v=26"></script>
-<script src="/js/service-navigation.js?v=20261222-services-1"></script>
-<script src="/js/sidebar-nav.js?v=20261202-3"></script>
+<script src="/js/service-navigation.js?v=20261226-abc-1"></script>
+<script src="/js/sidebar-nav.js?v=20261226-abc-1"></script>
 <script>
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function bnNum(n){return Number(n||0).toLocaleString('bn-BD');}
@@ -269,6 +269,7 @@ function chargeRuleHtml(s){
 }
 
 const SERVICE_SUMMARIES = new Map([
+  ['abc-engine', 'নতুন ট্যাবে সরাসরি খুলুন'],
   ['auto-tin', 'NID বা TIN নম্বর দিয়ে তথ্য যাচাই ও PDF নিন'],
   ['nid-replica', 'তথ্য ও ছবি দিয়ে ফর্ম পূরণ করুন'],
   ['nid-auto-server-copy', 'তিনটি রিপোর্ট থেকে বেছে নিন'],
@@ -308,7 +309,7 @@ function card(s){
   const priceLabel = (s.passportGroup || s.engine_id === 'nid-auto-server-copy') ? 'সেবাভেদে মূল্য'
     : s.manual_birth_group ? 'ফর্মে ফি দেখুন' : '৳' + bnNum(s.price) + chargeRuleHtml(s);
   const target = window.ServiceNavigation?.destination(s) || '/service-detail.html?id=' + encodeURIComponent(s.id);
-  return '<a class="svc-card'+(isAuto?'':' svc-card-order')+'" href="'+esc(target)+'">'+
+  return '<a class="svc-card'+(isAuto?'':' svc-card-order')+'" href="'+esc(target)+'"'+(window.ServiceNavigation?.launchAttributes?.(s) || '')+'>'+
     '<div class="svc-ico">'+esc((s.icon&&s.icon!=='🛎️')?s.icon:autoIcon(s.name_bn||s.name))+'</div>'+
     '<div class="svc-info"><h4>'+esc(s.name_bn||s.name)+'</h4>'+
     (summary ? '<p class="svc-summary">' + esc(summary) + '</p>' : '') +
