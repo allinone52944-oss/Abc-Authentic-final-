@@ -67,15 +67,40 @@ const BN_RE = /[ঀ-৿]/;
    value by script, drop header/footer lines anywhere, and accept
    OCR-bent labels (missing apostrophe, "Gender", label mid-line). */
 const OCR_LABEL_PATTERNS = [
+  ['fatherNationality', /father'?s?\s*nationality|পিতার\s*জাতীয়তা|বাবার\s*জাতীয়তা/i],
+  ['motherNationality', /mother'?s?\s*nationality|মাতার\s*জাতীয়তা|মায়ের\s*জাতীয়তা/i],
   ['fatherName', /father'?s?\s*name|পিতার\s*নাম/i],
   ['motherName', /mother'?s?\s*name|মাতার\s*নাম/i],
-  ['placeOfBirth', /place\s*of\s*birth|জন্মস্থান/i],
-  ['permanentAddress', /permanent\s*address|স্থায়ী\s*ঠিকানা/i],
-  ['dateOfRegistration', /date\s*of\s*registration|নিবন্ধনের\s*তারিখ/i],
-  ['registrationPlace', /registration\s*place|নিবন্ধনের\s*স্থান/i],
+  ['placeOfBirth', /place\s*of\s*birth|birth\s*place|birthplace|জন্ম\s*স্থান|জন্মস্থান/i],
+  ['permanentAddress', /permanent\s*addres+s?|স্থায়ী\s*ঠিকানা/i],
+  ['dateOfRegistration', /date\s*of\s*registration|registration\s*date|নিবন্ধনের\s*তারিখ/i],
+  ['dateOfIssue', /date\s*of\s*issu\w*|issuance\s*date|issue\s*date|ইস্যুর\s*তারিখ|প্রদানের\s*তারিখ/i],
+  ['registrationPlace', /registration\s*(?:place|office)|register\s*office|নিবন্ধনের\s*স্থান|নিবন্ধন\s*কার্যালয়/i],
+  ['nationality', /\bnationality\b|জাতীয়তা/i],
   ['sex', /\bsex\b|\bgender\b|লিঙ্গ/i],
   ['name', /\bname\b|নাম/i],
 ];
+/* Live OCR (2026-12-26) left next-row label fragments trailing the
+   parent values: father Bn "... জাতীয়তা", father En "... From",
+   mother Bn "... মাতার জাতীয়তা". Strip label fragments from value
+   edges so they never seat in a name field. */
+function stripLabelFragments(v) {
+  let s = String(v || '');
+  s = s.replace(/(?:পিতার|মাতার|বাবার|মায়ের)?\s*জাতীয়তা\s*$/u, '');
+  s = s.replace(/^\s*(?:পিতার|মাতার|বাবার|মায়ের)?\s*জাতীয়তা\s*/u, '');
+  s = s.replace(/\b(?:father'?s?|mother'?s?)?\s*nationality\s*$/i, '');
+  s = s.replace(/\bfrom\s*$/i, '');
+  return s.replace(/\s+/g, ' ').trim();
+}
+const BN_DIGITS = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
+function extractDate(v) {
+  const s = String(v || '').replace(/[০-৯]/g, d => BN_DIGITS[d]);
+  const m = s.match(/\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}/);
+  if (m) return m[0];
+  const months = 'january|february|march|april|may|june|july|august|september|october|november|december';
+  const m2 = s.match(new RegExp(`\\d{1,2}\\s+(?:${months})\\s+\\d{4}|(?:${months})\\s+\\d{1,2},?\\s+\\d{4}`, 'i'));
+  return m2 ? m2[0] : '';
+}
 const REPORT_NOISE_RE = /information\s*\(|this record is retrieved|birth and death registration database|government of|office of the registrar|local government division|birth verification report|^\s*[©@]?\s*nb\b/i;
 function splitScript(value) {
   const v = String(value || '').replace(/[|©]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -133,9 +158,14 @@ function mapReportText(text, entry) {
       segments[segments.length - 1].value += ' ' + rest;
     }
   }
+  let lastParent = '';
   for (const seg of segments) {
     if (!seg.value || REPORT_NOISE_RE.test(seg.value)) continue;
-    const { en, bn } = splitScript(seg.value);
+    if (seg.key === 'fatherName' || seg.key === 'fatherNationality') lastParent = 'father';
+    if (seg.key === 'motherName' || seg.key === 'motherNationality') lastParent = 'mother';
+    const { en: enRaw, bn: bnRaw } = splitScript(seg.value);
+    const en = stripLabelFragments(enRaw);
+    const bn = stripLabelFragments(bnRaw);
     const key = seg.key;
     if (key === 'name') { if (en && !data._nameSeen) data.nameEn = en; if (bn) data.nameBn = bn; data._nameSeen = true; }
     else if (key === 'sex') {
@@ -146,14 +176,26 @@ function mapReportText(text, entry) {
     }
     else if (key === 'fatherName') { if (en) data.fatherNameEn = en; if (bn) data.fatherNameBn = bn; }
     else if (key === 'motherName') { if (en) data.motherNameEn = en; if (bn) data.motherNameBn = bn; }
+    else if (key === 'fatherNationality' || (key === 'nationality' && lastParent === 'father')) {
+      if (en) data.fatherNationalityEn = en; if (bn) data.fatherNationalityBn = bn;
+    }
+    else if (key === 'motherNationality' || (key === 'nationality' && lastParent === 'mother')) {
+      if (en) data.motherNationalityEn = en; if (bn) data.motherNationalityBn = bn;
+    }
     else if (key === 'placeOfBirth') { if (en) data.placeOfBirthEn = en; if (bn) data.placeOfBirthBn = bn; }
     else if (key === 'permanentAddress') { if (en) data.permanentAddressEn = en; if (bn) data.permanentAddressBn = bn; }
     else if (key === 'dateOfRegistration') {
-      const dm = seg.value.match(/\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}/);
-      if (dm) data.registrationDate = dm[0];
-      else if (en || bn) data.registrationDate = en || bn;
+      const dm = extractDate(seg.value);
+      if (dm) data.registrationDate = dm;
     }
-    else if (key === 'registrationPlace') { if (en) data.office2 = en; if (bn && !data.office1) data.office1 = bn; }
+    else if (key === 'dateOfIssue') {
+      const dm = extractDate(seg.value);
+      if (dm) data.issuanceDate = dm;
+    }
+    else if (key === 'registrationPlace') {
+      if (en) { data.registrationOffice = en; data.office2 = en; }
+      if (bn && !data.office1) data.office1 = bn;
+    }
   }
   delete data._nameSeen;
   return data;
