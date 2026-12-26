@@ -153,3 +153,43 @@ test('confirm click is not swallowed by the capture unlock interceptor', () => {
   expect(src).toContain('role="alert"');
   expect(src).toContain('AbortController');
 });
+
+test('reveal maps voter number top and DOB bottom by label, only clicked card', () => {
+  const src = script('abc-unlock');
+  const grab = (from, to) => src.slice(src.indexOf(from), src.indexOf(to));
+  const code = 'const norm=v=>String(v??"").replace(/\\s+/g," ").trim();' +
+    grab('  function fieldKind', '  // The upstream app only renders') +
+    grab('  function cardOf', '  let diagSent') +
+    ';({ reveal, cardOf })';
+  const { reveal, cardOf } = vm.runInNewContext(code, {});
+  class El {
+    constructor(tag, text) { this.tagName = tag.toUpperCase(); this.children = []; this.parentElement = null; this._text = text || ''; this.className = ''; this.classList = { add: c => { this.className += ' ' + c; } }; }
+    get textContent() { return this._text + this.children.map(c => c.textContent).join(' '); }
+    set textContent(v) { this._text = v; this.children = []; }
+    append(c) { c.parentElement = this; this.children.push(c); return c; }
+    all(out = []) { for (const c of this.children) { out.push(c); c.all(out); } return out; }
+    querySelectorAll(sel) { const t = sel.split(',').map(s => s.trim().toUpperCase()); return this.all().filter(e => t.includes(e.tagName) || t.includes('*')); }
+  }
+  const grid = new El('div');
+  const mkCard = () => {
+    const card = grid.append(new El('div'));
+    card.append(new El('span', '—')); // extra masked leaf that shifted positions live
+    const top = card.append(new El('div')); top.append(new El('span', 'নম্বর')); const num = top.append(new El('span', '—'));
+    const bot = card.append(new El('div')); bot.append(new El('span', '📅 জন্মতারিখ')); const dob = bot.append(new El('span', '—'));
+    const fam = card.append(new El('button', 'পরিবার দেখুন'));
+    return { card, num, dob, fam };
+  };
+  const a = mkCard(), b = mkCard();
+  expect(cardOf(a.fam)).toBe(a.card); // never the grid holding both cards
+  reveal(a.card, { number: '1234567890', dob: '1971-04-06' });
+  expect(a.num.textContent).toBe('1234567890'); // top = voter number
+  expect(a.dob.textContent).toBe('06/04/1971'); // bottom = DOB
+  expect(a.card.className).toContain('abc-unlocked');
+  expect(b.num.textContent).toBe('—');
+  expect(b.dob.textContent).toBe('—');
+  expect(b.card.className).not.toContain('abc-unlocked');
+  // Repeat (free re-view): already-revealed number stays, DOB not duplicated into it.
+  reveal(a.card, { number: '1234567890', dob: '1971-04-06' });
+  expect(a.num.textContent).toBe('1234567890');
+  expect(a.dob.textContent).toBe('06/04/1971');
+});

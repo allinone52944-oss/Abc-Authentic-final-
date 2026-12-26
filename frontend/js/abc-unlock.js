@@ -92,6 +92,23 @@
       }
     });
   }
+  // Top masked box is the ID number, bottom is date of birth —
+  // but never trust position alone: an extra masked leaf or a
+  // reordered box shifted values into the wrong field live (DOB in
+  // the number box, date box left masked). Classify each masked
+  // leaf by its own label/icon: নম্বর/# → number, জন্মতারিখ/📅 → DOB.
+  function fieldKind(el, card) {
+    let node = el;
+    for (let i = 0; i < 6 && node; i++) {
+      const t = norm(node.textContent);
+      const dob = /জন্মতারিখ|জন্ম তারিখ|📅|🗓|date of birth/i.test(t);
+      const num = /নম্বর|🆔/i.test(t) || /(^|\s)#/.test(t);
+      if (dob !== num) return dob ? 'dob' : 'number';
+      if (node === card) break;
+      node = node.parentElement;
+    }
+    return '';
+  }
   function reveal(card, d) {
     // Upstream masks redacted fields as •••, ***, or a bare — dash.
     const masked = [...card.querySelectorAll('*')].filter(el =>
@@ -100,9 +117,16 @@
        /(নম্বর|জন্মতারিখ)\s*[:：]?\s*[•*—–-]{1,}/.test(el.textContent)));
     const dob = String(d.dob || '').replace(/^(\d{4})-(\d{2})-(\d{2}).*/, '$3/$2/$1');
     const put = (el, v) => { if (el && v) el.textContent = el.textContent.replace(/[•*—–-]{1,}.*$/, '').trim() ? el.textContent.replace(/[•*—–-]{1,}.*$/, v) : v; };
-    put(masked[0], d.number);
-    put(masked[1], dob);
-    masked.slice(0, 2).forEach(el => el.classList.add('abc-reveal'));
+    let numberEl = masked.find(el => fieldKind(el, card) === 'number') || null;
+    let dobEl = masked.find(el => el !== numberEl && fieldKind(el, card) === 'dob') || null;
+    // Unlabelled boxes only as fallback, in top→bottom order
+    // (number above, DOB below), never reusing an assigned box.
+    const rest = masked.filter(el => el !== numberEl && el !== dobEl && !fieldKind(el, card));
+    if (!numberEl) numberEl = rest.shift() || null;
+    if (!dobEl) dobEl = rest.shift() || null;
+    put(numberEl, d.number);
+    put(dobEl, dob);
+    [numberEl, dobEl].forEach(el => el?.classList.add('abc-reveal'));
     card.classList.add('abc-unlocked');
   }
   // The upstream app only renders its own আনলক button when the row
@@ -112,11 +136,17 @@
   // mask label shape differs upstream, fall back to a few levels up
   // from the family button — injection must never silently skip.
   function cardOf(el) {
+    // Only the clicked card: an ancestor holding another card's
+    // family button is the grid, not a card — revealing/marking
+    // there touched the neighbouring card live.
     let node = el, fallback = null;
     for (let i = 0; i < 8 && node.parentElement; i++) {
       node = node.parentElement;
-      if (i === 2) fallback = node;
-      if (/[•*]{3,}|—/.test(node.textContent) && node.textContent.length < 2000) return node;
+      const families = [...node.querySelectorAll('button, a')]
+        .filter(b => /পরিবার/.test(b.textContent)).length;
+      if (families > 1) break;
+      if (families === 1 && !fallback) fallback = node;
+      if (families <= 1 && /[•*]{3,}|—/.test(node.textContent) && node.textContent.length < 2000) return node;
     }
     return fallback || el.parentElement;
   }
@@ -175,11 +205,7 @@
     // before its handler ran (modal reopened, nothing happened).
     if (btn.closest('.abc-unlock-overlay') || btn.dataset?.x) return;
     if (btn.disabled) return;
-    let card = btn;
-    for (let i = 0; i < 8 && card.parentElement; i++) {
-      card = card.parentElement;
-      if (/[•*]{3,}/.test(card.textContent) && card.textContent.length < 2000) break;
-    }
+    const card = cardOf(btn);
     e.preventDefault(); e.stopPropagation();
     unlock(card, btn);
   }, true);
