@@ -31,7 +31,7 @@ const serviceCredits = require('../../lib/serviceCredits');
 const telegramNotify = require('../../lib/telegramNotify');
 const {
   chargeGate, isVerifySuccess, policyFor,
-  mintRenderToken, verifyRenderToken, RENDER_TOKEN_HEADER,
+  mintRenderToken, verifyRenderToken, RENDER_TOKEN_HEADER, applyStoredBirthIdentity,
 } = require('../../lib/engineChargeGate');
 
 const ENGINE = 'birth-final';
@@ -425,7 +425,7 @@ describe('render token (audit #5)', () => {
   });
 });
 
-test('Manual Create charges by registration number despite stale or changed browser keys', async () => {
+test('Manual Create charges on every press; same attempt dedupes, PDF rides the attempt', async () => {
   const { app } = appWith();
   const recorded = new Set();
   db.__routeQuery([
@@ -439,25 +439,32 @@ test('Manual Create charges by registration number despite stale or changed brow
   serviceCredits.availableFor.mockResolvedValue(0);
   serviceCredits.payForService.mockResolvedValue({ paidFromBalance: 5, newBalance: 45 });
 
-  const first = '12345678901234567';
-  const second = '12345678901234568';
-  const create = (brn, idempotency_key) => request(app).post(MOUNT + '/api/manual-preview').send({ brn, idempotency_key });
-  const pdf = (brn, idempotency_key) => request(app).post(MOUNT + '/api/manual-pdf').send({ brn, idempotency_key });
+  const brn = '12345678901234567';
+  const create = (idempotency_key) => request(app).post(MOUNT + '/api/manual-preview').send({ brn, idempotency_key });
+  const pdf = (idempotency_key) => request(app).post(MOUNT + '/api/manual-pdf').send({ brn, idempotency_key });
 
-  await create(first, 'old-tab').expect(200);
-  await create('১২৩৪৫৬৭৮৯০১২৩৪৫৬৭', 'fresh-tab').expect(200);
-  await pdf(second, 'old-tab').expect(402);
+  // First press charges; its PDF download is free within the attempt.
+  const first = await create('manual-press-1').expect(200);
+  expect(first.body.idempotency_key).toBe('manual-press-1');
+  await pdf('manual-press-1').expect(200);
+  expect(serviceCredits.payForService).toHaveBeenCalledTimes(1);
+
+  // Double-click / concurrent retry of the same press: no second charge.
+  await create('manual-press-1').expect(200);
+  await pdf('manual-press-1').expect(200);
   expect(serviceCredits.payForService).toHaveBeenCalledTimes(1);
   expect(telegramNotify.notifyManualCharge).toHaveBeenCalledTimes(1);
 
-  await create(second, 'old-tab').expect(200);
-  await pdf(second, 'old-tab').expect(200);
-  await create(first, 'fresh-tab').expect(200);
+  // A new press on the SAME BRN charges again.
+  await create('manual-press-2').expect(200);
+  await pdf('manual-press-2').expect(200);
   expect(serviceCredits.payForService).toHaveBeenCalledTimes(2);
   expect(telegramNotify.notifyManualCharge).toHaveBeenCalledTimes(2);
-  expect(telegramNotify.notifyManualCharge).toHaveBeenCalledWith(expect.objectContaining({
-    serviceLabel: 'জন্ম সনদ', fee: 5, orderId: expect.stringMatching(/^[a-f0-9]{64}$/),
-  }));
+
+  // PDF without a charged manual attempt is refused.
+  await pdf('manual-never-paid').expect(402);
+  await pdf('old-tab').expect(402);
+  expect(serviceCredits.payForService).toHaveBeenCalledTimes(2);
   expect(telegramNotify.notifyVerify).not.toHaveBeenCalled();
 });
 
@@ -465,7 +472,7 @@ test('paid Manual Create can retry when the wallet balance is now below the fee'
   routeDb({ balance: 0, chargedOrder: true });
   const { app } = appWith();
   await request(app).post(MOUNT + '/api/manual-preview').send({
-    brn: '12345678901234567', idempotency_key: 'already-paid',
+    brn: '12345678901234567', idempotency_key: 'manual-already-paid',
   }).expect(200);
   expect(serviceCredits.payForService).not.toHaveBeenCalled();
   expect(telegramNotify.notifyManualCharge).not.toHaveBeenCalled();
@@ -478,4 +485,19 @@ test('Manual Create and download require a valid registration number', async () 
     await request(app).post(MOUNT + route).send({ brn: '123', idempotency_key: 'old-tab' }).expect(400);
   }
   expect(serviceCredits.payForService).not.toHaveBeenCalled();
+});
+
+test('edit re-create: inspect-changed BRN/DOB overwritten by stored identity', async () => {
+  const fakeDb = { query: async () => ({ rows: [{ data: { manual: false,
+    birth_record: { brn: '12345678901234567', dob: '02/10/2022' } } }] }) };
+  const body = { edit_order_id: '123e4567-e89b-12d3-a456-426614174000',
+    brn: '99999999999999999', dob: '01/01/2000', dateOfBirth: '01/01/2000',
+    nameEn: 'Edited Name', record: { brn: '88888888888888888', dob: '03/03/2003' } };
+  const out = await applyStoredBirthIdentity(fakeDb, 'u1', 7, body);
+  expect(out.record.brn).toBe('12345678901234567');
+  expect(body.brn).toBe('12345678901234567');
+  expect(body.dob).toBe('02/10/2022');
+  expect(body.dateOfBirth).toBe('02/10/2022');
+  expect(body.record.brn).toBe('12345678901234567');
+  expect(body.nameEn).toBe('Edited Name');
 });

@@ -229,6 +229,38 @@ customerEngineJobs.post('/', (req, res) => {
   });
 });
 
+// Birth recent work + edit record (BRN/DOB server-locked in gate).
+customerEngineJobs.get('/birth-recent', async (req, res) => {
+  try {
+    const r = await db.query(
+      `SELECT o.id, o.created_at, o.data->'birth_record' AS record,
+              COALESCE((o.data->>'manual')::boolean,false) AS manual
+         FROM orders o JOIN services s ON s.id=o.service_id
+        WHERE o.user_id=$1 AND s.engine_id='birth-final'
+          AND o.status IN ('completed','delivered') AND o.data ? 'birth_record'
+        ORDER BY o.created_at DESC LIMIT 20`, [req.user.id]);
+    res.json({ items: r.rows.map(x => ({
+      id: x.id, created_at: x.created_at, manual: x.manual,
+      name: x.record?.nameEn || x.record?.nameBn || '',
+      brn_tail: String(x.record?.brn || '').slice(-4),
+      dob: x.record?.dob || '',
+    })) });
+  } catch (e) { safeLog('[engine-jobs] birth-recent error:', e.message); res.status(500).json({ error: 'FAILED' }); }
+});
+customerEngineJobs.get('/birth-recent/:id', async (req, res) => {
+  try {
+    const r = await db.query(
+      `SELECT o.id, o.data->'birth_record' AS record,
+              COALESCE((o.data->>'manual')::boolean,false) AS manual
+         FROM orders o JOIN services s ON s.id=o.service_id
+        WHERE o.id=$1 AND o.user_id=$2 AND s.engine_id='birth-final'
+          AND o.status IN ('completed','delivered') AND o.data ? 'birth_record' LIMIT 1`,
+      [req.params.id, req.user.id]);
+    if (!r.rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
+    res.json({ id: r.rows[0].id, manual: r.rows[0].manual, record: r.rows[0].record });
+  } catch (e) { safeLog('[engine-jobs] birth-edit error:', e.message); res.status(500).json({ error: 'FAILED' }); }
+});
+
 // GET /api/engine-jobs/:id/file — download own stored engine PDF
 customerEngineJobs.get('/:id/file', async (req, res) => {
   try {

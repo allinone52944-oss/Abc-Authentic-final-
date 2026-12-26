@@ -337,6 +337,10 @@
           <div id="failReceipt" style="display:none;margin:8px 0;"></div>
         </div>
       </div>
+      <section class="birth-panel" id="birthRecent">
+        <h2 class="birth-heading">এই সেবায় আমার কাজ</h2>
+        <div id="birthRecentList" style="color:#64748b;font-size:13px;">লোড হচ্ছে…</div>
+      </section>
       <section class="birth-panel birth-record" id="w3" aria-labelledby="recordHeading">
         <h2 class="birth-heading" id="recordHeading">সনদের তথ্য</h2>
         <div class="manual-banner" id="manualBanner"><strong>Manual mode</strong> — হাতে পূরণ করা তথ্যে তৈরি হবে, <strong>BDRIS যাচাই হবে না</strong>।</div>
@@ -415,7 +419,7 @@ async function loadPrice(){
     if (el) el.textContent = 'সেবা চার্জ লোড করা যায়নি';
   }
 }
-const S={sessionId:null,brn:'',dob:'',nameEn:'',mobile:'',altchaPayload:null,robotState:'idle',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false,createAfterVerify:false,creating:false,captchaLoadedAt:0,manual:false,manualAttempts:new Map()};
+const S={sessionId:null,brn:'',dob:'',nameEn:'',mobile:'',altchaPayload:null,robotState:'idle',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false,createAfterVerify:false,creating:false,captchaLoadedAt:0,manual:false,manualAttempts:new Map(),editOrderId:null};
 const recordFields=[
   ['office1','অফিসের নাম'],['office2','অফিসের ঠিকানা'],
   ['brn','জন্ম নিবন্ধন নম্বর'],['nameBn','নাম (বাংলা)'],['nameEn','নাম (ইংরেজি)'],
@@ -654,6 +658,42 @@ function busy(id,on,txt){
   else{b.innerHTML=b.dataset.t||b.innerHTML;b.removeAttribute('aria-busy');b.disabled=false;}
 }
 
+function lockEditIdentity(){
+  if(!S.editOrderId)return;
+  for(const id of ['brn','dob','rec_brn','rec_dob']){
+    const el=document.getElementById(id);
+    if(el){el.readOnly=true;el.setAttribute('aria-readonly','true');el.title='নিবন্ধন নম্বর ও জন্ম তারিখ বদলানো যাবে না';}
+  }
+}
+async function loadBirthRecent(){
+  const box=document.getElementById('birthRecentList'); if(!box)return;
+  try{
+    const r=await ABC.api('/engine-jobs/birth-recent'); const d=await r.json().catch(()=>null);
+    const items=d?.items||[];
+    box.innerHTML=items.length?items.map(it=>
+      '<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #e2e8f0;">'+
+      '<div><strong style="color:#0f172a;">'+escHtml(it.name||'জন্ম সনদ')+'</strong>'+(it.manual?' <span>Manual</span>':'')+
+      '<div>নম্বর …'+escHtml(it.brn_tail)+' · '+escHtml(it.dob)+' · '+new Date(it.created_at).toLocaleDateString('bn-BD')+'</div></div>'+
+      '<button type="button" class="btn-secondary" onclick="editBirthRecent(\''+it.id+'\')">✏️ Edit</button></div>').join('')
+      :'এখনো কোনো কাজ নেই।';
+  }catch(e){box.textContent='তালিকা আনা যায়নি।';}
+}
+function escHtml(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+async function editBirthRecent(id){
+  try{
+    const r=await ABC.api('/engine-jobs/birth-recent/'+encodeURIComponent(id));
+    const d=await r.json().catch(()=>null);
+    if(!r.ok||!d?.record)throw new Error('কাজটি পাওয়া যায়নি।');
+    S.editOrderId=d.id; S.manual=Boolean(d.manual); S.record={...d.record}; S.pdf=null;
+    document.getElementById('brn').value=d.record.brn||'';
+    document.getElementById('dob').value=String(d.record.dob||'').replace(/\//g,'-');
+    document.getElementById('nameEn').value=d.record.nameEn||'';
+    document.getElementById('w1').hidden=S.manual;
+    fillRecordFields(S.record); lockEditIdentity(); syncVerificationControls();
+    document.getElementById('recordNote').textContent='Edit mode — নিবন্ধন নম্বর ও জন্ম তারিখ বদলানো যাবে না, বাকি ঘর বদলে আবার তৈরি করুন।';
+    document.getElementById('w3').scrollIntoView({block:'start'});
+  }catch(e){showErr(e.message||'কাজটি পাওয়া যায়নি।');}
+}
 function syncVerificationControls(){
   const pending=S.captchaPending;
   const verified=Boolean(S.record);
@@ -685,6 +725,7 @@ function syncVerificationControls(){
   document.getElementById('robotSub').textContent=S.robotState==='verified'?'এবার “যাচাই করুন” চাপুন':S.robotState==='verifying'?'এক মুহূর্ত অপেক্ষা করুন':'সব তথ্য ঠিক থাকলে ঘরে টিক দিন';
   document.getElementById('b2').disabled=pending||S.robotState!=='verified'||!S.altchaPayload;
   document.getElementById('b3').disabled=pending||S.creating;
+  lockEditIdentity();
 }
 
 function captchaBusy(id,on,label){
@@ -908,7 +949,7 @@ async function dlPdf(manual){
   try{
     const record=manual?collectManualFromForm():collectRecordFromForm();
     let attemptKey=S.attemptKey;
-    if(manual){
+    if(manual&&!S.editOrderId){
       const identity=normalizeEntryBrn(record.brn);
       if(!/^\d{17}$/.test(identity))throw new Error('জন্ম নিবন্ধন নম্বর ঠিক ১৭ সংখ্যার হতে হবে।');
       record.brn=identity;
@@ -929,7 +970,7 @@ async function dlPdf(manual){
       }
       ABC.api('/auth/me').then(r=>r.ok?r.json():null).then(d=>showWalletBalance(d?.user)).catch(()=>{});
     }
-    const body={...record,idempotency_key:attemptKey};
+    const body={...record,idempotency_key:attemptKey,...(S.editOrderId?{edit_order_id:S.editOrderId}:{})};
     const key=JSON.stringify([manual,body]);
     let pdf=S.pdf;
     if(!pdf||pdf.key!==key){
@@ -976,7 +1017,7 @@ syncVerificationControls();
   if(!me.ok){location.href='/login.html';return;}
   const u=(await me.json()).user;
   showWalletBalance(u);
-  loadPrice();
+  loadPrice(); loadBirthRecent(); const editId=new URLSearchParams(location.search).get('edit'); if(editId)editBirthRecent(editId);
   document.getElementById('waFab').onclick=()=>{window.open('https://wa.me/8801835414122?text='+encodeURIComponent('আমি '+u.name+' (ফোন: '+u.phone+')। জন্ম সনদ সম্পর্কে জানতে চাই।'),'_blank');};
 })();
 </script>

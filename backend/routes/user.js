@@ -868,7 +868,7 @@ router.get('/history', async (req, res) => {
       db.query(
         `SELECT o.id, o.documents, o.created_at, o.status, o.price${groupReportVariants ? ', o.idempotency_key' : ''},
                 s.name AS service_name, ${manualBirthOrder.displayNameSql} AS service_name_bn,
-                s.type AS service_type, s.engine_id,
+                s.type AS service_type, s.engine_id, (o.data ? 'birth_record') AS birth_editable,
                 (s.engine_id = $2 AND o.data->>'auto_nid_paid_failure' = 'true') AS premium_paid_failure,
                 (s.engine_id = 'auto-tin' AND o.data->>'auto_tin_paid_failure' = 'true') AS tin_paid_failure
          FROM orders o LEFT JOIN services s ON s.id = o.service_id
@@ -941,6 +941,7 @@ router.get('/history', async (req, res) => {
       const documents = deliveryDocs(o.documents, '/orders/' + o.id + '/documents/');
       const item = {
         kind: (String(o.engine_id || '').trim() || o.service_type === 'automated') ? 'engine' : 'order', id: o.id,
+        ...(o.birth_editable && o.engine_id==='birth-final' ? { birth_edit_id: o.id } : {}),
         title: o.service_name_bn || o.service_name || 'সেবা অর্ডার',
         created_at: o.created_at, documents,
         ...(scoped && { status: o.status }),

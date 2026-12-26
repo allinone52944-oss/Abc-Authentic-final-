@@ -76,6 +76,34 @@ describe('mapReportText', () => {
     assert.strictEqual(d.fatherNameEn, 'Father En');
     assert.strictEqual(d.office2, 'Office En');
   });
+  it('live OCR shape: trailing label fragments stripped, nationality/place/address/date/office map', () => {
+    const text = [
+      'Name টেস্ট শিশু Test Child',
+      'Sex মহিলা Female',
+      "Father's Name পিতা বাংলা Father En From জাতীয়তা বাংলাদেশী Bangladeshi",
+      "Mother's Name মাতা বাংলা Mother En মাতার জাতীয়তা বাংলাদেশী Bangladeshi",
+      'Birth Place ঢাকা Dhaka',
+      'Permanent Address ঠিকানা বাংলা Address En',
+      'Registration Date ০৫-১০-২০২২',
+      'Date of Issue 06-10-2022',
+      'Registration Office অফিস বাংলা Office En',
+    ].join('\n');
+    const d = mapReportText(text, { brn: '2'.repeat(17), dob: '02-10-2022', nameEn: 'Test Child' });
+    assert.strictEqual(d.nameBn, 'টেস্ট শিশু');
+    assert.strictEqual(d.sex, 'Female');
+    assert.strictEqual(d.fatherNameBn, 'পিতা বাংলা');
+    assert.strictEqual(d.fatherNameEn, 'Father En');
+    assert.strictEqual(d.fatherNationalityBn, 'বাংলাদেশী');
+    assert.strictEqual(d.fatherNationalityEn, 'Bangladeshi');
+    assert.strictEqual(d.motherNameBn, 'মাতা বাংলা');
+    assert.strictEqual(d.motherNationalityEn, 'Bangladeshi');
+    assert.strictEqual(d.placeOfBirthEn, 'Dhaka');
+    assert.strictEqual(d.permanentAddressBn, 'ঠিকানা বাংলা');
+    assert.strictEqual(d.registrationDate, '05-10-2022');
+    assert.strictEqual(d.issuanceDate, '06-10-2022');
+    assert.strictEqual(d.registrationOffice, 'Office En');
+    assert.strictEqual(d.office1, 'অফিস বাংলা');
+  });
   it('pure-JS PDF fallback extracts Tj text', () => {
     const zlib = require('zlib');
     const content = 'BT (Name) Tj (Test Child) Tj (Sex) Tj (Male) Tj ET';
