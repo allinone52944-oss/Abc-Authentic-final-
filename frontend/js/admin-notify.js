@@ -26,7 +26,7 @@ window.admToast = (title, message, type = 'info', badge = 'সফল') => {
 
 const VoiceAlert = {
   enabled: typeof localStorage !== 'undefined' && localStorage.getItem('abc_voice') !== 'off',
-  _last: { recharge: null, order: null, sms: null, autoMatch: null },
+  _last: { recharge: null, order: null, sms: null, autoMatch: null, abcUnlock: null },
   _checking: false,
   _soundQueue: [],
   _player: null,
@@ -467,6 +467,22 @@ const VoiceAlert = {
 
       this._last.recharge = pr;
       this._last.order = no;
+
+      if (s.abc_paid_unlocks != null) {
+        const unlocks = Number(s.abc_paid_unlocks);
+        const previousUnlocks = this._last.abcUnlock;
+        if (Number.isSafeInteger(unlocks) && unlocks >= 0) {
+          if (previousUnlocks !== null && unlocks > previousUnlocks) {
+            this.showToast({
+              icon: '✅',
+              title: 'ABC Engine আনলক সফল',
+              message: bn(unlocks - previousUnlocks) + 'টি নতুন পেইড আনলক সম্পন্ন হয়েছে।',
+              badge: 'স্বয়ংক্রিয় সেবা',
+            });
+          }
+          this._last.abcUnlock = unlocks;
+        }
+      }
 
       // Gateway-session premium (2026-11-04): an auto-approved recharge
       // never enters the pending list, so the pending toast above never

@@ -2,6 +2,7 @@
 
 jest.mock('../../db', () => require('../helpers/mockDb').createDbMock());
 jest.mock('../../lib/telegramNotify', () => ({ notifySuccess: jest.fn().mockResolvedValue(true) }));
+jest.mock('../../utils/push', () => ({ notifyAdmins: jest.fn().mockResolvedValue({ ok: true, sent: 1 }) }));
 const { createHmac, randomBytes } = require('node:crypto');
 const express = require('express');
 const request = require('supertest');
@@ -9,6 +10,7 @@ const db = require('../../db');
 const { signAccess } = require('../../auth');
 const handler = require('../../lib/abcEngineSso');
 const { notifySuccess } = require('../../lib/telegramNotify');
+const { notifyAdmins } = require('../../utils/push');
 
 const { setEngineSession } = require('../../lib/abcEngineSession');
 const app = express();
@@ -30,12 +32,13 @@ function accepted() {
 beforeEach(() => {
   db.__reset();
   notifySuccess.mockClear();
+  notifyAdmins.mockClear();
   process.env.ABC_ENGINE_SSO_SECRET = secret;
   process.env.ABC_ENGINE_UPSTREAM = host;
   global.fetch = jest.fn();
   const res = { cookie: (name, value) => { proof = name + '=' + value; } };
   setEngineSession(res, { access_token: signAccess({ id: account, tv: 3 }), refresh_token: 'refresh-fixture' });
-  db.query.mockResolvedValue({ rows: [{ schedule: {} }] });
+  db.query.mockResolvedValue({ rows: [{ access_enabled: true, schedule: {} }] });
 });
 
 afterEach(() => {
@@ -111,12 +114,32 @@ test('only the scoped session is sent with data requests, including byte ranges'
 });
 
 test('does not grant access to closed, disabled, revoked or ambiguous services', async () => {
-  for (const rows of [[], [{}, {}], [{ schedule: { open: '08:00', close: '20:00', days: [-1] } }]]) {
+  for (const rows of [[{ access_enabled: false }], [{}, {}], [{ access_enabled: true, schedule: { open: '08:00', close: '20:00', days: [-1] } }]]) {
     db.query.mockResolvedValueOnce({ rows });
     await get('data/test').expect(403);
   }
-  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('us.access_enabled IS TRUE'), expect.any(Array));
+  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('us.access_enabled'), expect.any(Array));
   await get().set('Sec-Fetch-Site', 'cross-site').expect(403);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('accepts an authorized top-level app navigation without accepting cross-site data requests', async () => {
+  const navigation = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
+  fetch.mockResolvedValueOnce(new Response('<html><head></head><body>ABC</body></html>', {
+    headers: { 'Content-Type': 'text/html' },
+  }));
+  await get('', proof + '; bdv_sess=example').set(navigation).expect(200);
+  await get('_unlock').set(navigation).expect(403);
+  await get('data/manifest.json').set(navigation).expect(403);
+  db.query.mockResolvedValueOnce({ rows: [{ access_enabled: false }] });
+  await get().set(navigation).expect(403);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test('a stale refresh-token binding goes through normal site re-authentication', async () => {
+  db.query.mockResolvedValue({ rows: [] });
+  await get().expect(302).expect('Location', '/abc-engine.html');
+  await get('_access').expect(401);
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -152,14 +175,14 @@ test('keeps redirects local and discards private provider failures', async () =>
 test('access checks never proxy or start paid work and reject a revoked grant', async () => {
   await get('_access', '').expect(401);
   await get('_access').expect(204);
-  db.query.mockResolvedValueOnce({ rows: [] });
+  db.query.mockResolvedValueOnce({ rows: [{ access_enabled: false }] });
   await get('_access').set('Accept', 'text/event-stream').expect(403);
   expect(fetch).not.toHaveBeenCalled();
 });
 
 test('revocation reaches both open streams, scoped to the correct account and service', async () => {
   const { revokeAccess } = require('../../lib/abcEngineAccess');
-  db.query.mockResolvedValue({ rows: [{ schedule: {}, service_id: 'test-service' }] });
+  db.query.mockResolvedValue({ rows: [{ access_enabled: true, schedule: {}, service_id: 'test-service' }] });
   const server = app.listen(0, '127.0.0.1');
   const http = require('node:http');
   const sockets = [];
@@ -238,7 +261,7 @@ describe('paid unlock', () => {
     return r.body.r[0][14];
   }
   function money(balance, dupRows = []) {
-    db.query.mockResolvedValue({ rows: [{ schedule: {}, service_id: 'svc', price: 60, custom_price: null, user_name: 'Fixture customer' }] });
+    db.query.mockResolvedValue({ rows: [{ access_enabled: true, schedule: {}, service_id: 'svc', price: 60, custom_price: null, user_name: 'Fixture customer' }] });
     db.__client.query.mockImplementation(async (sql) => {
       if (sql.includes('FROM transactions')) return { rows: dupRows };
       if (sql.includes('FROM users')) return { rows: [{ balance }] };
@@ -261,6 +284,7 @@ describe('paid unlock', () => {
     });
     expect(first.body.recordKey).toBeUndefined();
     expect(notifySuccess).toHaveBeenCalledTimes(1);
+    expect(notifyAdmins).toHaveBeenCalledTimes(1);
     expect(notifySuccess).toHaveBeenCalledWith({
       serviceLabel: 'ABC Engine', fee: 60, userName: 'Fixture customer', transactionHistory: true,
     });
@@ -272,16 +296,18 @@ describe('paid unlock', () => {
     const again = await unlock(t).expect(200);
     expect(again.body.charged).toBe(false);
     expect(notifySuccess).toHaveBeenCalledTimes(1);
+    expect(notifyAdmins).toHaveBeenCalledTimes(1);
     expect(db.__client.query.mock.calls.filter(c => String(c[0]).includes('wallet_apply'))).toHaveLength(1);
   });
 
   test('does not notify for a zero-price unlock', async () => {
-    db.query.mockResolvedValue({ rows: [{ schedule: {}, service_id: 'svc', price: 60, custom_price: 0 }] });
+    db.query.mockResolvedValue({ rows: [{ access_enabled: true, schedule: {}, service_id: 'svc', price: 60, custom_price: 0 }] });
     const t = await token();
     fetch.mockResolvedValueOnce(shardResponse());
     const response = await unlock(t, 0).expect(200);
     expect(response.body.charged).toBe(false);
     expect(notifySuccess).not.toHaveBeenCalled();
+    expect(notifyAdmins).not.toHaveBeenCalled();
     expect(db.withTransaction).not.toHaveBeenCalled();
   });
 
@@ -302,6 +328,7 @@ describe('paid unlock', () => {
     expect(res.body.number).toBeUndefined();
     expect(res.body.details).toBeUndefined();
     expect(notifySuccess).not.toHaveBeenCalled();
+    expect(notifyAdmins).not.toHaveBeenCalled();
     expect(db.__client.query.mock.calls.filter(c => String(c[0]).includes('wallet_apply'))).toHaveLength(0);
   });
 

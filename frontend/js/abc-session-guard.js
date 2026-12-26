@@ -1,18 +1,22 @@
 (() => {
   'use strict';
   const endpoint = '/abc-engine/_access';
-  let stream, deadline, retry;
+  let stream, timer, pending;
   let leaving = false;
 
   function hide() {
     document.documentElement.style.visibility = 'hidden';
   }
+
   function stop() {
-    clearTimeout(deadline);
-    clearTimeout(retry);
+    clearTimeout(timer);
+    timer = null;
     stream?.close();
     stream = null;
+    pending?.abort();
+    pending = null;
   }
+
   function exit(url) {
     if (leaving) return;
     leaving = true;
@@ -21,47 +25,71 @@
     document.documentElement.replaceChildren();
     location.replace(url);
   }
+
   function logout() {
     sessionStorage.removeItem('abc_access_token');
     exit('/login.html');
   }
+
   function denied() {
-    // Revoking this service does not end the user's main site session.
     exit('/dashboard.html');
   }
+
+  async function poll() {
+    stop();
+    if (leaving) return;
+    if (!localStorage.getItem('abc_refresh_token')) return logout();
+    const controller = pending = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const result = await fetch(endpoint, {
+        cache: 'no-store', redirect: 'error', signal: controller.signal,
+      });
+      if (pending !== controller) return;
+      if (result.status === 403) return denied();
+      if (result.status === 401) return exit('/abc-engine.html');
+      if (result.status === 204) document.documentElement.style.visibility = '';
+      else hide();
+    } catch {
+      if (pending === controller) hide();
+    } finally {
+      clearTimeout(timeout);
+      if (pending === controller) {
+        pending = null;
+        timer = setTimeout(poll, 3000);
+      }
+    }
+  }
+
   function watch() {
     stop();
     if (leaving) return;
     if (!localStorage.getItem('abc_refresh_token')) return logout();
-    const source = stream = new EventSource(endpoint);
-    function reconnect() {
-      if (stream !== source) return;
-      hide();
-      stop();
-      retry = setTimeout(watch, 3000);
+    let source;
+    try {
+      source = stream = new EventSource(endpoint);
+    } catch {
+      // Older mobile browsers and in-app browsers can block streaming.
+      poll();
+      return;
     }
-    deadline = setTimeout(reconnect, 32000);
+    timer = setTimeout(poll, 4500);
     source.addEventListener('allowed', () => {
-      if (stream === source) document.documentElement.style.visibility = '';
+      if (stream !== source) return;
+      clearTimeout(timer);
+      document.documentElement.style.visibility = '';
+      timer = setTimeout(poll, 32000);
     });
-    source.addEventListener('revoked', denied);
+    source.addEventListener('revoked', () => {
+      if (stream === source) denied();
+    });
     source.addEventListener('renew', () => {
       if (stream === source) watch();
     });
-    // EventSource does not expose HTTP status. Check separately on rejection.
-    source.onerror = async () => {
+    source.onerror = () => {
       if (stream !== source) return;
-      source.close();
       hide();
-      try {
-        const result = await fetch(endpoint, {
-          cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
-        });
-        if (stream !== source) return;
-        if (result.status === 403) return denied();
-        if (result.status === 401) return exit('/abc-engine.html');
-      } catch { /* remain hidden until the server confirms permission */ }
-      reconnect();
+      poll();
     };
   }
 
@@ -75,12 +103,15 @@
   window.addEventListener('offline', () => { hide(); stop(); });
   window.addEventListener('online', watch);
   function resume() {
+    if (leaving) return;
     if (!localStorage.getItem('abc_refresh_token')) return logout();
-    if (!stream || stream.readyState !== EventSource.OPEN) {
+    if (!stream && !pending) {
       hide();
-      watch();
+      if (timer) poll();
+      else watch();
     }
   }
+
   window.addEventListener('focus', resume);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) resume();

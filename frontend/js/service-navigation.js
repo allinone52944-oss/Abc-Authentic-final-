@@ -62,11 +62,15 @@
     return services.flatMap(service => service === first ? [grouped] : passport.includes(service) ? [] : [service]);
   }
 
+  function useSameTab() {
+    return window.matchMedia?.('(pointer: coarse), (max-width: 767px)').matches === true;
+  }
+
   function destination(service) {
     if (service.passportGroup) {
       return passportRoutes.workspace + (service.category_id ? '?' + new URLSearchParams({ category: service.category_id }) : '');
     }
-    if (service.engine_id === 'abc-engine' && service.open === true) return enginePages['abc-engine'];
+    if (service.engine_id === 'abc-engine' && service.open === true) return useSameTab() ? '/abc-engine.html' : enginePages['abc-engine'];
     const context = new URLSearchParams({
       service: service.id, flow: 'directory', category: service.category_id || 'uncategorized',
     });
@@ -80,7 +84,7 @@
   }
 
   function launchAttributes(service) {
-    return service.engine_id === 'abc-engine' && service.open === true
+    return service.engine_id === 'abc-engine' && service.open === true && !useSameTab()
       ? ' target="_blank" rel="noopener noreferrer"' : '';
   }
 

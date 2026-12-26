@@ -13,22 +13,26 @@ test('ABC Engine uses the local new-tab launcher only for open services', () => 
   expect(nav.destination(service)).toBe('/abc-engine/');
   expect(nav.launchAttributes(service)).toContain('rel="noopener noreferrer"');
   expect(nav.launchAttributes({ ...service, engine_id: 'auto-tin' })).toBe('');
+  window.matchMedia = () => ({ matches: true });
+  expect(nav.destination(service)).toBe('/abc-engine.html');
+  expect(nav.launchAttributes(service)).toBe('');
   service.open = false;
   expect(nav.destination(service)).toBe('/service-detail.html?id=example');
   expect(nav.launchAttributes(service)).toBe('');
 });
 
-async function launch(loggedIn, refreshed) {
+async function launch(loggedIn, refreshed, access = [401, 204]) {
   const refreshAccess = jest.fn().mockResolvedValue(refreshed);
   const location = { replace: jest.fn() };
   const retry = { addEventListener: jest.fn() };
   const message = {};
   vm.runInNewContext(script('abc-engine'), {
     location, ABC: { refreshAccess }, localStorage: { getItem: () => loggedIn ? 'session' : null },
+    AbortController, setTimeout, clearTimeout, fetch: async () => ({ status: access.shift() }),
     document: { getElementById: id => id === 'launchRetry' ? retry : message },
   });
   await new Promise(resolve => setImmediate(resolve));
-  return { refreshAccess, location, retry };
+  return { refreshAccess, location, retry, message };
 }
 
 test('existing users refresh using site auth, then load only the local route', async () => {
@@ -36,6 +40,16 @@ test('existing users refresh using site auth, then load only the local route', a
   expect(page.refreshAccess).toHaveBeenCalledTimes(1);
   expect(page.location.replace).toHaveBeenCalledWith('/abc-engine/');
   expect(script('abc-engine')).not.toMatch(/https?:|sso|ABC_ENGINE_/i);
+});
+
+test('mobile launcher uses a valid session directly and explains disabled access', async () => {
+  const open = await launch(true, false, [204]);
+  expect(open.refreshAccess).not.toHaveBeenCalled();
+  expect(open.location.replace).toHaveBeenCalledWith('/abc-engine/');
+  const closed = await launch(true, false, [403]);
+  expect(closed.refreshAccess).not.toHaveBeenCalled();
+  expect(closed.location.replace).not.toHaveBeenCalled();
+  expect(closed.message.textContent).toContain('অনুমতি নেই');
 });
 
 test('anonymous users go to login and transient errors offer a retry', async () => {
@@ -64,6 +78,24 @@ test('engine guard hides content until authorized and clears it on service revoc
   listeners.revoked();
   expect(documentElement.style.visibility).toBe('hidden');
   expect(documentElement.replaceChildren).toHaveBeenCalled();
+  expect(location.replace).toHaveBeenCalledWith('/dashboard.html');
+});
+
+test('engine polls for access when a mobile browser cannot use an event stream', async () => {
+  const documentElement = { style: {}, replaceChildren: jest.fn() };
+  const location = { replace: jest.fn() };
+  const pending = [];
+  const fetch = jest.fn().mockResolvedValueOnce({ status: 204 }).mockResolvedValueOnce({ status: 403 });
+  vm.runInNewContext(script('abc-session-guard'), {
+    window: { addEventListener() {} }, document: { documentElement, addEventListener() {} },
+    EventSource: class { constructor() { throw Error('Stream unavailable'); } },
+    localStorage: { getItem: () => 'signed-in' }, AbortController, location, fetch,
+    setTimeout: (fn, delay) => { if (delay === 3000) pending.push(fn); }, clearTimeout: jest.fn(),
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(documentElement.style.visibility).toBe('');
+  await pending[0]();
+  expect(documentElement.style.visibility).toBe('hidden');
   expect(location.replace).toHaveBeenCalledWith('/dashboard.html');
 });
 

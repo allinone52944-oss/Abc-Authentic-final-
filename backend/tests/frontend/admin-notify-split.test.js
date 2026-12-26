@@ -38,8 +38,8 @@ describe('admin notify split (audit #69)', () => {
 
   test('admin.html loads the notify chunk BEFORE admin.js (and bumps its version)', () => {
     const html = read('admin.html');
-    expect(html).toContain('<script src="/js/admin-notify.js?v=20261111-1"></script>');
-    expect(html).toMatch(/<script src="\/js\/admin\.js\?v=\d{8}-\d+"><\/script>/);
+    expect(html).toContain('<script src="/js/admin-notify.js?v=20261226-abc-2"></script>');
+    expect(html).toMatch(/<script src="\/js\/admin\.js\?v=\d{8}(?:-[a-z]+)?-\d+"><\/script>/);
     expect(html.indexOf('admin-notify.js')).toBeLessThan(html.indexOf('/js/admin.js?v='));
   });
 

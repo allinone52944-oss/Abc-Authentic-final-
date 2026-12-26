@@ -2569,6 +2569,9 @@ router.get('/stats', async (req, res) => {
             AND created_at >= (CURRENT_DATE AT TIME ZONE 'Asia/Dhaka')::timestamptz
             AND created_at < ((CURRENT_DATE + 1) AT TIME ZONE 'Asia/Dhaka')::timestamptz) AS users_today,
         (SELECT COUNT(*) FROM transactions WHERE status = 'pending' AND type = 'recharge') AS pending_recharge,
+        (SELECT COUNT(DISTINCT regexp_replace(trxid, ':svc$', ''))
+           FROM transactions
+          WHERE status = 'approved' AND type = 'debit' AND trxid LIKE 'abc-unlock-%') AS abc_paid_unlocks,
         -- Gateway-session premium (2026-11-04): monotonic count of SMS
         -- auto-matched approvals. The admin dashboard poller watches it
         -- like pending_recharge and toasts on rise — without this signal

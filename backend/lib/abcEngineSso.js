@@ -7,6 +7,7 @@ const { serviceAcceptsNewWork } = require('./serviceAvailability');
 const { readEngineSession } = require('./abcEngineSession');
 const serviceCredits = require('./serviceCredits');
 const { notifySuccess } = require('./telegramNotify');
+const push = require('../utils/push');
 
 function cookiesFrom(header) {
   const cookies = Object.create(null);
@@ -35,7 +36,11 @@ module.exports = async function abcEngineProxy(req, res) {
     if (root) return res.redirect(302, '/abc-engine.html');
     return res.status(401).json({ error: 'LOGIN_REQUIRED' });
   }
-  if (req.get('Sec-Fetch-Site') === 'cross-site' ||
+  // An external app may hand a normal page navigation to the mobile browser.
+  // Only the document can open this way. Requests for data and actions stay same-origin.
+  const externalNavigation = root && req.get('Sec-Fetch-Mode') === 'navigate' &&
+    req.get('Sec-Fetch-Dest') === 'document';
+  if ((req.get('Sec-Fetch-Site') === 'cross-site' && !externalNavigation) ||
       (req.get('Origin') && req.get('Origin') !== 'https://' + req.get('Host'))) {
     return res.sendStatus(403);
   }
@@ -51,18 +56,21 @@ module.exports = async function abcEngineProxy(req, res) {
   }
   try {
     const { rows } = await db.query(
-      `SELECT s.id AS service_id, s.schedule, s.price, us.custom_price, u.name AS user_name
+      `SELECT s.id AS service_id, s.schedule, s.price, us.custom_price, us.access_enabled, u.name AS user_name
          FROM users u
          JOIN refresh_tokens rt ON rt.user_id = u.id AND rt.token_hash = $3
-         JOIN services s ON s.engine_id = 'abc-engine' AND s.type = 'automated'
+         LEFT JOIN services s ON s.engine_id = 'abc-engine' AND s.type = 'automated' AND s.status = 'active'
          LEFT JOIN user_services us ON us.user_id = u.id AND us.service_id = s.id
         WHERE u.id = $1 AND u.status = 'active' AND u.login_enabled = TRUE
-          AND u.token_version = $2 AND s.status = 'active'
-          AND rt.revoked = FALSE AND rt.expires_at > NOW()
-          AND us.access_enabled IS TRUE`,
+          AND u.token_version = $2
+          AND rt.revoked = FALSE AND rt.expires_at > NOW()`,
       [user.id, user.tv, user.sid]
     );
-    if (rows.length !== 1 || !serviceAcceptsNewWork(rows[0])) {
+    if (!rows.length) {
+      if (root) return res.redirect(302, '/abc-engine.html');
+      return res.status(401).json({ error: 'LOGIN_REQUIRED' });
+    }
+    if (rows.length !== 1 || rows[0].access_enabled !== true || !serviceAcceptsNewWork(rows[0])) {
       return res.status(403).json({ error: 'SERVICE_UNAVAILABLE' });
     }
     if (target.pathname === '/_unlock') {
@@ -112,6 +120,8 @@ module.exports = async function abcEngineProxy(req, res) {
       console.log('[abc-unlock] outcome=ok status=200 charged=' + charged + ' price=' + price);
       res.json({ ...safe, price, charged });
       if (charged) {
+        push.notifyAdmins(db, 'ABC Engine আনলক সফল',
+          'নতুন রেকর্ড আনলক হয়েছে। সেবা ফি ৳' + price.toLocaleString('bn-BD') + '।', '/admin.html').catch(() => {});
         notifySuccess({
           serviceLabel: 'ABC Engine',
           fee: price,

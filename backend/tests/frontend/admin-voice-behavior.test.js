@@ -63,3 +63,18 @@ test('muting cancels active and pending voice playback', () => {
   expect(h.player.pause).toHaveBeenCalled();
   expect(h.voice._soundQueue).toEqual([]);
 });
+test('new paid ABC Engine unlocks display an admin notice without an order or recharge alert', async () => {
+  const h = harness();
+  h.setStats({ abc_paid_unlocks: '5' });
+  await h.voice.check();
+  expect(h.voice.showToast).not.toHaveBeenCalled();
+  h.setStats({ abc_paid_unlocks: '6' });
+  await h.voice.check();
+  await h.voice.check();
+  expect(h.voice.showToast).toHaveBeenCalledTimes(1);
+  expect(h.voice.showToast).toHaveBeenCalledWith(expect.objectContaining({
+    title: 'ABC Engine আনলক সফল',
+    message: '১টি নতুন পেইড আনলক সম্পন্ন হয়েছে।',
+  }));
+  expect(h.voice.playChime).not.toHaveBeenCalled();
+});
