@@ -61,3 +61,21 @@
 body:has(.abc-engine-return) input[placeholder="আইডি / নিবন্ধন নম্বর"] {
   display: none;
 }
+
+/* Premium locker/unlock */
+.abc-unlock-overlay{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:16px;background:rgba(4,32,24,.55);backdrop-filter:blur(6px);animation:abc-fade .18s ease}
+.abc-unlock-card{width:min(400px,100%);background:linear-gradient(160deg,#ffffff,#eefaf3);border:1px solid #bfe6d2;border-radius:20px;padding:26px 24px;text-align:center;box-shadow:0 24px 60px rgba(4,60,40,.35);font-family:"Hind Siliguri",system-ui,sans-serif;animation:abc-pop .22s cubic-bezier(.2,.9,.3,1.2)}
+.abc-unlock-lock{font-size:2.2rem;line-height:1;margin-bottom:8px}
+.abc-unlock-card h3{margin:0 0 6px;color:#064b36;font-size:1.25rem}
+.abc-unlock-msg{margin:0 0 10px;color:#23483b;font-weight:600}
+.abc-unlock-price{margin:0 0 16px;color:#086749;font-size:1.15rem;font-weight:800}
+.abc-unlock-price span{display:block;font-size:.82rem;font-weight:500;color:#5b7a6d;margin-top:2px}
+.abc-unlock-actions{display:flex;gap:10px;justify-content:center}
+.abc-unlock-btn{min-height:46px;padding:0 22px;border:0;border-radius:12px;background:linear-gradient(135deg,#0a9d6c,#086749);color:#fff;font:700 1rem "Hind Siliguri",system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 20px rgba(8,103,73,.35);transition:transform .15s ease,box-shadow .15s ease}
+.abc-unlock-btn:hover:not(:disabled){transform:translateY(-1px)}
+.abc-unlock-btn:disabled{opacity:.65;cursor:wait}
+.abc-unlock-btn.ghost{background:#e6f4ec;color:#064b36;box-shadow:none}
+.abc-unlocked{outline:2px solid #19b57c;outline-offset:2px;transition:outline-color .4s ease}
+@keyframes abc-fade{from{opacity:0}}
+@keyframes abc-pop{from{opacity:0;transform:translateY(10px) scale(.97)}}
+@media (prefers-reduced-motion:reduce){.abc-unlock-overlay,.abc-unlock-card{animation:none}.abc-unlock-btn{transition:none}}

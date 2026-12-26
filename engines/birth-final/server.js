@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { runPdfJob, sendPdfBusy, pdfKey, getRecentPdf, rememberPdf, renderTokenScope } = require('../shared/pdf-work');
 const { spawn, spawnSync } = require('child_process');
-const { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, extractPdfImage, readNativeReportImage, applyParentNationalityDefaults, pdfStructureDiag } = require('./new-verify');
+const { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, extractPdfImage, readNativeReportImage, applyParentNationalityDefaults, pdfStructureDiag, mergeMappedRecords } = require('./new-verify');
 
 // AUDIT #5 (2026-11-05): engine-side render check. The backend
 // charge gate mints a short-lived render token for every render it
@@ -1037,7 +1037,8 @@ app.post('/api/verify', async (req, res) => {
             nameEn: String(nameEn).trim()
         };
         const parsedFields = ['registrationDate', 'office1', 'sex', 'fatherNameBn',
-            'fatherNameEn', 'motherNameBn', 'motherNameEn'];
+            'fatherNameEn', 'motherNameBn', 'motherNameEn', 'placeOfBirthEn',
+            'placeOfBirthBn', 'permanentAddressEn', 'permanentAddressBn'];
         const countFields = record => parsedFields.filter(key => record[key]).length;
         let text = '';
         let via = 'pdfjs';
@@ -1064,7 +1065,9 @@ app.post('/api/verify', async (req, res) => {
                 const ocr = await extractPdfTextViaOcr(buf);
                 ocrDiag = ocr.diag;
                 candidate = mapReportText(ocr.text, entry);
-                if (countFields(candidate) > 0) {
+                const merged = mergeMappedRecords(candidate, mapReportText(ocr.text, entry));
+                if (countFields(merged) > 0) {
+                    candidate = merged;
                     text = ocr.text;
                     via = 'ocr';
                 }
@@ -1081,10 +1084,11 @@ app.post('/api/verify', async (req, res) => {
                 const ocr = await extractPdfTextViaOcr(buf);
                 ocrDiag = ocr.diag;
                 candidate = mapReportText(ocr.text, entry);
-                if (countFields(candidate) > visibleFields) {
+                const merged = mergeMappedRecords(mapped, candidate);
+                if (countFields(merged) > visibleFields) {
                     text = ocr.text;
                     via = 'ocr';
-                    mapped = candidate;
+                    mapped = merged;
                 }
             }
         }
