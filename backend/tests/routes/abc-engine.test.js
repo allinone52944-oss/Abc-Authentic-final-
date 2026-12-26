@@ -97,13 +97,13 @@ test('only the scoped session is sent with data requests, including byte ranges'
   fetch.mockResolvedValueOnce(new Response(Buffer.from([1, 2]), {
     status: 206, headers: { 'Content-Type': 'application/octet-stream', 'Content-Range': 'bytes 1-2/4' },
   }));
-  const res = await get('data/chunk.bin?part=2', proof + '; bdv_sess=example; unrelated=private')
+  const res = await get('assets/chunk.bin?part=2', proof + '; bdv_sess=example; unrelated=private')
     .set('Range', 'bytes=1-2').set('Authorization', 'Bearer private').expect(206);
   expect(res.body).toEqual(Buffer.from([1, 2]));
   expect(res.headers['content-range']).toBe('bytes 1-2/4');
   expect(fetch).toHaveBeenCalledTimes(1);
   const [target, options] = fetch.mock.calls[0];
-  expect(target.href).toBe(host + '/data/chunk.bin?part=2');
+  expect(target.href).toBe(host + '/assets/chunk.bin?part=2');
   expect(options.headers).toEqual({ Cookie: 'bdv_sess=example', Range: 'bytes=1-2', Accept: '*/*' });
 });
 
@@ -193,4 +193,30 @@ test('revocation reaches both open streams, scoped to the correct account and se
     sockets.forEach(req => req.destroy());
     server.close();
   }
+});
+
+
+test('shards are redacted before they reach the client, including on a range request', async () => {
+  const payload = { div: 'demo', secret: 'fixture-hidden', r: [
+    ['demo-number', 'Name', 'Parent', 0, 'Parent', 0, '2000-01-01', 26, 'Work', 'Address', '', '', '', '', 'extra-secret'],
+  ] };
+  const gzip = require('node:zlib').gzipSync(JSON.stringify(payload));
+  fetch.mockResolvedValueOnce(new Response(gzip, { headers: { 'Content-Type': 'application/gzip' } }));
+  const result = await get('data/shards/abcdef123456.json.gz', proof + '; bdv_sess=example')
+    .set('Range', 'bytes=0-20').expect(200);
+  expect(result.body.r[0]).toHaveLength(14);
+  expect(result.body.r[0][0]).toBe('');
+  expect(result.body.r[0][6]).toBe('');
+  expect(result.body.r[0][1]).toBe('Name');
+  expect(result.text).not.toMatch(/demo-number|2000-01-01|extra-secret|fixture-hidden/);
+  expect(result.headers['cache-control']).toContain('no-store');
+  expect(fetch.mock.calls[0][1].headers.Range).toBeUndefined();
+  await get('data/unrecognized.json', proof + '; bdv_sess=example').expect(404);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test('malformed shard does not fall back to passing through the payload', async () => {
+  fetch.mockResolvedValueOnce(new Response('confidential-fixture-data'));
+  const result = await get('data/shards/abcdef123456.json.gz', proof + '; bdv_sess=example').expect(502);
+  expect(result.text).not.toContain('confidential-fixture-data');
 });

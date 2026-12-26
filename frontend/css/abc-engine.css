@@ -49,3 +49,15 @@
 }
 .abc-engine-return a:hover { background: #064b36; }
 .abc-engine-return a:focus-visible { outline: 2px solid #15956b; outline-offset: 3px; }
+
+.abc-engine-return {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.abc-engine-return > span {
+  color: var(--muted, #45665a);
+  font-size: .85rem;
+}
+body:has(.abc-engine-return) input[placeholder="আইডি / নিবন্ধন নম্বর"] {
+  display: none;
+}

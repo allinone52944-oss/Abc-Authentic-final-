@@ -3,6 +3,40 @@
 const { createHmac } = require('node:crypto');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
+const { promisify } = require('node:util');
+const { gunzip } = require('node:zlib');
+
+const unzip = promisify(gunzip);
+const shardPath = /^\/data\/shards\/[a-f0-9]{12}\.json\.gz$/;
+const maxShardBytes = 64 * 1024 * 1024;
+
+async function redactShard(body) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of body) {
+    size += chunk.byteLength;
+    if (size > maxShardBytes) throw new Error('Shard too large');
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks, size);
+  const json = raw[0] === 0x1f && raw[1] === 0x8b
+    ? await unzip(raw, { maxOutputLength: maxShardBytes }) : raw;
+  const { r, div, dist, upz } = JSON.parse(json.toString('utf8'));
+  if (!Array.isArray(r)) throw new Error('Invalid shard');
+  return {
+    div: String(div ?? ''), dist: String(dist ?? ''), upz: String(upz ?? ''),
+    r: r.map(row => {
+      if (!Array.isArray(row) || row.length < 14 ||
+          row.slice(1, 14).some(value => value !== null && typeof value === 'object')) {
+        throw new Error('Invalid shard row');
+      }
+      const safe = row.slice(0, 14);
+      safe[0] = '';
+      safe[6] = '';
+      return safe;
+    }),
+  };
+}
 
 const prefix = '/abc-engine/';
 const cookie = 'bdv_sess';
@@ -69,9 +103,9 @@ function brandText(text, config, isHtml, isScript) {
   if (isScript) value = value.replace(/\b[A-Z]+_ENGINE_CONFIG\b/g, 'ABC_ENGINE_CONFIG');
   if (isHtml) {
     value = value.replace(/<title[^>]*>[\s\S]*?<\/title>/i, '<title>ABC Engine</title>')
-      .replace(/<head\b[^>]*>/i, '$&<script src="/js/abc-session-guard.js?v=2"></script><link rel="stylesheet" href="/css/abc-engine.css?v=2">')
+      .replace(/<head\b[^>]*>/i, '$&<script src="/js/abc-session-guard.js?v=2"></script><link rel="stylesheet" href="/css/abc-engine.css?v=3">')
       .replace(/<body\b[^>]*>/i, '$&<nav class="abc-engine-return" aria-label="সাইট নেভিগেশন">' +
-        '<a href="/dashboard.html"><span aria-hidden="true">←</span> ড্যাশবোর্ডে ফিরুন</a></nav>')
+        '<a href="/dashboard.html"><span aria-hidden="true">←</span> ড্যাশবোর্ডে ফিরুন</a><span>নম্বর ও জন্মতারিখ গোপন রাখা হয়েছে</span></nav>')
       .replace(/<base\b[^>]*>/gi, '')
       .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi, '');
   }
@@ -86,11 +120,15 @@ function brandText(text, config, isHtml, isScript) {
 }
 
 async function proxy(req, res, config, session, target) {
+  const shard = shardPath.test(target.pathname);
+  if (target.pathname.startsWith('/data/') && !shard && target.pathname !== '/data/manifest.json') {
+    return res.sendStatus(404);
+  }
   const controller = new AbortController();
   res.once('close', () => controller.abort());
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
   const headers = { Accept: req.get('Accept') || '*/*' };
-  if (req.get('Range')) headers.Range = req.get('Range');
+  if (!shard && req.get('Range')) headers.Range = req.get('Range');
   const auth = target.pathname === '/api/auth';
   const init = { method: req.method, redirect: 'manual', signal, headers };
   if (req.method === 'POST') {
@@ -135,6 +173,11 @@ async function proxy(req, res, config, session, target) {
     await upstream.body?.cancel();
     if (upstream.status === 401) res.clearCookie(cookie, cookieOptions);
     return res.status(upstream.status).json({ error: 'ENGINE_REQUEST_FAILED' });
+  }
+  if (shard) {
+    if (req.method === 'HEAD') return res.status(200).type('json').end();
+    if (upstream.status !== 200 || !upstream.body) throw new Error('Incomplete shard');
+    return res.json(await redactShard(upstream.body));
   }
   const type = upstream.headers.get('content-type') || 'application/octet-stream';
   if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;.*)?$/i.test(type) || type.includes(target.hostname)) throw new Error('Invalid media type');
