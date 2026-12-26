@@ -101,6 +101,7 @@ test('does not grant access to closed, disabled, revoked or ambiguous services',
     db.query.mockResolvedValueOnce({ rows });
     await get('data/test').expect(403);
   }
+  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('us.access_enabled IS TRUE'), expect.any(Array));
   await get().set('Sec-Fetch-Site', 'cross-site').expect(403);
   expect(fetch).not.toHaveBeenCalled();
 });

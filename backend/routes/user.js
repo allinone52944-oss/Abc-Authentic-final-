@@ -133,6 +133,7 @@ async function effectivePrice(userId, service) {
     'SELECT custom_price, access_enabled FROM user_services WHERE user_id = $1 AND service_id = $2',
     [userId, service.id]
   );
+  if (service.engine_id === 'abc-engine' && r.rows[0]?.access_enabled !== true) return { allowed: false };
   if (r.rows.length) {
     if (r.rows[0].access_enabled === false) return { allowed: false };
     const p = r.rows[0].custom_price;
@@ -163,6 +164,7 @@ router.get('/services', async (req, res) => {
     const birthPrices = (openBirthRows.length ? openBirthRows : birthRows).map(s => Number(s.custom_price ?? s.price));
     for (const s of rows.rows) {
       if (s.access_enabled === false) continue;
+      if (s.engine_id === 'abc-engine' && s.access_enabled !== true) continue;
       if (autoNidEngineIds.includes(s.engine_id) &&
           (s.engine_id !== autoNidProducts.backup.engineId || s.access_enabled !== true)) continue;
       const birth = manualBirthOrder.applies(s);

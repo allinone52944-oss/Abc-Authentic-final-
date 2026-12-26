@@ -34,6 +34,14 @@ describe('auth gate', () => {
 });
 
 describe('GET /api/services', () => {
+  test('ABC Engine requires an explicit grant even when a custom price exists', async () => {
+    const service = { ...SERVICE, engine_id: 'abc-engine', custom_price: 60 };
+    for (const access_enabled of [undefined, null, false, true]) {
+      db.__routeQuery([['FROM services s', { rows: [{ ...service, access_enabled }] }]]);
+      const result = await withUser(request(app()).get('/api/services')).expect(200);
+      expect(result.body.services).toHaveLength(access_enabled === true ? 1 : 0);
+    }
+  });
   test('empty → { services: [] }', async () => {
     db.__routeQuery([['FROM services s', { rows: [] }]]);
     const r = await withUser(request(app()).get('/api/services')).expect(200);

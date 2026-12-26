@@ -54,7 +54,7 @@ module.exports = async function abcEngineProxy(req, res) {
         WHERE u.id = $1 AND u.status = 'active' AND u.login_enabled = TRUE
           AND u.token_version = $2 AND s.status = 'active'
           AND rt.revoked = FALSE AND rt.expires_at > NOW()
-          AND us.access_enabled IS NOT FALSE`,
+          AND us.access_enabled IS TRUE`,
       [user.id, user.tv, user.sid]
     );
     if (rows.length !== 1 || !serviceAcceptsNewWork(rows[0])) {

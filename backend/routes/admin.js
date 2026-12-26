@@ -253,11 +253,13 @@ router.put('/users/:id', async (req, res) => {
         }
         await db.query(
           `INSERT INTO user_services (user_id, service_id, custom_price, access_enabled)
-           VALUES ($1, $2, $3, $4)
+           VALUES ($1, $2, $3, COALESCE($4::boolean, (
+             SELECT engine_id IS DISTINCT FROM 'abc-engine' FROM services WHERE id = $2
+           ), TRUE))
            ON CONFLICT (user_id, service_id)
            DO UPDATE SET custom_price = EXCLUDED.custom_price,
-                         access_enabled = EXCLUDED.access_enabled`,
-          [id, serviceId, cp, ov.access_enabled !== false]
+                         access_enabled = COALESCE($4::boolean, user_services.access_enabled)`,
+          [id, serviceId, cp, typeof ov.access_enabled === 'boolean' ? ov.access_enabled : null]
         );
       }
       changes.service_overrides = Object.keys(req.body.service_overrides).length;
@@ -373,7 +375,7 @@ router.put('/users/:id/service-pricing', async (req, res) => {
     await db.query(
       `INSERT INTO user_services (user_id, service_id, custom_price, access_enabled)
        VALUES ($1, $2, $3, COALESCE((
-         SELECT engine_id IS DISTINCT FROM 'nid-auto-server-copy' FROM services WHERE id = $2
+         SELECT COALESCE(engine_id NOT IN ('nid-auto-server-copy', 'abc-engine'), TRUE) FROM services WHERE id = $2
        ), TRUE))
        ON CONFLICT (user_id, service_id)
        DO UPDATE SET custom_price = EXCLUDED.custom_price`,

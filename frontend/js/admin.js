@@ -845,7 +845,7 @@ window.AdmUsers = {
       let h = '<div style="display:grid; gap:8px; max-height:420px; overflow-y:auto; padding-right:4px;">';
       services.forEach(s => {
         const ov = overrides[s.id] || {};
-        const enabled = s.engine_id === 'nid-auto-server-copy'
+        const enabled = ['nid-auto-server-copy', 'abc-engine'].includes(s.engine_id)
           ? ov.access_enabled === true
           : ov.access_enabled !== false;
         const customPrice = ov.custom_price != null ? ov.custom_price : '';
