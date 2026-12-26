@@ -198,6 +198,35 @@ describe('image-only report OCR chain (live 2026-12-26 textLen=0)', () => {
     assert.strictEqual(d.fatherNameBn, 'পিতা বাংলা');
     assert.strictEqual(d.placeOfBirthBn, 'ঢাকা');
   });
+  it('live OCR shape: Bangla-first mixed rows, footer excluded, all rows map', () => {
+    const text = [
+      'Birth Verification Report',
+      'Name টেস্ট শিশু TEST CHILD',
+      'Sex মহিলা Female',
+      "Father's Name পিতা বাংলা FATHER EN |",
+      "Mother's Name মাতা বাংলা MOTHER EN",
+      'Place of Birth ঢাকা, বাংলাদেশ Dhaka, Bangladesh',
+      'Permanent Address ঠিকানা বাংলা Address En, Dhaka',
+      'Date of Registration 05-10-2022',
+      'Registration Place অফিস বাংলা Office En',
+      '© Nb: This Record Is Retrieved From Birth And Death Registration Database.',
+    ].join('\n');
+    const d = mapReportText(text, { brn: '2'.repeat(17), dob: '01-01-2020', nameEn: 'Entry Name' });
+    assert.strictEqual(d.nameBn, 'টেস্ট শিশু');
+    assert.strictEqual(d.nameEn, 'TEST CHILD');
+    assert.strictEqual(d.sex, 'Female');
+    assert.strictEqual(d.fatherNameBn, 'পিতা বাংলা');
+    assert.strictEqual(d.fatherNameEn, 'FATHER EN');
+    assert.strictEqual(d.motherNameBn, 'মাতা বাংলা');
+    assert.strictEqual(d.motherNameEn, 'MOTHER EN');
+    assert.strictEqual(d.placeOfBirthBn, 'ঢাকা, বাংলাদেশ');
+    assert.strictEqual(d.placeOfBirthEn, 'Dhaka, Bangladesh');
+    assert.strictEqual(d.permanentAddressBn, 'ঠিকানা বাংলা');
+    assert.strictEqual(d.permanentAddressEn, 'Address En, Dhaka');
+    assert.strictEqual(d.registrationDate, '05-10-2022');
+    assert.strictEqual(d.office2, 'Office En');
+    assert.ok(!JSON.stringify(d).includes('Retrieved'));
+  });
   it('OCR smoke on synthetic image (OCR_SMOKE=1 only, traineddata download)', async (t) => {
     if (!process.env.OCR_SMOKE) { t.skip('set OCR_SMOKE=1'); return; }
     const { encodePng } = require('../new-verify');

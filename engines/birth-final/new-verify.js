@@ -60,11 +60,30 @@ const REPORT_LABELS = [
   ['registrationPlace', /^registration place$/i, /^নিবন্ধনের স্থান$/],
 ];
 const BN_RE = /[ঀ-৿]/;
-
-/* Map extracted report text (bilingual table) onto record fields.
-   Tolerant: label line, then English/Bangla value lines in either
-   column order. Entry values are the floor — a parse miss never
-   loses BRN/DOB/name, and filled form values restore on top. */
+/* OCR of the image-only report (live 2026-12-26) returns each row as
+   ONE mixed line, Bangla column first: "Father's Name <বাংলা> <EN> |",
+   and the NB footer landed in fatherNameEn because script was never
+   split and the footer was only skipped at line start. Split every
+   value by script, drop header/footer lines anywhere, and accept
+   OCR-bent labels (missing apostrophe, "Gender", label mid-line). */
+const OCR_LABEL_PATTERNS = [
+  ['fatherName', /father'?s?\s*name|পিতার\s*নাম/i],
+  ['motherName', /mother'?s?\s*name|মাতার\s*নাম/i],
+  ['placeOfBirth', /place\s*of\s*birth|জন্মস্থান/i],
+  ['permanentAddress', /permanent\s*address|স্থায়ী\s*ঠিকানা/i],
+  ['dateOfRegistration', /date\s*of\s*registration|নিবন্ধনের\s*তারিখ/i],
+  ['registrationPlace', /registration\s*place|নিবন্ধনের\s*স্থান/i],
+  ['sex', /\bsex\b|\bgender\b|লিঙ্গ/i],
+  ['name', /\bname\b|নাম/i],
+];
+const REPORT_NOISE_RE = /information\s*\(|this record is retrieved|birth and death registration database|government of|office of the registrar|local government division|birth verification report|^\s*[©@]?\s*nb\b/i;
+function splitScript(value) {
+  const v = String(value || '').replace(/[|©]/g, ' ').replace(/\s+/g, ' ').trim();
+  const bn = (v.match(/[ঀ-৿][ঀ-৿\s.,-]*[ঀ-৿]|[ঀ-৿]/g) || []).join(' ').replace(/\s+/g, ' ').trim();
+  const en = v.replace(/[ঀ-৿]+/g, ' ').replace(/\s+/g, ' ')
+    .replace(/^[\s:：,-]+|[\s:：,-]+$/g, '').trim();
+  return { en: /[A-Za-z0-9]/.test(en) ? en : '', bn };
+}
 function mapReportText(text, entry) {
   const data = {
     brn: entry.brn || '',
@@ -72,47 +91,71 @@ function mapReportText(text, entry) {
     nameEn: entry.nameEn || '',
     recordType: 'birth',
   };
-  const lines = String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  const inline = lines.map(line => {
-    for (const [key, en, bn] of REPORT_LABELS) {
-      const m = line.match(new RegExp('^(?:' + en.source.slice(1, -1) + '|' + bn.source.slice(1, -1) + ')\\s*[:：-]?\\s+(.+)$', 'i'));
-      if (m) return { key, value: m[1].trim() };
+  const rawLines = String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    .filter(l => !REPORT_NOISE_RE.test(l));
+  /* Expand each line into {key,value} segments: a label may sit
+     mid-line and several rows may share one OCR line. */
+  const segments = [];
+  for (const line of rawLines) {
+    let rest = line;
+    let found = true;
+    while (found && rest) {
+      found = false;
+      let best = null;
+      for (const [key, re] of OCR_LABEL_PATTERNS) {
+        const m = rest.match(re);
+        if (m && (!best || m.index < best.m.index)) best = { key, m };
+      }
+      if (best) {
+        const before = rest.slice(0, best.m.index).trim();
+        if (before && segments.length) segments[segments.length - 1].value += ' ' + before;
+        rest = rest.slice(best.m.index + best.m[0].length).replace(/^[\s:：-]+/, '');
+        segments.push({ key: best.key, value: '' });
+        found = true;
+        /* value runs until the next label in the same line */
+        let nextAt = -1;
+        for (const [, re] of OCR_LABEL_PATTERNS) {
+          const m = rest.match(re);
+          if (m && (nextAt < 0 || m.index < nextAt)) nextAt = m.index;
+        }
+        if (nextAt >= 0) {
+          segments[segments.length - 1].value = rest.slice(0, nextAt).trim();
+          rest = rest.slice(nextAt);
+        } else {
+          segments[segments.length - 1].value = rest.trim();
+          rest = '';
+        }
+      }
     }
-    return null;
-  });
-  const labelAt = lines.map((line, idx) => {
-    if (inline[idx]) return inline[idx].key;
-    const bare = line.replace(/[:：]\s*$/, '');
-    for (const [key, en, bn] of REPORT_LABELS) {
-      if (en.test(bare) || bn.test(bare)) return key;
+    if (rest && segments.length && !segments[segments.length - 1].value) {
+      segments[segments.length - 1].value = rest;
+    } else if (rest && segments.length) {
+      segments[segments.length - 1].value += ' ' + rest;
     }
-    return null;
-  });
-  for (let i = 0; i < lines.length; i++) {
-    const key = labelAt[i];
-    if (!key) continue;
-    const values = [];
-    if (inline[i]) {
-      const v = inline[i].value;
-      const bnAt = v.search(BN_RE);
-      if (bnAt > 0) { values.push(v.slice(0, bnAt).trim(), v.slice(bnAt).trim()); }
-      else values.push(v);
+  }
+  for (const seg of segments) {
+    if (!seg.value || REPORT_NOISE_RE.test(seg.value)) continue;
+    const { en, bn } = splitScript(seg.value);
+    const key = seg.key;
+    if (key === 'name') { if (en && !data._nameSeen) data.nameEn = en; if (bn) data.nameBn = bn; data._nameSeen = true; }
+    else if (key === 'sex') {
+      const s = seg.value;
+      if (/female|মহিলা|নারী/i.test(s)) data.sex = 'Female';
+      else if (/male|পুরুষ/i.test(s)) data.sex = 'Male';
+      else if (/other|অন্যান্য/i.test(s)) data.sex = 'Other';
     }
-    for (let j = i + 1; j < lines.length && !labelAt[j] && values.length < 4; j++) {
-      if (/^information \(/i.test(lines[j]) || /^nb:/i.test(lines[j])) continue;
-      values.push(lines[j]);
-    }
-    const en = values.find(v => !BN_RE.test(v));
-    const bn = values.find(v => BN_RE.test(v));
-    if (key === 'name') { if (en) data.nameEn = en; if (bn) data.nameBn = bn; }
-    else if (key === 'sex') { if (en || bn) data.sex = en || bn; }
     else if (key === 'fatherName') { if (en) data.fatherNameEn = en; if (bn) data.fatherNameBn = bn; }
     else if (key === 'motherName') { if (en) data.motherNameEn = en; if (bn) data.motherNameBn = bn; }
     else if (key === 'placeOfBirth') { if (en) data.placeOfBirthEn = en; if (bn) data.placeOfBirthBn = bn; }
     else if (key === 'permanentAddress') { if (en) data.permanentAddressEn = en; if (bn) data.permanentAddressBn = bn; }
-    else if (key === 'dateOfRegistration') { if (en || bn) data.registrationDate = en || bn; }
+    else if (key === 'dateOfRegistration') {
+      const dm = seg.value.match(/\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}/);
+      if (dm) data.registrationDate = dm[0];
+      else if (en || bn) data.registrationDate = en || bn;
+    }
     else if (key === 'registrationPlace') { if (en) data.office2 = en; if (bn && !data.office1) data.office1 = bn; }
   }
+  delete data._nameSeen;
   return data;
 }
 
