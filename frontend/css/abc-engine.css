@@ -66,8 +66,14 @@ body:has(.abc-engine-return) input[placeholder="আইডি / নিবন্�
 .abc-unlock-overlay {
   position: fixed;
   inset: 0;
-  z-index: 9999;
-  display: grid;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
   place-items: center;
   padding: 16px;
   padding-bottom: max(16px, env(safe-area-inset-bottom));
@@ -75,6 +81,9 @@ body:has(.abc-engine-return) input[placeholder="আইডি / নিবন্�
   backdrop-filter: blur(6px);
   animation: abc-fade .18s ease both;
 }
+.abc-unlock-overlay[open] { display: grid; }
+.abc-unlock-overlay::backdrop { background: transparent; }
+body:has(.abc-unlock-overlay[open]) { overflow: hidden; }
 .abc-unlock-card {
   --abc-panel: #f5fcf8;
   --abc-border: #c4e3d6;
@@ -83,7 +92,9 @@ body:has(.abc-engine-return) input[placeholder="আইডি / নিবন্�
   --abc-soft: #e6f4ec;
   box-sizing: border-box;
   width: min(440px, 100%);
-  max-height: 100%;
+  position: relative;
+  isolation: isolate;
+  max-height: calc(100dvh - 32px - env(safe-area-inset-bottom));
   overflow: auto;
   overscroll-behavior: contain;
   background: var(--abc-panel);
@@ -94,9 +105,12 @@ body:has(.abc-engine-return) input[placeholder="আইডি / নিবন্�
   box-shadow: 0 24px 60px rgba(4, 32, 24, .36);
   color: var(--abc-ink);
   font-family: "Hind Siliguri", system-ui, sans-serif;
-  animation: abc-pop .24s cubic-bezier(.2, .8, .25, 1) both;
+  animation: abc-pop .44s cubic-bezier(.16, 1, .3, 1) backwards;
 }
-.dark .abc-unlock-card {
+.dark .abc-unlock-overlay[open] { display: grid; }
+.abc-unlock-overlay::backdrop { background: transparent; }
+body:has(.abc-unlock-overlay[open]) { overflow: hidden; }
+.abc-unlock-card {
   --abc-panel: #10251e;
   --abc-border: #315649;
   --abc-ink: #e9faf1;
@@ -165,7 +179,7 @@ body .abc-unlock-trigger > span { white-space: normal; text-overflow: clip; }
 .abc-reveal { animation: abc-reveal .22s ease-out both; }
 .abc-unlocked { outline: 2px solid #19b57c; outline-offset: 2px; animation: abc-glow .7s ease both; }
 @keyframes abc-fade { from { opacity: 0; } }
-@keyframes abc-pop { from { opacity: 0; transform: translateY(7px) scale(.98); } }
+@keyframes abc-pop { from { opacity: 0; transform: translateY(22px) scale(.94); clip-path: inset(7% 4% 2% round 28px); } to { clip-path: inset(0 round 22px); } }
 @keyframes abc-lock { from { opacity: .35; transform: translateY(4px); } }
 @keyframes abc-card-in { from { opacity: 0; transform: translateY(7px); } }
 @keyframes abc-fade-out { to { opacity: 0; } }
@@ -208,4 +222,255 @@ body .abc-unlock-trigger > span { white-space: normal; text-overflow: clip; }
 }
 @media (prefers-reduced-motion: reduce) {
   .abc-record-lock { animation: none; }
+}
+
+@property --abc-orbit {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: -90deg;
+}
+
+body .abc-unlock-trigger {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-color: #60caa3;
+  border-radius: 14px;
+  background: linear-gradient(130deg, #126a4f, #084032);
+  color: #f5fff9;
+  box-shadow: 0 5px 18px #0a6f4c38, inset 0 1px 0 #d5ffeb40;
+}
+
+body .abc-unlock-guide {
+  margin-inline-start: auto;
+  padding: 4px 5px 4px 6px;
+  min-height: 48px;
+  gap: 9px;
+}
+
+.abc-lock-tile, .abc-unlock-arrow {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid #d5ffeb37;
+  border-radius: 10px;
+  background: #d5ffeb1c;
+}
+.abc-unlock-arrow {
+  width: 26px;
+  background: #0002;
+  font-size: 1.2rem;
+}
+.abc-lock-glyph {
+  display: inline-block;
+  position: relative;
+  box-sizing: border-box;
+  width: 13px;
+  height: 10px;
+  margin-top: 5px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+}
+.abc-lock-glyph::before {
+  content: "";
+  position: absolute;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  left: 1px;
+  bottom: 7px;
+  border: 1.5px solid currentColor;
+  border-bottom: 0;
+  border-radius: 5px 5px 0 0;
+  transform-origin: right bottom;
+}
+.abc-lock-glyph::after {
+  content: "";
+  position: absolute;
+  inset: 2px auto auto 4px;
+  width: 2px;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.abc-unlock-trigger.abc-launching { animation: abc-unlock-press .35s cubic-bezier(.16, 1, .3, 1) both; }
+.abc-unlock-trigger.abc-launching::before, .abc-unlock-trigger.abc-launching::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.abc-unlock-trigger.abc-launching::before {
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(from var(--abc-orbit), transparent 72%, #80eab580 88%, #ddffed 96%, transparent);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: abc-unlock-orbit .35s linear both;
+}
+.abc-unlock-trigger.abc-launching::after {
+  z-index: -1;
+  background: linear-gradient(111deg, transparent 24%, #d5ffeb55 50%, transparent 68%);
+  animation: abc-unlock-sweep .34s both;
+}
+.abc-launching .abc-lock-glyph::before { animation: abc-latch .35s ease-out both; }
+.abc-launching .abc-unlock-arrow { animation: abc-arrow .35s ease-out both; }
+
+.abc-unlock-card {
+  --abc-panel: #101b20;
+  --abc-border: #528874;
+  --abc-ink: #f1faf7;
+  --abc-muted: #bed2cb;
+  --abc-soft: #1c3430;
+  --abc-accent: #8ff0c5;
+  color: var(--abc-ink);
+  background: radial-gradient(ellipse at 10% 0%, #1b4838 0%, transparent 55%), var(--abc-panel);
+  border-color: var(--abc-border);
+}
+.dark .abc-unlock-card {
+  --abc-panel: #101b20;
+  --abc-border: #528874;
+  --abc-ink: #f1faf7;
+  --abc-muted: #bed2cb;
+  --abc-soft: #1c3430;
+}
+.abc-unlock-card.abc-unlock-wide { width: min(690px, 100%); }
+.abc-unlock-heading {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  margin: 0 42px 16px 0;
+}
+.abc-unlock-heading h3 { margin: 0; }
+.abc-unlock-heading .abc-unlock-msg { margin: 3px 0 0; color: var(--abc-muted); }
+.abc-unlock-lock { margin: 0; color: var(--abc-accent); border: 1px solid #72cfa673; }
+.abc-lock-open .abc-lock-glyph::before {
+  transform: translate(2px, -2px) rotate(31deg);
+  animation: abc-latch .42s ease-out;
+}
+.abc-unlock-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #4b6c61;
+  border-radius: 10px;
+  color: var(--abc-ink);
+  background: #142825;
+  font: 700 1.4rem/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.abc-unlock-close:focus-visible { outline: 2px solid var(--abc-accent); outline-offset: 2px; }
+.abc-unlock-close:disabled { opacity: .55; cursor: default; }
+.abc-unlock-price strong { color: var(--abc-accent); }
+.abc-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.abc-detail {
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid #36514b;
+  border-radius: 11px;
+  background: #172824;
+  animation: abc-card-in .34s cubic-bezier(.16, 1, .3, 1) both;
+}
+.abc-detail:nth-child(4n + 2) { animation-delay: 35ms; }
+.abc-detail:nth-child(4n + 3) { animation-delay: 70ms; }
+.abc-detail:nth-child(4n + 4) { animation-delay: 105ms; }
+.abc-detail:last-child { grid-column: 1 / -1; }
+.abc-detail dt { font-size: .78rem; color: var(--abc-muted); }
+.abc-detail dd { margin: 0; font-size: .96rem; font-weight: 650; overflow-wrap: anywhere; }
+.abc-copy-fallback {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 110px;
+  margin-top: 12px;
+  padding: 8px;
+  border: 1px solid var(--abc-accent);
+  border-radius: 10px;
+  color: var(--abc-ink);
+  background: var(--abc-panel);
+}
+.abc-unlock-footer {
+  position: sticky;
+  bottom: 0;
+  margin: 12px calc(-1 * clamp(16px, 5vw, 26px)) calc(-1 * clamp(16px, 5vw, 26px));
+  padding: 10px clamp(16px, 5vw, 26px) 14px;
+  border-top: 1px solid #38534e;
+  background: #101b20ee;
+  backdrop-filter: blur(10px);
+}
+.abc-unlock-footer .abc-copy-all {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100%;
+  min-height: 50px;
+  gap: 10px;
+  color: #102822;
+  background: linear-gradient(115deg, #eefff6, var(--abc-accent) 78%);
+}
+.abc-copy-icon {
+  box-sizing: border-box;
+  position: relative;
+  width: 11px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+.abc-copy-icon::before {
+  content: "";
+  position: absolute;
+  inset: -4px 2px 2px -4px;
+  border: 1.5px solid currentColor;
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: 2px 0 0 0;
+}
+.abc-copied .abc-copy-icon {
+  width: 7px;
+  border-width: 0 2px 2px 0;
+  border-radius: 0;
+  transform: rotate(43deg);
+}
+.abc-copied .abc-copy-icon::before { display: none; }
+.abc-copied .abc-copy-all::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(112deg, transparent 24%, #fff9 50%, transparent 68%);
+  animation: abc-unlock-sweep .66s both;
+}
+.abc-copied .abc-detail { animation-name: abc-copy-pass; }
+.abc-copy-status { margin: 6px 0 0; font-size: .83rem; color: var(--abc-accent); text-align: center; }
+.abc-copy-status:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; margin: 0; }
+
+@keyframes abc-unlock-orbit {
+  from { --abc-orbit: -90deg; opacity: 0; }
+  15%, 74% { opacity: 1; }
+  to { --abc-orbit: 270deg; opacity: 0; }
+}
+@keyframes abc-unlock-sweep { from { transform: translateX(-115%); } to { transform: translateX(115%); } }
+@keyframes abc-unlock-press { 23% { transform: scale(.96); } 65% { transform: translateY(-2px) scale(1.02); } }
+@keyframes abc-latch { to { transform: translate(2px, -2px) rotate(31deg); } }
+@keyframes abc-arrow { 56% { transform: translateX(3px); } }
+@keyframes abc-copy-pass { 45% { border-color: #89e4bb; box-shadow: inset 3px 0 0 #8ff0c5, inset 0 0 18px #a8ffcf20; } }
+
+@media (max-width: 520px) {
+  .abc-engine-return > span { flex-basis: 100%; order: 1; }
+  .abc-detail-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .abc-unlock-trigger.abc-launching, .abc-unlock-trigger.abc-launching::before,
+  .abc-unlock-trigger.abc-launching::after, .abc-launching .abc-lock-glyph::before,
+  .abc-launching .abc-unlock-arrow, .abc-lock-open .abc-lock-glyph::before,
+  .abc-copied .abc-copy-all::after, .abc-detail, .abc-copied .abc-detail { animation: none !important; }
 }

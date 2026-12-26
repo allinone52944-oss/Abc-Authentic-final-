@@ -252,7 +252,11 @@ describe('paid unlock', () => {
     const t = await token();
     fetch.mockResolvedValueOnce(shardResponse());
     const first = await unlock(t).expect(200);
-    expect(first.body).toMatchObject({ number: 'demo-number', dob: '2000-01-01', price: 60, charged: true });
+    expect(first.body).toMatchObject({
+      number: 'demo-number', dob: '2000-01-01', price: 60, charged: true,
+      details: { name: 'Name', guardian: 'Parent', address: 'Address', occupation: 'Work', upazila: 'u' },
+    });
+    expect(first.body.recordKey).toBeUndefined();
     const walletCalls = db.__client.query.mock.calls.filter(c => String(c[0]).includes('wallet_apply'));
     expect(walletCalls).toHaveLength(1);
     expect(walletCalls[0][1][1]).toBe(-60);
@@ -278,6 +282,7 @@ describe('paid unlock', () => {
     fetch.mockResolvedValueOnce(shardResponse());
     const res = await unlock(t).expect(402);
     expect(res.body.number).toBeUndefined();
+    expect(res.body.details).toBeUndefined();
     expect(db.__client.query.mock.calls.filter(c => String(c[0]).includes('wallet_apply'))).toHaveLength(0);
   });
 

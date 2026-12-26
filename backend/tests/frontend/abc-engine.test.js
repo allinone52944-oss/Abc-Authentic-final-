@@ -85,37 +85,54 @@ test('unlock uses the clicked panel token and updates only that panel', async ()
   const first = makeCard('fixture-one');
   const selected = makeCard('fixture-two');
   const confirm = { addEventListener: (event, fn) => { handlers.confirm = fn; } };
-  const cancel = { addEventListener() {} };
+  const copy = {
+    addEventListener: (event, fn) => { handlers.copy = fn; },
+    getAttribute: jest.fn(), setAttribute: jest.fn(), removeAttribute: jest.fn(), lastElementChild: {},
+  };
+  const panel = {
+    classList: { toggle: jest.fn(), add: jest.fn(), remove: jest.fn() },
+    focus: jest.fn(),
+    querySelector: selector => selector === '.abc-copy-all' ? copy : {},
+  };
   const overlay = {
     addEventListener() {}, setAttribute() {}, removeAttribute() {}, getAttribute() { return null; },
-    classList: { contains: () => false, add() {} },
-    querySelector: sel => sel.includes('go') ? confirm : sel.includes('cancel') ? cancel : { focus() {} },
+    showModal: jest.fn(), querySelectorAll: () => [],
+    querySelector: selector => selector.includes('go') ? confirm : panel,
   };
   const document = {
     addEventListener: (event, fn) => { handlers.delegate = fn; },
     querySelector: () => null, createElement: () => overlay, body: { appendChild() {} },
   };
   const fetch = jest.fn(async (path, options) => {
-    const data = options?.method === 'POST' ? { number: 'DEMO-0002', dob: '2001-02-02' } : { price: 60 };
+    const data = options?.method === 'POST' ? { number: 'DEMO-0002', dob: '2001-02-02', details: { name: '<Fixture>', address: 'Fixture Road' } } : { price: 60 };
     return { ok: true, json: async () => data };
   });
-  vm.runInNewContext(script('abc-unlock'), { window: { fetch }, document, setTimeout() {}, clearTimeout() {}, AbortController });
+  const writeText = jest.fn();
+  vm.runInNewContext(script('abc-unlock'), {
+    window: { fetch, matchMedia: () => ({ matches: true }) },
+    document, AbortSignal, navigator: { clipboard: { writeText } },
+  });
   await handlers.delegate({ target: { closest: () => null } });
   expect(fetch).not.toHaveBeenCalled();
-  const element = { closest: () => ({ closest: () => selected }) };
-  handlers.delegate({ target: element, preventDefault() {}, stopPropagation() {} });
-  await new Promise(resolve => setImmediate(resolve));
-  expect(overlay.innerHTML).toContain('৳60 নিশ্চিত করুন');
+  const element = { closest: selector => selector === '[data-abc-unlock]' ? { closest: () => selected } : null };
+  await handlers.delegate({ target: element, preventDefault() {}, stopPropagation() {} });
+  expect(panel.innerHTML).toContain('৳60 নিশ্চিত করুন');
+  expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(false);
   await handlers.confirm({ currentTarget: confirm });
   const post = fetch.mock.calls.find(([path, opts]) => path.endsWith('_unlock') && opts.method === 'POST');
   expect(JSON.parse(post[1].body)).toEqual({ token: 'fixture-two', expectedPrice: 60 });
   expect(selected.fields['[data-abc-number]'].textContent).toBe('DEMO-0002');
   expect(first.fields['[data-abc-number]'].textContent).toBe('••••');
+  expect(panel.innerHTML).toContain('&lt;Fixture&gt;');
+  expect(panel.innerHTML.match(/class="abc-unlock-btn abc-copy-all"/g)).toHaveLength(1);
+  await handlers.copy();
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('ঠিকানা — Fixture Road'));
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('নম্বর — DEMO-0002'));
 });
 
 test('premium motion design ships with reduced-motion guard', () => {
   const css = fs.readFileSync(path.join(__dirname, '../../../frontend/css/abc-engine.css'), 'utf8');
-  for (const k of ['abc-card-in', 'abc-reveal', 'abc-glow', 'abc-pop-out']) {
+  for (const k of ['abc-card-in', 'abc-reveal', 'abc-glow', 'abc-pop-out', 'abc-unlock-orbit', 'abc-copy-pass']) {
     expect(css).toContain('@keyframes ' + k);
   }
   expect(css).toMatch(/prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.abc-card-in[^}]*animation:\s*none/);
@@ -144,5 +161,5 @@ test('confirm click is not swallowed by the capture unlock interceptor', () => {
   expect(src).not.toContain('rowForCard');
   expect(src).toContain('diagStage');
   expect(src).toContain('role="alert"');
-  expect(src).toContain('AbortController');
+  expect(src).toContain('AbortSignal.timeout');
 });

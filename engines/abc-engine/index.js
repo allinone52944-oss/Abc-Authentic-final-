@@ -68,13 +68,22 @@ async function fetchUnlockRecord(config, session, token) {
   const upstream = await fetch(target, { signal, redirect: 'manual',
     headers: { Accept: '*/*', Cookie: cookie + '=' + sess } });
   if (!upstream.ok || !upstream.body) { await upstream.body?.cancel(); throw new Error('Shard fetch failed'); }
-  const { r } = await readShard(upstream.body);
+  const { r, div, dist, upz } = await readShard(upstream.body);
   const row = r[parsed.index];
   if (!Array.isArray(row) || row.length < 14) return null;
   const expect = unlockToken(config.secret, parsed.shard, parsed.index, row);
   const a = Buffer.from(expect), b = Buffer.from(String(token));
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-  return { number: String(row[0] ?? ''), dob: String(row[6] ?? ''),
+  const details = {
+    name: String(row[1] ?? ''), guardian: String(row[2] ?? ''),
+    guardianLabel: row[3] ? 'স্বামী' : 'পিতা', mother: String(row[4] ?? ''),
+    gender: row[5] ? 'মহিলা' : 'পুরুষ', age: row[7] || null,
+    occupation: String(row[8] ?? ''), address: String(row[9] ?? ''),
+    areaCode: String(row[10] ?? ''), area: String(row[11] ?? ''),
+    ward: String(row[12] ?? ''), serial: String(row[13] ?? ''),
+    division: String(div ?? ''), district: String(dist ?? ''), upazila: String(upz ?? ''),
+  };
+  return { number: String(row[0] ?? ''), dob: String(row[6] ?? ''), details,
     recordKey: createHmac('sha256', config.secret).update('unlock-key\n' + row[0] + '\n' + row[6]).digest('hex') };
 }
 
@@ -157,7 +166,7 @@ function unlockScriptTag() {
   try {
     return '<script>' + unlockScriptBody() + '</script>';
   } catch {
-    return '<script src="/js/abc-unlock.js?v=5"></script>';
+    return '<script src="/js/abc-unlock.js?v=6"></script>';
   }
 }
 function brandText(text, config, isHtml, isScript) {
@@ -167,9 +176,12 @@ function brandText(text, config, isHtml, isScript) {
   if (isHtml) {
     value = value.replace(/<title[^>]*>[\s\S]*?<\/title>/i, '<title>ABC Engine</title>')
       .replace(/<head\b[^>]*>/i, (m) => m + '<script src="/js/abc-session-guard.js?v=2"></script>' +
-        unlockScriptTag() + '<link rel="stylesheet" href="/css/abc-engine.css?v=9">')
+        unlockScriptTag() + '<link rel="stylesheet" href="/css/abc-engine.css?v=10">')
       .replace(/<body\b[^>]*>/i, '$&<nav class="abc-engine-return" aria-label="সাইট নেভিগেশন">' +
-        '<a href="/dashboard.html"><span aria-hidden="true">←</span> ড্যাশবোর্ডে ফিরুন</a><span>নম্বর ও জন্মতারিখ গোপন রাখা হয়েছে</span></nav>')
+        '<a href="/dashboard.html"><span aria-hidden="true">←</span> ড্যাশবোর্ডে ফিরুন</a><span>নম্বর ও জন্মতারিখ গোপন রাখা হয়েছে</span>' +
+        '<button class="abc-unlock-trigger abc-unlock-guide" type="button" data-abc-unlock-guide aria-haspopup="dialog">' +
+        '<span class="abc-lock-tile" aria-hidden="true"><span class="abc-lock-glyph"></span></span>আনলক' +
+        '<span class="abc-unlock-arrow" aria-hidden="true">›</span></button></nav>')
       .replace(/<base\b[^>]*>/gi, '')
       .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi, '');
   }
