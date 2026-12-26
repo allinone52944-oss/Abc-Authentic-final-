@@ -204,7 +204,8 @@ test('shards are redacted before they reach the client, including on a range req
   fetch.mockResolvedValueOnce(new Response(gzip, { headers: { 'Content-Type': 'application/gzip' } }));
   const result = await get('data/shards/abcdef123456.json.gz', proof + '; bdv_sess=example')
     .set('Range', 'bytes=0-20').expect(200);
-  expect(result.body.r[0]).toHaveLength(14);
+  expect(result.body.r[0]).toHaveLength(15);
+  expect(result.body.r[0][14]).toMatch(/^v1\.abcdef123456\.0\.[a-f0-9]{64}$/);
   expect(result.body.r[0][0]).toBe('');
   expect(result.body.r[0][6]).toBe('');
   expect(result.body.r[0][1]).toBe('Name');
@@ -219,4 +220,63 @@ test('malformed shard does not fall back to passing through the payload', async 
   fetch.mockResolvedValueOnce(new Response('confidential-fixture-data'));
   const result = await get('data/shards/abcdef123456.json.gz', proof + '; bdv_sess=example').expect(502);
   expect(result.text).not.toContain('confidential-fixture-data');
+});
+
+
+describe('paid unlock', () => {
+  const row = ['demo-number', 'Name', 'Parent', 0, 'Parent', 0, '2000-01-01', 26, 'Work', 'Address', '', '', '', ''];
+  function shardResponse() {
+    const gzip = require('node:zlib').gzipSync(JSON.stringify({ div: 'd', dist: 'd', upz: 'u', r: [row] }));
+    return new Response(gzip, { headers: { 'Content-Type': 'application/gzip' } });
+  }
+  async function token() {
+    fetch.mockResolvedValueOnce(shardResponse());
+    const r = await get('data/shards/abcdef123456.json.gz', proof + '; bdv_sess=example').expect(200);
+    return r.body.r[0][14];
+  }
+  function money(balance, dupRows = []) {
+    db.query.mockResolvedValue({ rows: [{ schedule: {}, service_id: 'svc', price: 60, custom_price: null }] });
+    db.__client.query.mockImplementation(async (sql) => {
+      if (sql.includes('FROM transactions')) return { rows: dupRows };
+      if (sql.includes('FROM users')) return { rows: [{ balance }] };
+      if (sql.includes('service_credits')) return { rows: [] };
+      if (sql.includes('wallet_apply')) return { rows: [{ new_balance: balance - 60 }] };
+      return { rows: [] };
+    });
+  }
+  const unlock = (t) => request(app).post('/abc-engine/_unlock')
+    .set('Cookie', proof + '; bdv_sess=example').send({ token: t });
+
+  test('charges price once and reveals; re-view free', async () => {
+    money(500);
+    const t = await token();
+    fetch.mockResolvedValueOnce(shardResponse());
+    const first = await unlock(t).expect(200);
+    expect(first.body).toMatchObject({ number: 'demo-number', dob: '2000-01-01', price: 60, charged: true });
+    const walletCalls = db.__client.query.mock.calls.filter(c => String(c[0]).includes('wallet_apply'));
+    expect(walletCalls).toHaveLength(1);
+    expect(walletCalls[0][1][1]).toBe(-60);
+    money(440, [{ '?column?': 1 }]);
+    fetch.mockResolvedValueOnce(shardResponse());
+    const again = await unlock(t).expect(200);
+    expect(again.body.charged).toBe(false);
+    expect(db.__client.query.mock.calls.filter(c => String(c[0]).includes('wallet_apply'))).toHaveLength(1);
+  });
+
+  test('insufficient balance: 402, no reveal, no charge', async () => {
+    money(10);
+    const t = await token();
+    fetch.mockResolvedValueOnce(shardResponse());
+    const res = await unlock(t).expect(402);
+    expect(res.body.number).toBeUndefined();
+    expect(db.__client.query.mock.calls.filter(c => String(c[0]).includes('wallet_apply'))).toHaveLength(0);
+  });
+
+  test('tampered token: 404, no charge', async () => {
+    money(500);
+    const t = await token();
+    fetch.mockResolvedValueOnce(shardResponse());
+    await unlock(t.slice(0, -1) + (t.endsWith('0') ? '1' : '0')).expect(404);
+    expect(db.withTransaction).not.toHaveBeenCalled();
+  });
 });

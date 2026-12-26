@@ -3,7 +3,7 @@
    Run: node --test engines/birth-final/tests/new-verify.test.js */
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
-const { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, pdfStructureDiag } = require('../new-verify');
+const { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, pdfStructureDiag, mergeMappedRecords } = require('../new-verify');
 
 describe('buildVerificationBody', () => {
   it('new-design fields, date normalized', () => {
@@ -337,5 +337,16 @@ describe('parent nationality defaults', () => {
     assert.strictEqual(result.motherNationalityBn, 'ভারতীয়');
     assert.strictEqual(result.motherNationalityEn, undefined);
     assert.deepStrictEqual(result.defaultedNationalities, ['father']);
+  });
+});
+
+describe('mergeMappedRecords + address labels', () => {
+  it('fills place/address from second OCR pass, keeps first', () => {
+    const a = mapReportText("Father's Name Father En পিতা", {});
+    const b = mapReportText('Place Birth Dhaka, Bangladesh ঢাকা, বাংলাদেশ\nস্থায়ী ঠিকানা ঠিকানা বাংলা Permanent Address Address En', {});
+    const m = mergeMappedRecords(a, b);
+    assert.strictEqual(m.fatherNameEn, 'Father En');
+    assert.ok(m.placeOfBirthEn.includes('Dhaka'));
+    assert.ok(m.permanentAddressEn.includes('Address En'));
   });
 });

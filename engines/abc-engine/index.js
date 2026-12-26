@@ -1,6 +1,6 @@
 'use strict';
 
-const { createHmac } = require('node:crypto');
+const { createHmac, timingSafeEqual } = require('node:crypto');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { promisify } = require('node:util');
@@ -10,7 +10,16 @@ const unzip = promisify(gunzip);
 const shardPath = /^\/data\/shards\/[a-f0-9]{12}\.json\.gz$/;
 const maxShardBytes = 64 * 1024 * 1024;
 
-async function redactShard(body) {
+function unlockToken(secret, shard, index, row) {
+  const sig = createHmac('sha256', secret)
+    .update(['unlock.v1', shard, index, row[0], row[6], row[1]].join('\n')).digest('hex');
+  return 'v1.' + shard + '.' + index + '.' + sig;
+}
+function parseUnlockToken(token) {
+  const m = String(token || '').match(/^v1\.([a-f0-9]{12})\.(\d{1,7})\.([a-f0-9]{64})$/);
+  return m ? { shard: m[1], index: Number(m[2]), sig: m[3] } : null;
+}
+async function readShard(body) {
   const chunks = [];
   let size = 0;
   for await (const chunk of body) {
@@ -21,21 +30,50 @@ async function redactShard(body) {
   const raw = Buffer.concat(chunks, size);
   const json = raw[0] === 0x1f && raw[1] === 0x8b
     ? await unzip(raw, { maxOutputLength: maxShardBytes }) : raw;
-  const { r, div, dist, upz } = JSON.parse(json.toString('utf8'));
-  if (!Array.isArray(r)) throw new Error('Invalid shard');
+  const parsed = JSON.parse(json.toString('utf8'));
+  if (!Array.isArray(parsed.r)) throw new Error('Invalid shard');
+  return parsed;
+}
+async function redactShard(body, shard, secret) {
+  const { r, div, dist, upz } = await readShard(body);
   return {
     div: String(div ?? ''), dist: String(dist ?? ''), upz: String(upz ?? ''),
-    r: r.map(row => {
+    r: r.map((row, index) => {
       if (!Array.isArray(row) || row.length < 14 ||
           row.slice(1, 14).some(value => value !== null && typeof value === 'object')) {
         throw new Error('Invalid shard row');
       }
       const safe = row.slice(0, 14);
+      // Opaque HMAC token only — number/DOB never reach the browser
+      // until the paid unlock endpoint verifies this token.
+      safe[14] = unlockToken(secret, shard, index, row);
       safe[0] = '';
       safe[6] = '';
       return safe;
     }),
   };
+}
+// Fetch one record server-side for a paid unlock. Token binds shard,
+// row index and the protected values; any tamper fails verification.
+async function fetchUnlockRecord(config, session, token) {
+  const parsed = parseUnlockToken(token);
+  if (!parsed) return null;
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
+  let sess = session;
+  if (!sess) sess = (await exchange(config, signal)).value;
+  const target = new URL(config.origin + '/data/shards/' + parsed.shard + '.json.gz');
+  const upstream = await fetch(target, { signal, redirect: 'manual',
+    headers: { Accept: '*/*', Cookie: cookie + '=' + sess } });
+  if (!upstream.ok || !upstream.body) { await upstream.body?.cancel(); throw new Error('Shard fetch failed'); }
+  const { r } = await readShard(upstream.body);
+  const row = r[parsed.index];
+  if (!Array.isArray(row) || row.length < 14) return null;
+  const expect = unlockToken(config.secret, parsed.shard, parsed.index, row);
+  const a = Buffer.from(expect), b = Buffer.from(String(token));
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  return { number: String(row[0] ?? ''), dob: String(row[6] ?? ''),
+    recordKey: createHmac('sha256', config.secret).update('unlock-key\n' + row[0] + '\n' + row[6]).digest('hex') };
 }
 
 const prefix = '/abc-engine/';
@@ -103,7 +141,7 @@ function brandText(text, config, isHtml, isScript) {
   if (isScript) value = value.replace(/\b[A-Z]+_ENGINE_CONFIG\b/g, 'ABC_ENGINE_CONFIG');
   if (isHtml) {
     value = value.replace(/<title[^>]*>[\s\S]*?<\/title>/i, '<title>ABC Engine</title>')
-      .replace(/<head\b[^>]*>/i, '$&<script src="/js/abc-session-guard.js?v=2"></script><link rel="stylesheet" href="/css/abc-engine.css?v=3">')
+      .replace(/<head\b[^>]*>/i, '$&<script src="/js/abc-session-guard.js?v=2"></script><script src="/js/abc-unlock.js?v=1"></script><link rel="stylesheet" href="/css/abc-engine.css?v=4">')
       .replace(/<body\b[^>]*>/i, '$&<nav class="abc-engine-return" aria-label="সাইট নেভিগেশন">' +
         '<a href="/dashboard.html"><span aria-hidden="true">←</span> ড্যাশবোর্ডে ফিরুন</a><span>নম্বর ও জন্মতারিখ গোপন রাখা হয়েছে</span></nav>')
       .replace(/<base\b[^>]*>/gi, '')
@@ -177,7 +215,7 @@ async function proxy(req, res, config, session, target) {
   if (shard) {
     if (req.method === 'HEAD') return res.status(200).type('json').end();
     if (upstream.status !== 200 || !upstream.body) throw new Error('Incomplete shard');
-    return res.json(await redactShard(upstream.body));
+    return res.json(await redactShard(upstream.body, target.pathname.split('/').pop().replace('.json.gz',''), config.secret));
   }
   const type = upstream.headers.get('content-type') || 'application/octet-stream';
   if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;.*)?$/i.test(type) || type.includes(target.hostname)) throw new Error('Invalid media type');
@@ -200,4 +238,4 @@ function setSession(res, session) {
   else res.clearCookie(cookie, cookieOptions);
 }
 
-module.exports = { configuration, targetFor, proxy, prefix, cookieOptions };
+module.exports = { configuration, targetFor, proxy, prefix, cookieOptions, unlockToken, parseUnlockToken, fetchUnlockRecord, redactShard };

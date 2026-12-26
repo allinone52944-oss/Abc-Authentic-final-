@@ -5,6 +5,7 @@ const db = require('../db');
 const { watchAccess } = require('./abcEngineAccess');
 const { serviceAcceptsNewWork } = require('./serviceAvailability');
 const { readEngineSession } = require('./abcEngineSession');
+const serviceCredits = require('./serviceCredits');
 
 function cookiesFrom(header) {
   const cookies = Object.create(null);
@@ -42,12 +43,13 @@ module.exports = async function abcEngineProxy(req, res) {
   const target = engine.targetFor(config, req.originalUrl);
   if (!target) return res.sendStatus(400);
   if (!['GET', 'HEAD'].includes(req.method) &&
+      !(target.pathname === '/_unlock' && req.method === 'POST') &&
       !(target.pathname === '/api/auth' && ['POST', 'DELETE'].includes(req.method))) {
     return res.sendStatus(405);
   }
   try {
     const { rows } = await db.query(
-      `SELECT s.id AS service_id, s.schedule
+      `SELECT s.id AS service_id, s.schedule, s.price, us.custom_price
          FROM users u
          JOIN refresh_tokens rt ON rt.user_id = u.id AND rt.token_hash = $3
          JOIN services s ON s.engine_id = 'abc-engine' AND s.type = 'automated'
@@ -60,6 +62,46 @@ module.exports = async function abcEngineProxy(req, res) {
     );
     if (rows.length !== 1 || !serviceAcceptsNewWork(rows[0])) {
       return res.status(403).json({ error: 'SERVICE_UNAVAILABLE' });
+    }
+    if (target.pathname === '/_unlock') {
+      const price = rows[0].custom_price != null ? Number(rows[0].custom_price) : Number(rows[0].price) || 0;
+      if (req.method === 'GET') return res.json({ price });
+      if (req.method !== 'POST') return res.sendStatus(405);
+      const cookies2 = cookiesFrom(req.get('Cookie'));
+      const sess = /^[\x21-\x7e]{1,4096}$/.test(cookies2.bdv_sess || '') && !/[,;\\"]/.test(cookies2.bdv_sess)
+        ? cookies2.bdv_sess : null;
+      let record;
+      try { record = await engine.fetchUnlockRecord(config, sess, req.body?.token); }
+      catch { return res.status(502).json({ error: 'ENGINE_CONNECTION_FAILED', message: 'তথ্য আনা যায়নি — আবার চেষ্টা করুন। টাকা কাটেনি।' }); }
+      if (!record || !record.number) {
+        return res.status(404).json({ error: 'RECORD_NOT_FOUND', message: 'রেকর্ডটি পাওয়া যায়নি। টাকা কাটেনি।' });
+      }
+      if (!(price > 0)) return res.json({ ...record, recordKey: undefined, price: 0, charged: false });
+      const ref = 'abc-unlock-' + user.id + '-' + record.recordKey.slice(0, 32);
+      let charged = false;
+      try {
+        await db.withTransaction(async (client) => {
+          const dup = await client.query(
+            'SELECT 1 FROM transactions WHERE user_id = $1 AND trxid IN ($2, $3) AND status = \'approved\' LIMIT 1',
+            [user.id, ref, ref + ':svc']);
+          if (dup.rows.length) return; // already unlocked: free re-view
+          try {
+            await serviceCredits.payForService(client, { userId: user.id, serviceId: rows[0].service_id, amount: price, ref });
+            charged = true;
+          } catch (e) {
+            if (/DUPLICATE_TRANSACTION/.test(e.message)) return;
+            throw e;
+          }
+        });
+      } catch (e) {
+        if (/INSUFFICIENT_BALANCE/.test(e.message)) {
+          return res.status(402).json({ error: 'INSUFFICIENT_BALANCE', price,
+            message: 'পর্যাপ্ত ব্যালেন্স নেই। আনলক করতে ৳' + price + ' প্রয়োজন।' });
+        }
+        return res.status(500).json({ error: 'CHARGE_FAILED', message: 'চার্জ যাচাইয়ে সমস্যা হয়েছে — আবার চেষ্টা করুন।' });
+      }
+      const { recordKey, ...safe } = record;
+      return res.json({ ...safe, price, charged });
     }
     if (target.pathname === '/_access') {
       if (req.method !== 'GET') return res.sendStatus(405);

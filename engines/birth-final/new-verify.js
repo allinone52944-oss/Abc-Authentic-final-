@@ -71,8 +71,8 @@ const OCR_LABEL_PATTERNS = [
   ['motherNationality', /mother['’]?s?\s*nationality|(?:মাতার|মায়ের|মায়ের)\s*জাতী(?:য়|য়)তা/i],
   ['fatherName', /father'?s?\s*name|পিতার\s*নাম/i],
   ['motherName', /mother'?s?\s*name|মাতার\s*নাম/i],
-  ['placeOfBirth', /place\s*of\s*birth|birth\s*place|birthplace|জন্ম\s*স্থান|জন্মস্থান/i],
-  ['permanentAddress', /permanent\s*addres+s?|স্থায়ী\s*ঠিকানা/i],
+  ['placeOfBirth', /place\s*(?:of\s*)?birth|birth\s*place|birthplace|জন্ম\s*স্থান|জন্মস্থান/i],
+  ['permanentAddress', /permanent\s*addres+s?|permenent\s*addres+s?|স্থা(?:য়|য়)ী\s*ঠিকানা/i],
   ['dateOfRegistration', /date\s*of\s*registration|registration\s*date|নিবন্ধনের\s*তারিখ/i],
   ['dateOfIssue', /date\s*of\s*issu\w*|issuance\s*date|issue\s*date|ইস্যুর\s*তারিখ|প্রদানের\s*তারিখ/i],
   ['registrationPlace', /registration\s*(?:place|office)|register\s*office|নিবন্ধনের\s*স্থান|নিবন্ধন\s*কার্যালয়/i],
@@ -638,4 +638,9 @@ async function fetchAltchaChallenge({ fetchImpl, base, ua, timeoutMs = 18000, lo
   return { ok: false, ...last };
 }
 
-module.exports = { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, extractPdfImage, readNativeReportImage, applyParentNationalityDefaults, encodePng, pdfStructureDiag };
+function mergeMappedRecords(a, b) {
+  const out = { ...(a || {}) };
+  for (const [k, v] of Object.entries(b || {})) if (v && !out[k]) out[k] = v;
+  return out;
+}
+module.exports = { mergeMappedRecords, fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, extractPdfImage, readNativeReportImage, applyParentNationalityDefaults, encodePng, pdfStructureDiag };
