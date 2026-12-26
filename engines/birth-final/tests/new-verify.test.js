@@ -227,6 +227,42 @@ describe('image-only report OCR chain (live 2026-12-26 textLen=0)', () => {
     assert.strictEqual(d.office2, 'Office En');
     assert.ok(!JSON.stringify(d).includes('Retrieved'));
   });
+  it('keeps both nationalities and a final data row joined to the footer', () => {
+    const d = mapReportText([
+      "Father’s Nationality বাংলাদেশি Bangladeshi",
+      "Mother's Nationality ভারতীয় Indian",
+      "Registration Place অফিস Office © N.B.: This record is retrieved from the database.",
+    ].join('\n'), {});
+    assert.strictEqual(d.fatherNationalityBn, 'বাংলাদেশি');
+    assert.strictEqual(d.fatherNationalityEn, 'Bangladeshi');
+    assert.strictEqual(d.motherNationalityBn, 'ভারতীয়');
+    assert.strictEqual(d.motherNationalityEn, 'Indian');
+    assert.strictEqual(d.office1, 'অফিস');
+    assert.strictEqual(d.office2, 'Office');
+  });
+  it('reads grouped header values without filling blank nationality rows', () => {
+    const d = mapReportText([
+      'REGISTRATION DATE REGISTRATION OFFICE ISSUANCE DATE',
+      '24/12/2026 EXAMPLE UNION PARISHAD 25/12/2026',
+      'DATE OF BIRTH BIRTH REGISTRATION NUMBER GENDER',
+      '02/10/2022 20001112223334445 Male',
+      'শিরোনাম বাংলা ENGLISH',
+      'নিবন্ধিত ব্যক্তির নাম নমুনা শিশু SAMPLE CHILD',
+      'মাতার নাম নমুনা মাতা SAMPLE MOTHER',
+      'মাতার জাতীয়তা',
+      'পিতার নাম নমুনা পিতা SAMPLE FATHER',
+      'পিতার জাতীয়তা',
+    ].join('\n'), { brn: '20001112223334445', dob: '02/10/2022' });
+    assert.strictEqual(d.registrationDate, '24/12/2026');
+    assert.strictEqual(d.office1, 'EXAMPLE UNION PARISHAD');
+    assert.strictEqual(d.issuanceDate, '25/12/2026');
+    assert.strictEqual(d.sex, 'Male');
+    assert.strictEqual(d.nameEn, 'SAMPLE CHILD');
+    assert.strictEqual(d.motherNameEn, 'SAMPLE MOTHER');
+    assert.strictEqual(d.fatherNameEn, 'SAMPLE FATHER');
+    assert.strictEqual(d.motherNationalityEn, undefined);
+    assert.strictEqual(d.fatherNationalityBn, undefined);
+  });
   it('OCR smoke on synthetic image (OCR_SMOKE=1 only, traineddata download)', async (t) => {
     if (!process.env.OCR_SMOKE) { t.skip('set OCR_SMOKE=1'); return; }
     const { encodePng } = require('../new-verify');

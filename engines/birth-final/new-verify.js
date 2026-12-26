@@ -67,6 +67,8 @@ const BN_RE = /[ঀ-৿]/;
    value by script, drop header/footer lines anywhere, and accept
    OCR-bent labels (missing apostrophe, "Gender", label mid-line). */
 const OCR_LABEL_PATTERNS = [
+  ['fatherNationality', /father['’]?s?\s*nationality|(?:পিতার|বাবার)\s*জাতী(?:য়|য়)তা/i],
+  ['motherNationality', /mother['’]?s?\s*nationality|(?:মাতার|মায়ের|মায়ের)\s*জাতী(?:য়|য়)তা/i],
   ['fatherName', /father'?s?\s*name|পিতার\s*নাম/i],
   ['motherName', /mother'?s?\s*name|মাতার\s*নাম/i],
   ['placeOfBirth', /place\s*of\s*birth|জন্মস্থান/i],
@@ -74,8 +76,9 @@ const OCR_LABEL_PATTERNS = [
   ['dateOfRegistration', /date\s*of\s*registration|নিবন্ধনের\s*তারিখ/i],
   ['registrationPlace', /registration\s*place|নিবন্ধনের\s*স্থান/i],
   ['sex', /\bsex\b|\bgender\b|লিঙ্গ/i],
-  ['name', /\bname\b|নাম/i],
+  ['name', /registered\s+person(?:['’]s)?\s+name|নিবন্ধিত\s*ব্যক্তির\s*নাম|\bname\b|নাম/i],
 ];
+const REPORT_FOOTER_RE = /[©@]?\s*\bN\.?\s*B\.?\s*:|this record is retriev(?:ed|d)|birth and death registration database/i;
 const REPORT_NOISE_RE = /information\s*\(|this record is retrieved|birth and death registration database|government of|office of the registrar|local government division|birth verification report|^\s*[©@]?\s*nb\b/i;
 function splitScript(value) {
   const v = String(value || '').replace(/[|©]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -84,6 +87,35 @@ function splitScript(value) {
     .replace(/^[\s:：,-]+|[\s:：,-]+$/g, '').trim();
   return { en: /[A-Za-z0-9]/.test(en) ? en : '', bn };
 }
+// The report puts the registration and identity headings above their
+// values. Consume these grouped rows before scanning the bilingual table.
+function mapReportHeader(lines, data) {
+  const date = String.raw`(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})`;
+  const registrationValues = new RegExp(`^\\W*(${date})\\s*[| ]*([A-Za-z][A-Za-z .,'’()&-]*?)(?:[| ]+(${date}))?\\s*[| ]*$`);
+  const identityValues = new RegExp(`^\\W*(${date})\\s*[| ]*(\\d{17})\\s*[| ]*(female|male|other)?\\s*[| ]*$`, 'i');
+  return lines.filter((line, index) => {
+    if (/registration\s+date.*registration\s+office/i.test(line)) {
+      const found = lines[index + 1]?.match(registrationValues);
+      if (found) {
+        data.registrationDate = found[1];
+        data.office1 = found[2].trim();
+        if (found[3]) data.issuanceDate = found[3];
+        lines[index + 1] = '';
+      }
+      return false;
+    }
+    if (/date\s+of\s+birth.*birth\s+registration\s+number/i.test(line)) {
+      const found = lines[index + 1]?.match(identityValues);
+      if (found) {
+        if (found[3]) data.sex = found[3][0].toUpperCase() + found[3].slice(1).toLowerCase();
+        lines[index + 1] = '';
+      }
+      return false;
+    }
+    return line && !/^শিরোনাম\s*[| ]*বাংলা\s*[| ]*english\s*[| ]*$/i.test(line);
+  });
+}
+
 function mapReportText(text, entry) {
   const data = {
     brn: entry.brn || '',
@@ -91,12 +123,12 @@ function mapReportText(text, entry) {
     nameEn: entry.nameEn || '',
     recordType: 'birth',
   };
-  const rawLines = String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const rawLines = String(text || '').split(/\r?\n/).map(line => line.split(REPORT_FOOTER_RE, 1)[0].trim()).filter(Boolean)
     .filter(l => !REPORT_NOISE_RE.test(l));
   /* Expand each line into {key,value} segments: a label may sit
      mid-line and several rows may share one OCR line. */
   const segments = [];
-  for (const line of rawLines) {
+  for (const line of mapReportHeader(rawLines, data)) {
     let rest = line;
     let found = true;
     while (found && rest) {
@@ -145,6 +177,10 @@ function mapReportText(text, entry) {
       else if (/other|অন্যান্য/i.test(s)) data.sex = 'Other';
     }
     else if (key === 'fatherName') { if (en) data.fatherNameEn = en; if (bn) data.fatherNameBn = bn; }
+    else if (key === 'fatherNationality' || key === 'motherNationality') {
+      if (en) data[key + 'En'] = en;
+      if (bn) data[key + 'Bn'] = bn;
+    }
     else if (key === 'motherName') { if (en) data.motherNameEn = en; if (bn) data.motherNameBn = bn; }
     else if (key === 'placeOfBirth') { if (en) data.placeOfBirthEn = en; if (bn) data.placeOfBirthBn = bn; }
     else if (key === 'permanentAddress') { if (en) data.permanentAddressEn = en; if (bn) data.permanentAddressBn = bn; }
