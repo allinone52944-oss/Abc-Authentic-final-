@@ -244,8 +244,8 @@ describe('paid unlock', () => {
       return { rows: [] };
     });
   }
-  const unlock = (t) => request(app).post('/abc-engine/_unlock')
-    .set('Cookie', proof + '; bdv_sess=example').send({ token: t });
+  const unlock = (t, expectedPrice = 60) => request(app).post('/abc-engine/_unlock')
+    .set('Cookie', proof + '; bdv_sess=example').send({ token: t, expectedPrice });
 
   test('charges price once and reveals; re-view free', async () => {
     money(500);
@@ -261,6 +261,15 @@ describe('paid unlock', () => {
     const again = await unlock(t).expect(200);
     expect(again.body.charged).toBe(false);
     expect(db.__client.query.mock.calls.filter(c => String(c[0]).includes('wallet_apply'))).toHaveLength(1);
+  });
+
+  test('rejects a missing or stale quote before looking up data or charging', async () => {
+    money(500);
+    await unlock('fixture', null).expect(400);
+    const changed = await unlock('fixture', 59).expect(409);
+    expect(changed.body).toMatchObject({ error: 'PRICE_CHANGED', price: 60 });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(db.withTransaction).not.toHaveBeenCalled();
   });
 
   test('insufficient balance: 402, no reveal, no charge', async () => {

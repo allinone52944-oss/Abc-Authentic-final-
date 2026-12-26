@@ -50,15 +50,23 @@
   async function unlock(card, btn) {
     const row = rowForCard(card);
     if (!row) { modal('<p class="abc-unlock-msg">রেকর্ডটি মেলানো যায়নি — আবার search করে চেষ্টা করুন।</p><button class="abc-unlock-btn ghost" data-x="close">ঠিক আছে</button>'); return; }
-    let price = null;
-    try { price = (await (await origFetch('/abc-engine/_unlock', { cache: 'no-store' })).json()).price; } catch (_) {}
+    let price;
+    try {
+      const quote = await origFetch('/abc-engine/_unlock', { cache: 'no-store' });
+      if (!quote.ok) throw new Error('Quote unavailable');
+      price = (await quote.json()).price;
+      if (!Number.isFinite(price) || price < 0) throw new Error('Invalid price');
+    } catch {
+      modal('<p class="abc-unlock-msg" role="alert">চার্জ জানা যায়নি। আবার চেষ্টা করুন।</p><button class="abc-unlock-btn ghost" data-x="close">ঠিক আছে</button>');
+      return;
+    }
     const o = modal(
       '<div class="abc-unlock-lock" aria-hidden="true">🔒</div>' +
       '<h3>নম্বর ও জন্মতারিখ আনলক</h3>' +
       '<p class="abc-unlock-msg">' + esc(row[1]) + '</p>' +
       (price > 0 ? '<p class="abc-unlock-price">সেবা চার্জ: ৳' + esc(price) + '<span>একবার কাটবে — একই রেকর্ড আবার দেখতে টাকা লাগবে না</span></p>' : '') +
       '<div class="abc-unlock-actions"><button class="abc-unlock-btn ghost" data-x="cancel">বাতিল</button>' +
-      '<button class="abc-unlock-btn" data-x="go">আনলক করুন</button></div>');
+      '<button class="abc-unlock-btn" data-x="go">' + (price > 0 ? '৳' + esc(price) + ' নিশ্চিত করুন' : 'আনলক করুন') + '</button></div>');
     o.querySelector('[data-x="cancel"]').addEventListener('click', () => closeModal(o));
     o.querySelector('[data-x="go"]').addEventListener('click', async ev => {
       const go = ev.currentTarget;
@@ -72,7 +80,7 @@
           r = await origFetch('/abc-engine/_unlock', {
             method: 'POST', cache: 'no-store', signal: ctl.signal,
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: row[14] }),
+            body: JSON.stringify({ token: row[14], expectedPrice: price }),
           });
         } finally { clearTimeout(timer); }
         diagStage('response', r.status);

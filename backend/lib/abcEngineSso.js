@@ -68,6 +68,12 @@ module.exports = async function abcEngineProxy(req, res) {
       const price = rows[0].custom_price != null ? Number(rows[0].custom_price) : Number(rows[0].price) || 0;
       if (req.method === 'GET') return res.json({ price });
       if (req.method !== 'POST') return res.sendStatus(405);
+      if (!Number.isFinite(req.body?.expectedPrice) || req.body.expectedPrice < 0) {
+        return res.status(400).json({ error: 'PRICE_CONFIRMATION_REQUIRED', message: 'মূল্য দেখে আবার নিশ্চিত করুন। টাকা কাটেনি।' });
+      }
+      if (req.body.expectedPrice !== price) {
+        return res.status(409).json({ error: 'PRICE_CHANGED', price, message: 'দাম বদলেছে। নতুন মূল্য দেখে আবার নিশ্চিত করুন। টাকা কাটেনি।' });
+      }
       const cookies2 = cookiesFrom(req.get('Cookie'));
       const sess = /^[\x21-\x7e]{1,4096}$/.test(cookies2.bdv_sess || '') && !/[,;\\"]/.test(cookies2.bdv_sess)
         ? cookies2.bdv_sess : null;
