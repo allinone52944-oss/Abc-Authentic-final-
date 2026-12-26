@@ -2,6 +2,7 @@
 
 const engine = require('../../engines/abc-engine');
 const db = require('../db');
+const { watchAccess } = require('./abcEngineAccess');
 const { serviceAcceptsNewWork } = require('./serviceAvailability');
 const { readEngineSession } = require('./abcEngineSession');
 
@@ -46,7 +47,7 @@ module.exports = async function abcEngineProxy(req, res) {
   }
   try {
     const { rows } = await db.query(
-      `SELECT s.schedule
+      `SELECT s.id AS service_id, s.schedule
          FROM users u
          JOIN refresh_tokens rt ON rt.user_id = u.id AND rt.token_hash = $3
          JOIN services s ON s.engine_id = 'abc-engine' AND s.type = 'automated'
@@ -59,6 +60,11 @@ module.exports = async function abcEngineProxy(req, res) {
     );
     if (rows.length !== 1 || !serviceAcceptsNewWork(rows[0])) {
       return res.status(403).json({ error: 'SERVICE_UNAVAILABLE' });
+    }
+    if (target.pathname === '/_access') {
+      if (req.method !== 'GET') return res.sendStatus(405);
+      if (req.get('Accept') !== 'text/event-stream') return res.status(204).end();
+      return watchAccess(res, user.id, rows[0].service_id);
     }
   } catch {
     return res.status(503).json({ error: 'ENGINE_UNAVAILABLE' });

@@ -144,3 +144,52 @@ test('keeps redirects local and discards private provider failures', async () =>
   fetch.mockRejectedValueOnce(new Error(host + secret));
   await get().expect(502, { error: 'ENGINE_CONNECTION_FAILED' });
 });
+
+test('access checks never proxy or start paid work and reject a revoked grant', async () => {
+  await get('_access', '').expect(401);
+  await get('_access').expect(204);
+  db.query.mockResolvedValueOnce({ rows: [] });
+  await get('_access').set('Accept', 'text/event-stream').expect(403);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('revocation reaches both open streams, scoped to the correct account and service', async () => {
+  const { revokeAccess } = require('../../lib/abcEngineAccess');
+  db.query.mockResolvedValue({ rows: [{ schedule: {}, service_id: 'test-service' }] });
+  const server = app.listen(0, '127.0.0.1');
+  const http = require('node:http');
+  const sockets = [];
+  try {
+    await require('node:events').once(server, 'listening');
+    const open = () => new Promise((resolve, reject) => {
+      const req = http.get({
+        host: '127.0.0.1', port: server.address().port, path: '/abc-engine/_access',
+        headers: { Cookie: proof, Accept: 'text/event-stream' },
+      }, res => {
+        let data = '';
+        res.on('data', chunk => {
+          data += chunk;
+          if (data.includes('event: allowed')) resolve({ res, data: () => data });
+        });
+        res.on('end', () => reject(new Error('unexpected early close')));
+      });
+      sockets.push(req);
+      req.on('error', reject);
+    });
+    const tabs = await Promise.all([open(), open()]);
+    const closed = tabs.map(tab => require('node:events').once(tab.res, 'end'));
+    revokeAccess('another-account', 'test-service');
+    revokeAccess(account, 'different-service');
+    revokeAccess(account, 'test-service');
+    await Promise.all(closed);
+    for (const tab of tabs) {
+      expect(tab.res.headers['content-type']).toContain('text/event-stream');
+      expect(tab.data()).toContain('event: revoked');
+      expect(tab.data()).not.toContain(account);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    sockets.forEach(req => req.destroy());
+    server.close();
+  }
+});

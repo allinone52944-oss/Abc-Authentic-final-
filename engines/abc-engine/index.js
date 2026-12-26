@@ -69,7 +69,7 @@ function brandText(text, config, isHtml, isScript) {
   if (isScript) value = value.replace(/\b[A-Z]+_ENGINE_CONFIG\b/g, 'ABC_ENGINE_CONFIG');
   if (isHtml) {
     value = value.replace(/<title[^>]*>[\s\S]*?<\/title>/i, '<title>ABC Engine</title>')
-      .replace(/<head\b[^>]*>/i, '$&<script src="/js/abc-session-guard.js?v=1"></script>')
+      .replace(/<head\b[^>]*>/i, '$&<script src="/js/abc-session-guard.js?v=2"></script>')
       .replace(/<base\b[^>]*>/gi, '')
       .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi, '');
   }

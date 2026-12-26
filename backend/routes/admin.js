@@ -261,6 +261,7 @@ router.put('/users/:id', async (req, res) => {
                          access_enabled = COALESCE($4::boolean, user_services.access_enabled)`,
           [id, serviceId, cp, typeof ov.access_enabled === 'boolean' ? ov.access_enabled : null]
         );
+        if (ov.access_enabled === false) revokeAccess(id, serviceId);
       }
       changes.service_overrides = Object.keys(req.body.service_overrides).length;
     }
@@ -345,6 +346,8 @@ router.get('/users/:id/service-overrides', async (req, res) => {
   }
 });
 
+const { revokeAccess } = require('../lib/abcEngineAccess');
+
 // PUT /api/admin/users/:id/service-access { service_id, enabled }
 router.put('/users/:id/service-access', async (req, res) => {
   try {
@@ -357,6 +360,7 @@ router.put('/users/:id/service-access', async (req, res) => {
        DO UPDATE SET access_enabled = EXCLUDED.access_enabled`,
       [req.params.id, service_id, enabled !== false]
     );
+    if (enabled === false) revokeAccess(req.params.id, service_id);
     await logActivity(req.user.id, 'user.service_access', { user_id: req.params.id, service_id, enabled });
     res.json({ ok: true });
   } catch (e) {

@@ -44,3 +44,25 @@ test('anonymous users go to login and transient errors offer a retry', async () 
   expect(page.refreshAccess).not.toHaveBeenCalled();
   expect((await launch(true, false)).retry.hidden).toBe(false);
 });
+
+test('engine guard hides content until authorized and clears it on service revocation', () => {
+  const listeners = {};
+  const documentElement = { style: {}, replaceChildren: jest.fn() };
+  const location = { replace: jest.fn() };
+  class EventSource {
+    addEventListener(type, callback) { listeners[type] = callback; }
+    close() {}
+  }
+  vm.runInNewContext(script('abc-session-guard'), {
+    window: { addEventListener() {} }, document: { documentElement, addEventListener() {} },
+    EventSource, location, localStorage: { getItem: () => 'signed-in' },
+    setTimeout: jest.fn(), clearTimeout: jest.fn(),
+  });
+  expect(documentElement.style.visibility).toBe('hidden');
+  listeners.allowed();
+  expect(documentElement.style.visibility).toBe('');
+  listeners.revoked();
+  expect(documentElement.style.visibility).toBe('hidden');
+  expect(documentElement.replaceChildren).toHaveBeenCalled();
+  expect(location.replace).toHaveBeenCalledWith('/dashboard.html');
+});
