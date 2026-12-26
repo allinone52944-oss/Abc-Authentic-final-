@@ -36,8 +36,13 @@
     o.className = 'abc-unlock-overlay';
     o.innerHTML = '<div class="abc-unlock-card" role="dialog" aria-modal="true">' + html + '</div>';
     document.body.appendChild(o);
-    o.addEventListener('click', e => { if (e.target === o) o.remove(); });
+    o.addEventListener('click', e => { if (e.target === o) closeModal(o); });
     return o;
+  }
+  function closeModal(o) {
+    if (!o || o.classList.contains?.('abc-closing')) return;
+    o.classList.add('abc-closing');
+    setTimeout(() => o.remove(), 190);
   }
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   async function unlock(card, btn) {
@@ -52,7 +57,7 @@
       (price > 0 ? '<p class="abc-unlock-price">সেবা চার্জ: ৳' + esc(price) + '<span>একবার কাটবে — একই রেকর্ড আবার দেখতে টাকা লাগবে না</span></p>' : '') +
       '<div class="abc-unlock-actions"><button class="abc-unlock-btn ghost" data-x="cancel">বাতিল</button>' +
       '<button class="abc-unlock-btn" data-x="go">আনলক করুন</button></div>');
-    o.querySelector('[data-x="cancel"]').onclick = () => o.remove();
+    o.querySelector('[data-x="cancel"]').onclick = () => closeModal(o);
     o.querySelector('[data-x="go"]').onclick = async ev => {
       const go = ev.currentTarget;
       go.disabled = true; go.textContent = 'আনলক হচ্ছে…';
@@ -64,7 +69,7 @@
         });
         const d = await r.json().catch(() => null);
         if (!r.ok || !d?.number) throw new Error(d?.message || 'আনলক হয়নি — আবার চেষ্টা করুন।');
-        o.remove();
+        closeModal(o);
         reveal(card, d);
         btn.textContent = '✓ আনলক হয়েছে';
         btn.disabled = true;
@@ -85,6 +90,7 @@
     const put = (el, v) => { if (el && v) el.textContent = el.textContent.replace(/[•*—–-]{1,}.*$/, '').trim() ? el.textContent.replace(/[•*—–-]{1,}.*$/, v) : v; };
     put(masked[0], d.number);
     put(masked[1], dob);
+    masked.slice(0, 2).forEach(el => el.classList.add('abc-reveal'));
     card.classList.add('abc-unlocked');
   }
   // The upstream app only renders its own আনলক button when the row
@@ -111,8 +117,13 @@
       btn.textContent = '🔓 আনলক';
       btn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); unlock(card, btn); });
       fam.parentElement.insertBefore(btn, fam);
+      if (!card.classList.contains?.('abc-card-in')) {
+        card.style?.setProperty?.('--abc-i', String(inject.count++ % 8));
+        card.classList.add('abc-card-in');
+      }
     }
   }
+  inject.count = 0;
   let queued = false;
   const schedule = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; inject(); }, 150); } };
   if (document.body) new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });

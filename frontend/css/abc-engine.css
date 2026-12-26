@@ -83,3 +83,28 @@ body:has(.abc-engine-return) input[placeholder="আইডি / নিবন্�
 .abc-unlock-injected:hover:not(:disabled){transform:translateY(-1px)}
 .abc-unlock-injected:disabled{opacity:.75;cursor:default}
 @media (prefers-reduced-motion:reduce){.abc-unlock-injected{transition:none}}
+
+/* Premium motion design */
+.abc-card-in{animation:abc-card-in .45s cubic-bezier(.2,.8,.25,1) both;animation-delay:calc(var(--abc-i,0)*60ms)}
+@keyframes abc-card-in{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
+.abc-unlock-injected{position:relative;overflow:hidden}
+.abc-unlock-injected::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.35) 50%,transparent 70%);transform:translateX(-120%);transition:transform .6s ease;pointer-events:none}
+.abc-unlock-injected:hover:not(:disabled)::after{transform:translateX(120%)}
+.abc-unlock-injected:active:not(:disabled){transform:scale(.98)}
+.abc-unlock-overlay{animation:abc-fade .25s ease both}
+.abc-unlock-card{animation:abc-pop .32s cubic-bezier(.2,.9,.25,1.15) both}
+.abc-unlock-lock{display:inline-block;animation:abc-lock 1.6s ease-in-out infinite}
+@keyframes abc-lock{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-3px) rotate(-4deg)}}
+.abc-unlock-overlay.abc-closing{animation:abc-fade-out .18s ease both}
+.abc-unlock-overlay.abc-closing .abc-unlock-card{animation:abc-pop-out .18s ease both}
+@keyframes abc-fade-out{to{opacity:0}}
+@keyframes abc-pop-out{to{opacity:0;transform:translateY(8px) scale(.97)}}
+.abc-reveal{animation:abc-reveal .5s cubic-bezier(.2,.8,.25,1) both}
+@keyframes abc-reveal{from{opacity:0;transform:translateY(6px);filter:blur(3px)}to{opacity:1;transform:none;filter:none}}
+.abc-unlocked{animation:abc-glow 1.2s ease both}
+@keyframes abc-glow{0%{box-shadow:0 0 0 0 rgba(25,181,124,.55)}100%{box-shadow:0 0 0 14px rgba(25,181,124,0)}}
+@media (prefers-reduced-motion:reduce){
+  .abc-card-in,.abc-unlock-overlay,.abc-unlock-card,.abc-unlock-lock,.abc-reveal,.abc-unlocked{animation:none!important}
+  .abc-unlock-injected::after{display:none}
+  .abc-unlock-injected{transition:none}
+}

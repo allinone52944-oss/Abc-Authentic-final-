@@ -119,3 +119,13 @@ test('unlock button is injected into redacted cards that only have the family bu
   intervalCb(); // re-scan must not duplicate
   expect(card.all().filter(e => e.className.includes('abc-unlock-injected'))).toHaveLength(1);
 });
+
+test('premium motion design ships with reduced-motion guard', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../../../frontend/css/abc-engine.css'), 'utf8');
+  for (const k of ['abc-card-in', 'abc-reveal', 'abc-glow', 'abc-pop-out']) {
+    expect(css).toContain('@keyframes ' + k);
+  }
+  expect(css).toMatch(/prefers-reduced-motion:reduce\)\{[^}]*\.abc-card-in[^}]*animation:none/);
+  expect(script('abc-unlock')).toContain('abc-card-in');
+  expect(script('abc-unlock')).toContain('abc-closing');
+});
