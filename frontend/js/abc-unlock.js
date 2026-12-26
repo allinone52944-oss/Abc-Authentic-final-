@@ -9,7 +9,7 @@
     const res = await origFetch(...args);
     try {
       const url = String(args[0]?.url || args[0] || '');
-      if (/\/abc-engine\/data\/shards\/[a-f0-9]{12}\.json\.gz/.test(url)) {
+      if (/\/data\/shards\/[^/?#]+\.json(\.gz)?/.test(url)) {
         const data = await res.clone().json();
         if (Array.isArray(data.r)) rows.push(...data.r.filter(r => r && r[14]));
       }
@@ -76,13 +76,49 @@
     };
   }
   function reveal(card, d) {
+    // Upstream masks redacted fields as •••, ***, or a bare — dash.
     const masked = [...card.querySelectorAll('*')].filter(el =>
-      el.children.length === 0 && /[•*]{3,}/.test(el.textContent));
+      el.children.length === 0 &&
+      (/[•*]{3,}/.test(el.textContent) || /^\s*[—–-]{1,3}\s*$/.test(el.textContent) ||
+       /(নম্বর|জন্মতারিখ)\s*[:：]?\s*[•*—–-]{1,}/.test(el.textContent)));
     const dob = String(d.dob || '').replace(/^(\d{4})-(\d{2})-(\d{2}).*/, '$3/$2/$1');
-    if (masked[0]) masked[0].textContent = d.number;
-    if (masked[1] && dob) masked[1].textContent = dob;
+    const put = (el, v) => { if (el && v) el.textContent = el.textContent.replace(/[•*—–-]{1,}.*$/, '').trim() ? el.textContent.replace(/[•*—–-]{1,}.*$/, v) : v; };
+    put(masked[0], d.number);
+    put(masked[1], dob);
     card.classList.add('abc-unlocked');
   }
+  // The upstream app only renders its own আনলক button when the row
+  // still carries a number; redacted rows get masked fields and just
+  // the family button. So we inject our own unlock button per card.
+  const MASK = /[•*]{3,}|(নম্বর|জন্মতারিখ)\s*[:：]?\s*[—–-]/;
+  function cardOf(el) {
+    let card = el;
+    for (let i = 0; i < 8 && card.parentElement; i++) {
+      card = card.parentElement;
+      if (MASK.test(card.textContent) && card.textContent.length < 2000) return card;
+    }
+    return null;
+  }
+  function inject() {
+    for (const fam of document.querySelectorAll('button, a')) {
+      if (!/পরিবার/.test(fam.textContent)) continue;
+      const card = cardOf(fam);
+      if (!card || card.querySelector('.abc-unlock-injected')) continue;
+      if ([...card.querySelectorAll('button, a')].some(b => /আনলক|unlock/i.test(b.textContent))) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'abc-unlock-injected';
+      btn.textContent = '🔓 আনলক';
+      btn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); unlock(card, btn); });
+      fam.parentElement.insertBefore(btn, fam);
+    }
+  }
+  let queued = false;
+  const schedule = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; inject(); }, 150); } };
+  if (document.body) new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+  else document.addEventListener('DOMContentLoaded', () => { inject(); new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true }); });
+  setInterval(inject, 2000);
+  inject();
   document.addEventListener('click', e => {
     const btn = e.target.closest('button, a');
     if (!btn || !/আনলক|unlock/i.test(btn.textContent)) return;
