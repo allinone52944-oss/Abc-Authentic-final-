@@ -6,6 +6,7 @@ const { watchAccess } = require('./abcEngineAccess');
 const { serviceAcceptsNewWork } = require('./serviceAvailability');
 const { readEngineSession } = require('./abcEngineSession');
 const serviceCredits = require('./serviceCredits');
+const { notifySuccess } = require('./telegramNotify');
 
 function cookiesFrom(header) {
   const cookies = Object.create(null);
@@ -50,7 +51,7 @@ module.exports = async function abcEngineProxy(req, res) {
   }
   try {
     const { rows } = await db.query(
-      `SELECT s.id AS service_id, s.schedule, s.price, us.custom_price
+      `SELECT s.id AS service_id, s.schedule, s.price, us.custom_price, u.name AS user_name
          FROM users u
          JOIN refresh_tokens rt ON rt.user_id = u.id AND rt.token_hash = $3
          JOIN services s ON s.engine_id = 'abc-engine' AND s.type = 'automated'
@@ -109,7 +110,16 @@ module.exports = async function abcEngineProxy(req, res) {
       }
       const { recordKey, ...safe } = record;
       console.log('[abc-unlock] outcome=ok status=200 charged=' + charged + ' price=' + price);
-      return res.json({ ...safe, price, charged });
+      res.json({ ...safe, price, charged });
+      if (charged) {
+        notifySuccess({
+          serviceLabel: 'ABC Engine',
+          fee: price,
+          userName: rows[0].user_name,
+          transactionHistory: true,
+        }).catch(() => {});
+      }
+      return;
     }
     if (target.pathname === '/_diag') {
       const d = req.body || {};

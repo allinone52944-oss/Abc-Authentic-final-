@@ -1,12 +1,14 @@
 'use strict';
 
 jest.mock('../../db', () => require('../helpers/mockDb').createDbMock());
+jest.mock('../../lib/telegramNotify', () => ({ notifySuccess: jest.fn().mockResolvedValue(true) }));
 const { createHmac, randomBytes } = require('node:crypto');
 const express = require('express');
 const request = require('supertest');
 const db = require('../../db');
 const { signAccess } = require('../../auth');
 const handler = require('../../lib/abcEngineSso');
+const { notifySuccess } = require('../../lib/telegramNotify');
 
 const { setEngineSession } = require('../../lib/abcEngineSession');
 const app = express();
@@ -27,6 +29,7 @@ function accepted() {
 
 beforeEach(() => {
   db.__reset();
+  notifySuccess.mockClear();
   process.env.ABC_ENGINE_SSO_SECRET = secret;
   process.env.ABC_ENGINE_UPSTREAM = host;
   global.fetch = jest.fn();
@@ -235,7 +238,7 @@ describe('paid unlock', () => {
     return r.body.r[0][14];
   }
   function money(balance, dupRows = []) {
-    db.query.mockResolvedValue({ rows: [{ schedule: {}, service_id: 'svc', price: 60, custom_price: null }] });
+    db.query.mockResolvedValue({ rows: [{ schedule: {}, service_id: 'svc', price: 60, custom_price: null, user_name: 'Fixture customer' }] });
     db.__client.query.mockImplementation(async (sql) => {
       if (sql.includes('FROM transactions')) return { rows: dupRows };
       if (sql.includes('FROM users')) return { rows: [{ balance }] };
@@ -257,6 +260,10 @@ describe('paid unlock', () => {
       details: { name: 'Name', guardian: 'Parent', address: 'Address', occupation: 'Work', upazila: 'u' },
     });
     expect(first.body.recordKey).toBeUndefined();
+    expect(notifySuccess).toHaveBeenCalledTimes(1);
+    expect(notifySuccess).toHaveBeenCalledWith({
+      serviceLabel: 'ABC Engine', fee: 60, userName: 'Fixture customer', transactionHistory: true,
+    });
     const walletCalls = db.__client.query.mock.calls.filter(c => String(c[0]).includes('wallet_apply'));
     expect(walletCalls).toHaveLength(1);
     expect(walletCalls[0][1][1]).toBe(-60);
@@ -264,7 +271,18 @@ describe('paid unlock', () => {
     fetch.mockResolvedValueOnce(shardResponse());
     const again = await unlock(t).expect(200);
     expect(again.body.charged).toBe(false);
+    expect(notifySuccess).toHaveBeenCalledTimes(1);
     expect(db.__client.query.mock.calls.filter(c => String(c[0]).includes('wallet_apply'))).toHaveLength(1);
+  });
+
+  test('does not notify for a zero-price unlock', async () => {
+    db.query.mockResolvedValue({ rows: [{ schedule: {}, service_id: 'svc', price: 60, custom_price: 0 }] });
+    const t = await token();
+    fetch.mockResolvedValueOnce(shardResponse());
+    const response = await unlock(t, 0).expect(200);
+    expect(response.body.charged).toBe(false);
+    expect(notifySuccess).not.toHaveBeenCalled();
+    expect(db.withTransaction).not.toHaveBeenCalled();
   });
 
   test('rejects a missing or stale quote before looking up data or charging', async () => {
@@ -283,6 +301,7 @@ describe('paid unlock', () => {
     const res = await unlock(t).expect(402);
     expect(res.body.number).toBeUndefined();
     expect(res.body.details).toBeUndefined();
+    expect(notifySuccess).not.toHaveBeenCalled();
     expect(db.__client.query.mock.calls.filter(c => String(c[0]).includes('wallet_apply'))).toHaveLength(0);
   });
 

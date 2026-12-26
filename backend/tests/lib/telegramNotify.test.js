@@ -178,6 +178,20 @@ describe('telegramNotify sending', () => {
     expect(body.text).not.toContain('01712345678');
   });
 
+  test('ABC Engine unlock notice opens the wallet ledger', async () => {
+    process.env.TELEGRAM_BOT_TOKEN = FAKE_TOKEN;
+    const fetchImpl = okFetch();
+    await expect(notifySuccess({
+      userName: 'Fixture customer', serviceLabel: 'ABC Engine', fee: 60, transactionHistory: true,
+    }, fetchImpl)).resolves.toBe(true);
+    const notice = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(notice.text).toContain('<b>ABC Engine</b>');
+    expect(notice.text).toContain('৳৬০');
+    expect(notice.text).not.toContain('Fixture customer');
+    expect(notice.reply_markup.inline_keyboard[0][0].url)
+      .toBe('https://abc-authentic.store/wallet.html#walletHistory');
+  });
+
   test('success is a no-op without a token and never throws on failure', async () => {
     const fetchImpl = okFetch();
     await expect(notifySuccess({

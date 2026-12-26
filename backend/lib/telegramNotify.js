@@ -9,6 +9,7 @@ const actions = {
   services: { text: '✦ সকল সেবা দেখুন ↗', url: SITE + '/services.html', style: 'success' },
   orders: { text: 'অর্ডার দেখুন ↗', url: SITE + '/orders.html', style: 'success' },
   history: { text: 'সেবার ইতিহাস দেখুন ↗', url: SITE + '/history.html', style: 'success' },
+  transactions: { text: 'লেনদেনের ইতিহাস দেখুন ↗', url: SITE + '/wallet.html#walletHistory', style: 'success' },
 };
 const currency = new Intl.NumberFormat('bn-BD', { maximumFractionDigits: 2 });
 
@@ -199,7 +200,7 @@ function notifySuccess(params = {}, fetchImpl = globalThis.fetch) {
     '✦ <b>ALL IN ONE</b> · স্বয়ংক্রিয় সেবা',
     result,
     `<blockquote>${details}</blockquote>\n${timeRow()}`,
-  ].join('\n\n'), fetchImpl, actions.history);
+  ].join('\n\n'), fetchImpl, params.transactionHistory ? actions.transactions : actions.history);
 }
 
 function notifyPaidFailure(params = {}, fetchImpl = globalThis.fetch) {
