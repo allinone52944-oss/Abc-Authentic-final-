@@ -66,3 +66,56 @@ test('engine guard hides content until authorized and clears it on service revoc
   expect(documentElement.replaceChildren).toHaveBeenCalled();
   expect(location.replace).toHaveBeenCalledWith('/dashboard.html');
 });
+
+test('unlock button is injected into redacted cards that only have the family button', () => {
+  // Fixture matching the live upstream card after redaction: masked
+  // number/DOB as bare dashes, পরিবার দেখুন button, no আনলক button.
+  class El {
+    constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.parentElement = null; this._text = ''; this.className = ''; this.listeners = {}; this.classList = { add: c => { this.className += ' ' + c; } }; }
+    get textContent() { return this._text + this.children.map(c => c.textContent).join(' '); }
+    set textContent(v) { this._text = v; this.children = []; }
+    appendChild(c) { c.parentElement = this; this.children.push(c); return c; }
+    insertBefore(c, ref) { c.parentElement = this; this.children.splice(this.children.indexOf(ref), 0, c); return c; }
+    addEventListener(t, fn) { this.listeners[t] = fn; }
+    remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(c => c !== this); }
+    closest() { return null; }
+    all(out = []) { for (const c of this.children) { out.push(c); c.all(out); } return out; }
+    querySelectorAll(sel) {
+      const tags = sel.split(',').map(s => s.trim().toUpperCase());
+      return this.all().filter(el => tags.includes(el.tagName) || tags.includes('*'));
+    }
+    querySelector(sel) {
+      if (sel.startsWith('.')) return this.all().find(el => el.className.split(' ').includes(sel.slice(1))) || null;
+      return this.querySelectorAll(sel)[0] || null;
+    }
+  }
+  const el = (tag, text, parent) => { const e = new El(tag); e._text = text || ''; if (parent) parent.appendChild(e); return e; };
+  const body = new El('body');
+  const card = el('div', '', body);
+  el('h3', 'পংকজ দাশ', card);
+  el('div', 'নম্বর: —', card);
+  el('div', 'জন্মতারিখ: —', card);
+  const actions = el('div', '', card);
+  el('button', 'পরিবার দেখুন', actions);
+  const document = {
+    body,
+    createElement: t => new El(t),
+    querySelectorAll: s => body.querySelectorAll(s),
+    querySelector: s => body.querySelector(s),
+    addEventListener() {},
+  };
+  let intervalCb;
+  vm.runInNewContext(script('abc-unlock'), {
+    window: { fetch: async () => ({ clone: () => ({ json: async () => ({}) }) }) },
+    document,
+    MutationObserver: class { observe() {} },
+    setInterval: cb => { intervalCb = cb; },
+    setTimeout,
+  });
+  const injected = card.querySelector('.abc-unlock-injected');
+  expect(injected).not.toBeNull();
+  expect(injected.textContent).toMatch(/আনলক/);
+  expect(actions.children[0]).toBe(injected); // before the family button
+  intervalCb(); // re-scan must not duplicate
+  expect(card.all().filter(e => e.className.includes('abc-unlock-injected'))).toHaveLength(1);
+});

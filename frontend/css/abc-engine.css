@@ -79,3 +79,7 @@ body:has(.abc-engine-return) input[placeholder="আইডি / নিবন্�
 @keyframes abc-fade{from{opacity:0}}
 @keyframes abc-pop{from{opacity:0;transform:translateY(10px) scale(.97)}}
 @media (prefers-reduced-motion:reduce){.abc-unlock-overlay,.abc-unlock-card{animation:none}.abc-unlock-btn{transition:none}}
+.abc-unlock-injected{display:block;width:100%;min-height:44px;margin:8px 0;padding:0 18px;border:0;border-radius:12px;background:linear-gradient(135deg,#0a9d6c,#086749);color:#fff;font:700 1rem "Hind Siliguri",system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 20px rgba(8,103,73,.35);transition:transform .15s ease,box-shadow .15s ease}
+.abc-unlock-injected:hover:not(:disabled){transform:translateY(-1px)}
+.abc-unlock-injected:disabled{opacity:.75;cursor:default}
+@media (prefers-reduced-motion:reduce){.abc-unlock-injected{transition:none}}
