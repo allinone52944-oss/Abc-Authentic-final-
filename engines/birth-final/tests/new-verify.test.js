@@ -166,3 +166,45 @@ describe('fetchAltchaChallenge', () => {
     assert.strictEqual(out.code,'BDRIS_UNREACHABLE'); assert.ok(logs[0].includes('ECONNRESET'));
   });
 });
+
+describe('image-only report OCR chain (live 2026-12-26 textLen=0)', () => {
+  const zlib = require('zlib');
+  const { extractPdfImage, ocrFromPng } = require('../new-verify');
+  function imagePdf(width, height, cs, pixels, extraDict) {
+    const stream = zlib.deflateSync(pixels);
+    return Buffer.concat([
+      Buffer.from('%PDF-1.5\n4 0 obj<</Type/XObject/Subtype/Image/Width ' + width + '/Height ' + height +
+        '/ColorSpace/' + cs + '/BitsPerComponent 8/Filter/FlateDecode/Length ' + stream.length + (extraDict || '') + '>>stream\n'),
+      stream, Buffer.from('\nendstream endobj %%EOF')]);
+  }
+  it('extracts FlateDecode RGB image XObject as PNG', () => {
+    const px = Buffer.alloc(4 * 2 * 3, 200);
+    const diag = {};
+    const img = extractPdfImage(imagePdf(4, 2, 'DeviceRGB', px), diag);
+    assert.ok(img); assert.strictEqual(img.kind, 'png');
+    assert.strictEqual(img.buf.slice(1, 4).toString(), 'PNG');
+    assert.strictEqual(diag.imgW, 4); assert.strictEqual(diag.imgFilter, 'FlateDecode');
+  });
+  it('undoes PNG predictor rows (gray)', () => {
+    // 3x2 gray, predictor 12 (Up): row0 tag2 values 10,20,30; row1 tag2 deltas 1,1,1
+    const px = Buffer.from([2, 10, 20, 30, 2, 1, 1, 1]);
+    const img = extractPdfImage(imagePdf(3, 2, 'DeviceGray', px, '/DecodeParms<</Predictor 12/Columns 3/Colors 1>>'), {});
+    assert.ok(img); assert.strictEqual(img.width, 3);
+  });
+  it('OCR inline bilingual line splits English/Bangla values', () => {
+    const d = mapReportText("Father's Name Father En পিতা বাংলা\nPlace of Birth Dhaka ঢাকা",
+      { brn: '2'.repeat(17), dob: '01-01-2020', nameEn: '' });
+    assert.strictEqual(d.fatherNameEn, 'Father En');
+    assert.strictEqual(d.fatherNameBn, 'পিতা বাংলা');
+    assert.strictEqual(d.placeOfBirthBn, 'ঢাকা');
+  });
+  it('OCR smoke on synthetic image (OCR_SMOKE=1 only, traineddata download)', async (t) => {
+    if (!process.env.OCR_SMOKE) { t.skip('set OCR_SMOKE=1'); return; }
+    const { encodePng } = require('../new-verify');
+    const rgba = Buffer.alloc(8 * 8 * 4, 255);
+    const diag = {};
+    const text = await ocrFromPng(encodePng(8, 8, rgba), diag);
+    assert.strictEqual(typeof text, 'string');
+    assert.ok(diag.ocrLangs);
+  });
+});
