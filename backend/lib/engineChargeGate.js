@@ -118,7 +118,7 @@ function attemptKeyOf(body) {
   return k || null;
 }
 
-const MANUAL_KEY_PREFIX = 'manual-brn-';
+const MANUAL_KEY_PREFIX = 'manual-';
 
 function manualPaymentKey(body) {
   if (typeof body?.brn !== 'string') return null;
@@ -126,8 +126,19 @@ function manualPaymentKey(body) {
     .replace(/[০-৯]/g, digit => String(digit.charCodeAt(0) - 0x09e6))
     .replace(/[\s-]+/g, '');
   if (!/^\d{17}$/.test(brn)) return null;
-  const digest = crypto.createHash('sha256').update(brn).digest('hex');
-  return { brn, key: MANUAL_KEY_PREFIX + digest };
+  return { brn };
+}
+
+// One manual Create press = one attempt. The browser mints a fresh
+// manual- key per press (double-click is guarded client-side and the
+// same key dedupes here); a later press carries a new key and charges
+// again, even for the same BRN. Missing/foreign keys get a fresh
+// server key, returned to the client so its PDF download rides the
+// same charged attempt.
+function manualAttemptKey(body) {
+  const k = attemptKeyOf(body);
+  if (k && k.startsWith(MANUAL_KEY_PREFIX) && /^[A-Za-z0-9-]{8,80}$/.test(k)) return k;
+  return MANUAL_KEY_PREFIX + crypto.randomUUID();
 }
 
 function orderKeyOf(engineId, attemptKey) {
@@ -276,7 +287,7 @@ function interceptVerifyResponse(res, onFinished) {
     forward(status, outBody) {
       restore();
       const merged = Object.assign({}, headHeaders || {}, res.getHeaders ? res.getHeaders() : {});
-      if (outBody !== originalBody) delete merged['content-length'];
+      if (outBody !== originalBody) { delete merged['content-length']; delete merged['Content-Length']; if (res.removeHeader) res.removeHeader('content-length'); }
       try { origWriteHead.call(res, status, merged); } catch (_) { /* already sent */ }
       try { origEnd.call(res, outBody); } catch (_) { /* already sent */ }
     },
@@ -372,7 +383,10 @@ function chargeGate(engineId, engineKind, mount, deps) {
       if (policy === 'render') {
         // A paid attempt may render again without a second charge, even
         // if pricing changes after verification.
-        const key = isManualPdf ? manualPayment.key : attemptKeyOf(req.body);
+        const key = attemptKeyOf(req.body);
+        if (isManualPdf && !key?.startsWith(MANUAL_KEY_PREFIX)) {
+          return gateError(res, 402, 'CHARGE_REQUIRED', 'সনদ তৈরি করতে প্রথমে Manual Create সম্পন্ন করুন।');
+        }
         if (isBirth && !isManualPdf && key?.startsWith(MANUAL_KEY_PREFIX)) {
           return gateError(res, 402, 'CHARGE_REQUIRED', 'সনদ তৈরি করতে প্রথমে BDRIS যাচাই সম্পন্ন করুন।');
         }
@@ -396,11 +410,12 @@ function chargeGate(engineId, engineKind, mount, deps) {
 
 
       if (policy === 'manual') {
-        // Manual mode charges once when the engine produces the layout,
-        // before the client requests the downloadable PDF.
+        // Manual mode charges on every Create press, when the engine
+        // produces the layout, before the downloadable PDF. The same
+        // attempt key (double-click / concurrent retry of one press)
+        // dedupes to one charge; a new press mints a new key.
         if (!hasFee) return birthPriceUnavailable(res);
-        const attemptKey = manualPayment.key;
-        const generatedKey = !attemptKeyOf(req.body);
+        const attemptKey = manualAttemptKey(req.body);
         const orderKey = orderKeyOf(engineId, attemptKey);
         const ref = txRefOf(engineId, attemptKey);
         if (await hasChargedOrder(db, userId, orderKey)) {
@@ -437,11 +452,8 @@ function chargeGate(engineId, engineKind, mount, deps) {
           if (payment.charged && payment.status === 'completed') {
             telegramGateNotify(db, engineId, serviceId, userId, price, attemptKey.slice(MANUAL_KEY_PREFIX.length), { manual: true }).catch(() => {});
           }
-          if (generatedKey) {
-            parsed.idempotency_key = attemptKey;
-            return send.forward(status, Buffer.from(JSON.stringify(parsed)));
-          }
-          return send.forward(status, body);
+          parsed.idempotency_key = attemptKey;
+          return send.forward(status, Buffer.from(JSON.stringify(parsed)));
         });
         return next();
       }
