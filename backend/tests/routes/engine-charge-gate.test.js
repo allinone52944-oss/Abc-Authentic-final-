@@ -31,7 +31,7 @@ const serviceCredits = require('../../lib/serviceCredits');
 const telegramNotify = require('../../lib/telegramNotify');
 const {
   chargeGate, isVerifySuccess, policyFor,
-  mintRenderToken, verifyRenderToken, RENDER_TOKEN_HEADER,
+  mintRenderToken, verifyRenderToken, RENDER_TOKEN_HEADER, applyStoredBirthIdentity,
 } = require('../../lib/engineChargeGate');
 
 const ENGINE = 'birth-final';
@@ -478,4 +478,19 @@ test('Manual Create and download require a valid registration number', async () 
     await request(app).post(MOUNT + route).send({ brn: '123', idempotency_key: 'old-tab' }).expect(400);
   }
   expect(serviceCredits.payForService).not.toHaveBeenCalled();
+});
+
+test('edit re-create: inspect-changed BRN/DOB overwritten by stored identity', async () => {
+  const fakeDb = { query: async () => ({ rows: [{ data: { manual: false,
+    birth_record: { brn: '12345678901234567', dob: '02/10/2022' } } }] }) };
+  const body = { edit_order_id: '123e4567-e89b-12d3-a456-426614174000',
+    brn: '99999999999999999', dob: '01/01/2000', dateOfBirth: '01/01/2000',
+    nameEn: 'Edited Name', record: { brn: '88888888888888888', dob: '03/03/2003' } };
+  const out = await applyStoredBirthIdentity(fakeDb, 'u1', 7, body);
+  expect(out.record.brn).toBe('12345678901234567');
+  expect(body.brn).toBe('12345678901234567');
+  expect(body.dob).toBe('02/10/2022');
+  expect(body.dateOfBirth).toBe('02/10/2022');
+  expect(body.record.brn).toBe('12345678901234567');
+  expect(body.nameEn).toBe('Edited Name');
 });

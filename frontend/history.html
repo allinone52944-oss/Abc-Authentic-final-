@@ -191,6 +191,8 @@ function render(){
     // customer detail page and engine/bdris ids are not order ids,
     // so they get no link here (a wrong link would 404).
     const detailUrl = it.kind === 'order' ? '/order-detail.html?id=' + encodeURIComponent(it.id) : '';
+    const birthEditBtn = it.birth_edit_id
+      ? '<button class="hist-doc" onclick="location.href=\'/birth-final.html?edit=' + encodeURIComponent(it.birth_edit_id) + '\'">✏️ Edit করে আবার তৈরি</button>' : '';
     const detailBtn = detailUrl
       ? '<button class="hist-doc" onclick="location.href=\'' + esc(detailUrl) + '\'">🔍 বিস্তারিত দেখুন</button>'
       : '';
@@ -201,7 +203,7 @@ function render(){
         status +
       '</div></div>' +
       (docs ? '<div class="hist-docs">' + docs + '</div>' : '') + extra +
-      (detailBtn ? '<div class="hist-docs">' + detailBtn + '</div>' : '') +
+      ((detailBtn||birthEditBtn) ? '<div class="hist-docs">' + birthEditBtn + detailBtn + '</div>' : '') +
     '</div>';
   }).join('');
 }

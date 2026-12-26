@@ -179,13 +179,43 @@ async function alreadyPaid(db, userId, ref) {
   return r.rows.length > 0;
 }
 
-async function recordOrder(db, userId, serviceId, price, orderKey) {
+function birthSnapshot(record, manual) {
+  if (!record || typeof record !== 'object') return null;
+  const clean = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (typeof v === 'string' && v.length <= 500) clean[k] = v;
+  }
+  if (!/^\d{17}$/.test(String(clean.brn || '').replace(/\D/g, ''))) return null;
+  clean.brn = String(clean.brn).replace(/\D/g, '');
+  return { record: clean, manual: Boolean(manual) };
+}
+async function recordOrder(db, userId, serviceId, price, orderKey, snapshot) {
+  const data = snapshot ? { verified: !snapshot.manual, manual: snapshot.manual, birth_record: snapshot.record } : { verified: true };
   await db.query(
     `INSERT INTO orders (user_id, service_id, status, data, price, idempotency_key)
      VALUES ($1, $2, 'completed', $3, $4, $5)
-     ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`,
-    [userId, serviceId, JSON.stringify({ verified: true }), price, orderKey]
+     ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO UPDATE
+       SET data = CASE WHEN orders.data ? 'birth_record' THEN orders.data ELSE EXCLUDED.data END`,
+    [userId, serviceId, JSON.stringify(data), price, orderKey]
   );
+}
+// Edit re-create: BRN+DOB come ONLY from the stored paid order.
+// Any client-sent (inspect/devtools) changed value is overwritten.
+async function applyStoredBirthIdentity(db, userId, serviceId, body) {
+  const id = String(body?.edit_order_id || '');
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const r = await db.query(
+    `SELECT data FROM orders WHERE id=$1 AND user_id=$2 AND service_id=$3
+      AND status IN ('completed','delivered') LIMIT 1`, [id, userId, serviceId]);
+  const rec = r.rows[0]?.data?.birth_record;
+  if (!rec?.brn || !rec?.dob) return null;
+  const targets = [body, body.record, body.data].filter(x => x && typeof x === 'object');
+  for (const t of targets) {
+    t.brn = rec.brn; t.birthRegistrationNumber = rec.brn; t.registrationNumber = rec.brn;
+    t.dob = rec.dob; t.dateOfBirth = rec.dob; t.birthDate = rec.dob;
+    delete t.dobWords;
+  }
+  return { id, record: rec, manual: Boolean(r.rows[0].data.manual) };
 }
 
 async function hasChargedOrder(db, userId, orderKey) {
@@ -227,10 +257,10 @@ async function chargeOnce(client, serviceCredits, userId, serviceId, price, ref)
 // row (preview/PDF 402, nothing actionable in any admin queue).
 // The status matters for item 13 below: a 'refunded' row must not
 // re-expose the record on re-verify.
-async function chargeAndRecordOrder(db, serviceCredits, userId, serviceId, price, ref, orderKey) {
+async function chargeAndRecordOrder(db, serviceCredits, userId, serviceId, price, ref, orderKey, snapshot) {
   const run = async (client) => {
     const charge = await chargeOnce(client, serviceCredits, userId, serviceId, price, ref);
-    await recordOrder(client, userId, serviceId, price, orderKey);
+    await recordOrder(client, userId, serviceId, price, orderKey, snapshot);
     const r = await client.query(
       'SELECT status FROM orders WHERE user_id = $1 AND idempotency_key = $2 LIMIT 1',
       [userId, orderKey]
@@ -370,6 +400,14 @@ function chargeGate(engineId, engineKind, mount, deps) {
       }
 
       if (policy === 'render') {
+        if (isBirth && req.body?.edit_order_id) {
+          const stored = await applyStoredBirthIdentity(db, userId, serviceId, req.body);
+          if (!stored) return gateError(res, 404, 'NOT_FOUND', 'এই কাজটি পাওয়া যায়নি।');
+          const token = mintRenderToken(engineKind, userId, 'edit-' + stored.id);
+          if (!token) return gateError(res, 500, 'GATE_FAILED', 'চার্জ যাচাইয়ে সমস্যা হয়েছে — আবার চেষ্টা করুন।');
+          req.headers[RENDER_TOKEN_HEADER] = token;
+          return next();
+        }
         // A paid attempt may render again without a second charge, even
         // if pricing changes after verification.
         const key = isManualPdf ? manualPayment.key : attemptKeyOf(req.body);
@@ -404,6 +442,7 @@ function chargeGate(engineId, engineKind, mount, deps) {
         const orderKey = orderKeyOf(engineId, attemptKey);
         const ref = txRefOf(engineId, attemptKey);
         if (await hasChargedOrder(db, userId, orderKey)) {
+          await recordOrder(db, userId, serviceId, price, orderKey, birthSnapshot(req.body, true)).catch(()=>{});
           const token = mintRenderToken(engineKind, userId, attemptKey);
           if (!token) return gateError(res, 500, 'GATE_FAILED', 'চার্জ যাচাইয়ে সমস্যা হয়েছে — আবার চেষ্টা করুন।');
           req.headers[RENDER_TOKEN_HEADER] = token;
@@ -424,7 +463,7 @@ function chargeGate(engineId, engineKind, mount, deps) {
           }
           let payment;
           try {
-            payment = await chargeAndRecordOrder(db, serviceCredits, userId, serviceId, price, ref, orderKey);
+            payment = await chargeAndRecordOrder(db, serviceCredits, userId, serviceId, price, ref, orderKey, birthSnapshot(req.body, true));
           } catch (e) {
             if (/INSUFFICIENT_BALANCE/.test(e.message)) {
               return send.replace(402, { success: false, error: 'INSUFFICIENT_BALANCE', message: `পর্যাপ্ত ব্যালেন্স নেই। তৈরি করতে ৳${price} প্রয়োজন।` });
@@ -490,7 +529,8 @@ function chargeGate(engineId, engineKind, mount, deps) {
         let payment;
         try {
           payment = await chargeAndRecordOrder(
-            db, serviceCredits, userId, serviceId, price, ref, orderKey);
+            db, serviceCredits, userId, serviceId, price, ref, orderKey,
+            isBirth ? birthSnapshot(parsed.data, false) : null);
         } catch (e) {
           if (/INSUFFICIENT_BALANCE/.test(e.message)) {
             // Record withheld: the client gets 402, not the record.
@@ -545,6 +585,8 @@ module.exports = {
   orderKeyOf,
   txRefOf,
   policyFor,
+  birthSnapshot,
+  applyStoredBirthIdentity,
   mintRenderToken,
   verifyRenderToken,
   RENDER_TOKEN_HEADER,
