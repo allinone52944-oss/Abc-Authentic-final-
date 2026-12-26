@@ -472,6 +472,51 @@ function extractPdfImage(buf, diag) {
   return best;
 }
 
+const OCR_IDLE_MS = 60000;
+const ocrWorkers = new Map();
+
+async function recognizeReportImage(Tesseract, langs, image, cachePath, diag) {
+  let slot = ocrWorkers.get(langs);
+  if (!slot) {
+    slot = { worker: null, tail: Promise.resolve(), idle: null };
+    ocrWorkers.set(langs, slot);
+  }
+  const job = slot.tail.then(async () => {
+    clearTimeout(slot.idle);
+    slot.idle = null;
+    let deadline;
+    try {
+      if (diag) diag.ocrStage = slot.worker ? 'recognize' : 'worker';
+      slot.worker ??= await Tesseract.createWorker(langs, undefined, { cachePath });
+      if (diag) diag.ocrStage = 'recognize';
+      const { data } = await Promise.race([
+        slot.worker.recognize(image),
+        new Promise((_, reject) => {
+          deadline = setTimeout(() => reject(new Error('ocr-timeout')), 90000);
+          deadline.unref();
+        }),
+      ]);
+      return (data && data.text) || '';
+    } catch (error) {
+      if (slot.worker) await slot.worker.terminate().catch(() => {});
+      slot.worker = null;
+      throw error;
+    } finally {
+      clearTimeout(deadline);
+      if (slot.tail === pending) {
+        slot.idle = setTimeout(() => {
+          ocrWorkers.delete(langs);
+          slot.worker?.terminate().catch(() => {});
+        }, OCR_IDLE_MS);
+        slot.idle.unref();
+      }
+    }
+  });
+  const pending = job.catch(() => {});
+  slot.tail = pending;
+  return job;
+}
+
 /* OCR an image buffer (eng+ben). Traineddata downloads once from
    CDN and caches under the engine dir (writable deploy tree);
    if ben fails (download/cache), retry eng-only so English
@@ -482,24 +527,14 @@ async function ocrFromPng(pngBuf, diag) {
   const path = require('path');
   const cachePath = path.join(__dirname, '.tessdata-cache');
   for (const langs of ['eng+ben', 'eng']) {
-    let worker;
     try {
-      if (diag) { diag.ocrStage = 'worker'; diag.ocrLangs = langs; }
-      worker = await Tesseract.createWorker(langs, undefined, {
-        cachePath,
-        logger: (m) => { if (diag && m && m.status) diag.ocrStage = String(m.status).replace(/\s+/g, '-').slice(0, 40); },
-      });
-      if (diag) diag.ocrStage = 'recognize';
-      const { data } = await Promise.race([
-        worker.recognize(pngBuf),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('ocr-timeout')), 90000)),
-      ]);
-      const text = (data && data.text) || '';
+      if (diag) diag.ocrLangs = langs;
+      const text = await recognizeReportImage(Tesseract, langs, pngBuf, cachePath, diag);
       if (diag) { diag.ocrTextLen = text.length; diag.ocrStage = 'done'; }
       if (text.trim().length >= 40 || langs === 'eng') return text;
     } catch (e) {
       if (diag) diag.ocrErr = String((e && (e.code || e.message)) || 'ocr-failed').replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 60);
-    } finally { try { if (worker) await worker.terminate(); } catch (_) {} }
+    }
   }
   return '';
 }
