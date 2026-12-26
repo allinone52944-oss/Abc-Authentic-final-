@@ -59,16 +59,23 @@
       (price > 0 ? '<p class="abc-unlock-price">সেবা চার্জ: ৳' + esc(price) + '<span>একবার কাটবে — একই রেকর্ড আবার দেখতে টাকা লাগবে না</span></p>' : '') +
       '<div class="abc-unlock-actions"><button class="abc-unlock-btn ghost" data-x="cancel">বাতিল</button>' +
       '<button class="abc-unlock-btn" data-x="go">আনলক করুন</button></div>');
-    o.querySelector('[data-x="cancel"]').onclick = () => closeModal(o);
-    o.querySelector('[data-x="go"]').onclick = async ev => {
+    o.querySelector('[data-x="cancel"]').addEventListener('click', () => closeModal(o));
+    o.querySelector('[data-x="go"]').addEventListener('click', async ev => {
       const go = ev.currentTarget;
       go.disabled = true; go.textContent = 'আনলক হচ্ছে…';
+      diagStage('confirm', 0);
       try {
-        const r = await origFetch('/abc-engine/_unlock', {
-          method: 'POST', cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: row[14] }),
-        });
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 20000);
+        let r;
+        try {
+          r = await origFetch('/abc-engine/_unlock', {
+            method: 'POST', cache: 'no-store', signal: ctl.signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: row[14] }),
+          });
+        } finally { clearTimeout(timer); }
+        diagStage('response', r.status);
         const d = await r.json().catch(() => null);
         if (!r.ok || !d?.number) throw new Error(d?.message || 'আনলক হয়নি — আবার চেষ্টা করুন।');
         closeModal(o);
@@ -76,11 +83,14 @@
         btn.textContent = '✓ আনলক হয়েছে';
         btn.disabled = true;
       } catch (e) {
+        diagStage('error', 0);
+        const msg = e.name === 'AbortError' ? 'সময় বেশি লাগছে — আবার চেষ্টা করুন। টাকা কাটলে একই রেকর্ড আবার free দেখা যাবে।' : e.message;
         o.querySelector('.abc-unlock-card').innerHTML =
-          '<p class="abc-unlock-msg">' + esc(e.message) + '</p>' +
+          '<p class="abc-unlock-msg" role="alert">⚠ ' + esc(msg) + '</p>' +
           '<button class="abc-unlock-btn ghost" data-x="close">ঠিক আছে</button>';
+        o.querySelector('[data-x="close"]').addEventListener('click', () => closeModal(o));
       }
-    };
+    });
   }
   function reveal(card, d) {
     // Upstream masks redacted fields as •••, ***, or a bare — dash.
@@ -121,6 +131,13 @@
         body: JSON.stringify({ family, injected, rows: rows.length }) }).catch(() => {});
     } catch (_) {}
   }
+  function diagStage(stage, status) {
+    try {
+      origFetch('/abc-engine/_diag', { method: 'POST', cache: 'no-store', keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stage, status: Number(status) || 0, rows: rows.length }) }).catch(() => {});
+    } catch (_) {}
+  }
   function inject() {
     let family = 0, injected = 0;
     for (const fam of document.querySelectorAll('button, a')) {
@@ -153,6 +170,10 @@
   document.addEventListener('click', e => {
     const btn = e.target.closest('button, a');
     if (!btn || !/আনলক|unlock/i.test(btn.textContent)) return;
+    // Never intercept our own modal buttons: the confirm button text
+    // also contains আনলক, and capturing it here swallowed the click
+    // before its handler ran (modal reopened, nothing happened).
+    if (btn.closest('.abc-unlock-overlay') || btn.dataset?.x) return;
     if (btn.disabled) return;
     let card = btn;
     for (let i = 0; i < 8 && card.parentElement; i++) {
