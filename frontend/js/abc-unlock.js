@@ -34,17 +34,30 @@
     document.querySelector('.abc-unlock-overlay')?.remove();
     const o = document.createElement('div');
     o.className = 'abc-unlock-overlay';
-    o.innerHTML = '<div class="abc-unlock-card" role="dialog" aria-modal="true">' + html + '</div>';
+    const previousFocus = document.activeElement;
+    o.innerHTML = '<div class="abc-unlock-card" role="dialog" aria-modal="true" aria-label="তথ্য আনলক" tabindex="-1">' + html + '</div>';
     document.body.appendChild(o);
+    o.querySelector('.abc-unlock-card').focus({ preventScroll: true });
+    o.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closeModal(o);
+    });
+    o.addEventListener('abc-close', () => {
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    });
     o.addEventListener('click', e => {
       if (e.target === o || e.target.closest?.('[data-x="close"]')) closeModal(o);
     });
     return o;
   }
   function closeModal(o) {
-    if (!o || o.classList.contains?.('abc-closing')) return;
+    if (!o || o.classList.contains?.('abc-closing') || o.getAttribute('aria-busy') === 'true') return;
     o.classList.add('abc-closing');
-    setTimeout(() => o.remove(), 190);
+    const finish = () => {
+      o.remove();
+      o.dispatchEvent(new Event('abc-close'));
+    };
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) finish();
+    else setTimeout(finish, 190);
   }
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   async function unlock(card, btn) {
@@ -70,7 +83,10 @@
     o.querySelector('[data-x="cancel"]').addEventListener('click', () => closeModal(o));
     o.querySelector('[data-x="go"]').addEventListener('click', async ev => {
       const go = ev.currentTarget;
-      go.disabled = true; go.textContent = 'আনলক হচ্ছে…';
+      go.disabled = true;
+      go.textContent = 'আনলক হচ্ছে…';
+      o.setAttribute('aria-busy', 'true');
+      o.querySelector('[data-x="cancel"]').disabled = true;
       diagStage('confirm', 0);
       try {
         const ctl = new AbortController();
@@ -86,11 +102,13 @@
         diagStage('response', r.status);
         const d = await r.json().catch(() => null);
         if (!r.ok || !d?.number) throw new Error(d?.message || 'আনলক হয়নি — আবার চেষ্টা করুন।');
+        o.removeAttribute('aria-busy');
         closeModal(o);
         reveal(card, d);
         btn.textContent = '✓ আনলক হয়েছে';
         btn.disabled = true;
       } catch (e) {
+        o.removeAttribute('aria-busy');
         diagStage('error', 0);
         const msg = e.name === 'AbortError' ? 'সময় বেশি লাগছে — আবার চেষ্টা করুন। টাকা কাটলে একই রেকর্ড আবার free দেখা যাবে।' : e.message;
         o.querySelector('.abc-unlock-card').innerHTML =
@@ -153,15 +171,19 @@
       family++;
       const card = cardOf(fam);
       if (!card || card.querySelector('.abc-unlock-injected')) continue;
-      if ([...card.querySelectorAll('button, a')].some(b => /আনলক|unlock/i.test(b.textContent))) continue;
+      const existing = [...card.querySelectorAll('button, a')].find(b => /আনলক|unlock/i.test(b.textContent));
+      if (existing) {
+        existing.classList.add('abc-unlock-trigger');
+        continue;
+      }
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'abc-unlock-injected';
+      btn.className = 'abc-unlock-injected abc-unlock-trigger';
       btn.textContent = '🔓 আনলক';
       btn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); unlock(card, btn); });
       fam.parentElement.insertBefore(btn, fam);
       injected++;
-      if (!card.classList.contains?.('abc-card-in')) {
+      if (!card.matches?.('article') && !card.classList.contains?.('abc-card-in')) {
         card.style?.setProperty?.('--abc-i', String(inject.count++ % 8));
         card.classList.add('abc-card-in');
       }

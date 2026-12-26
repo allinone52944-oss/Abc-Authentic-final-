@@ -62,49 +62,118 @@ body:has(.abc-engine-return) input[placeholder="আইডি / নিবন্�
   display: none;
 }
 
-/* Premium locker/unlock */
-.abc-unlock-overlay{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:16px;background:rgba(4,32,24,.55);backdrop-filter:blur(6px);animation:abc-fade .18s ease}
-.abc-unlock-card{width:min(400px,100%);background:linear-gradient(160deg,#ffffff,#eefaf3);border:1px solid #bfe6d2;border-radius:20px;padding:26px 24px;text-align:center;box-shadow:0 24px 60px rgba(4,60,40,.35);font-family:"Hind Siliguri",system-ui,sans-serif;animation:abc-pop .22s cubic-bezier(.2,.9,.3,1.2)}
-.abc-unlock-lock{font-size:2.2rem;line-height:1;margin-bottom:8px}
-.abc-unlock-card h3{margin:0 0 6px;color:#064b36;font-size:1.25rem}
-.abc-unlock-msg{margin:0 0 10px;color:#23483b;font-weight:600}
-.abc-unlock-price{margin:0 0 16px;color:#086749;font-size:1.15rem;font-weight:800}
-.abc-unlock-price span{display:block;font-size:.82rem;font-weight:500;color:#5b7a6d;margin-top:2px}
-.abc-unlock-actions{display:flex;gap:10px;justify-content:center}
-.abc-unlock-btn{min-height:46px;padding:0 22px;border:0;border-radius:12px;background:linear-gradient(135deg,#0a9d6c,#086749);color:#fff;font:700 1rem "Hind Siliguri",system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 20px rgba(8,103,73,.35);transition:transform .15s ease,box-shadow .15s ease}
-.abc-unlock-btn:hover:not(:disabled){transform:translateY(-1px)}
-.abc-unlock-btn:disabled{opacity:.65;cursor:wait}
-.abc-unlock-btn.ghost{background:#e6f4ec;color:#064b36;box-shadow:none}
-.abc-unlocked{outline:2px solid #19b57c;outline-offset:2px;transition:outline-color .4s ease}
-@keyframes abc-fade{from{opacity:0}}
-@keyframes abc-pop{from{opacity:0;transform:translateY(10px) scale(.97)}}
-@media (prefers-reduced-motion:reduce){.abc-unlock-overlay,.abc-unlock-card{animation:none}.abc-unlock-btn{transition:none}}
-.abc-unlock-injected{display:block;width:100%;min-height:44px;margin:8px 0;padding:0 18px;border:0;border-radius:12px;background:linear-gradient(135deg,#0a9d6c,#086749);color:#fff;font:700 1rem "Hind Siliguri",system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 20px rgba(8,103,73,.35);transition:transform .15s ease,box-shadow .15s ease}
-.abc-unlock-injected:hover:not(:disabled){transform:translateY(-1px)}
-.abc-unlock-injected:disabled{opacity:.75;cursor:default}
-@media (prefers-reduced-motion:reduce){.abc-unlock-injected{transition:none}}
-
-/* Premium motion design */
-.abc-card-in{animation:abc-card-in .45s cubic-bezier(.2,.8,.25,1) both;animation-delay:calc(var(--abc-i,0)*60ms)}
-@keyframes abc-card-in{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
-.abc-unlock-injected{position:relative;overflow:hidden}
-.abc-unlock-injected::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.35) 50%,transparent 70%);transform:translateX(-120%);transition:transform .6s ease;pointer-events:none}
-.abc-unlock-injected:hover:not(:disabled)::after{transform:translateX(120%)}
-.abc-unlock-injected:active:not(:disabled){transform:scale(.98)}
-.abc-unlock-overlay{animation:abc-fade .25s ease both}
-.abc-unlock-card{animation:abc-pop .32s cubic-bezier(.2,.9,.25,1.15) both}
-.abc-unlock-lock{display:inline-block;animation:abc-lock 1.6s ease-in-out infinite}
-@keyframes abc-lock{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-3px) rotate(-4deg)}}
-.abc-unlock-overlay.abc-closing{animation:abc-fade-out .18s ease both}
-.abc-unlock-overlay.abc-closing .abc-unlock-card{animation:abc-pop-out .18s ease both}
-@keyframes abc-fade-out{to{opacity:0}}
-@keyframes abc-pop-out{to{opacity:0;transform:translateY(8px) scale(.97)}}
-.abc-reveal{animation:abc-reveal .5s cubic-bezier(.2,.8,.25,1) both}
-@keyframes abc-reveal{from{opacity:0;transform:translateY(6px);filter:blur(3px)}to{opacity:1;transform:none;filter:none}}
-.abc-unlocked{animation:abc-glow 1.2s ease both}
-@keyframes abc-glow{0%{box-shadow:0 0 0 0 rgba(25,181,124,.55)}100%{box-shadow:0 0 0 14px rgba(25,181,124,0)}}
-@media (prefers-reduced-motion:reduce){
-  .abc-card-in,.abc-unlock-overlay,.abc-unlock-card,.abc-unlock-lock,.abc-reveal,.abc-unlocked{animation:none!important}
-  .abc-unlock-injected::after{display:none}
-  .abc-unlock-injected{transition:none}
+/* ABC Engine unlock controls */
+.abc-unlock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  background: rgba(4, 24, 18, .68);
+  backdrop-filter: blur(6px);
+  animation: abc-fade .18s ease both;
+}
+.abc-unlock-card {
+  --abc-panel: #f5fcf8;
+  --abc-border: #c4e3d6;
+  --abc-ink: #103e32;
+  --abc-muted: #456457;
+  --abc-soft: #e6f4ec;
+  box-sizing: border-box;
+  width: min(440px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--abc-panel);
+  border: 1px solid var(--abc-border);
+  border-radius: 22px;
+  padding: clamp(16px, 5vw, 26px);
+  text-align: start;
+  box-shadow: 0 24px 60px rgba(4, 32, 24, .36);
+  color: var(--abc-ink);
+  font-family: "Hind Siliguri", system-ui, sans-serif;
+  animation: abc-pop .24s cubic-bezier(.2, .8, .25, 1) both;
+}
+.dark .abc-unlock-card {
+  --abc-panel: #10251e;
+  --abc-border: #315649;
+  --abc-ink: #e9faf1;
+  --abc-muted: #b2ccbf;
+  --abc-soft: #1c3a30;
+}
+.abc-unlock-lock {
+  display: inline-grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: var(--abc-soft);
+  animation: abc-lock .28s ease-out both;
+}
+.abc-unlock-card h3 { margin: 0 0 6px; font-size: 1.2rem; }
+.abc-unlock-msg { margin: 0 0 10px; color: var(--abc-ink); overflow-wrap: anywhere; }
+.abc-unlock-price {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--abc-soft);
+  color: var(--abc-ink);
+  font-size: 1.08rem;
+  font-weight: 750;
+}
+.abc-unlock-price span { display: block; color: var(--abc-muted); font-size: .85rem; font-weight: 500; }
+.abc-unlock-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.abc-unlock-actions > button { flex: 1 1 125px; }
+.abc-unlock-btn,
+body .abc-unlock-trigger {
+  box-sizing: border-box;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: linear-gradient(125deg, #087658, #06543e);
+  color: #fff;
+  font: 700 .96rem/1.35 "Hind Siliguri", system-ui, sans-serif;
+  text-align: center;
+  white-space: normal;
+  cursor: pointer;
+  transition: background-color .16s ease, box-shadow .16s ease, transform .16s ease;
+}
+body .abc-unlock-trigger > span { white-space: normal; text-overflow: clip; }
+.abc-unlock-injected { width: 100%; margin: 8px 0; }
+.abc-unlock-btn.ghost { background: var(--abc-soft); color: var(--abc-ink); }
+.abc-unlock-btn:focus-visible, .abc-unlock-trigger:focus-visible {
+  outline: 2px solid #24b183;
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .abc-unlock-btn:hover:not(:disabled),
+  .abc-unlock-trigger:hover:not(:disabled) { box-shadow: 0 6px 16px rgba(6, 84, 62, .26); transform: translateY(-1px); }
+}
+.abc-unlock-btn:active:not(:disabled), .abc-unlock-trigger:active:not(:disabled) { transform: scale(.98); }
+.abc-unlock-btn:disabled, .abc-unlock-trigger:disabled { opacity: .7; cursor: default; }
+.abc-card-in { animation: abc-card-in .25s ease-out both; animation-delay: calc(var(--abc-i, 0) * 20ms); }
+.abc-unlock-overlay.abc-closing { animation: abc-fade-out .18s ease both; }
+.abc-unlock-overlay.abc-closing .abc-unlock-card { animation: abc-pop-out .18s ease both; }
+.abc-reveal { animation: abc-reveal .22s ease-out both; }
+.abc-unlocked { outline: 2px solid #19b57c; outline-offset: 2px; animation: abc-glow .7s ease both; }
+@keyframes abc-fade { from { opacity: 0; } }
+@keyframes abc-pop { from { opacity: 0; transform: translateY(7px) scale(.98); } }
+@keyframes abc-lock { from { opacity: .35; transform: translateY(4px); } }
+@keyframes abc-card-in { from { opacity: 0; transform: translateY(7px); } }
+@keyframes abc-fade-out { to { opacity: 0; } }
+@keyframes abc-pop-out { to { opacity: 0; transform: translateY(5px) scale(.98); } }
+@keyframes abc-reveal { from { opacity: 0; transform: translateY(4px); } }
+@keyframes abc-glow { from { box-shadow: 0 0 0 5px rgba(25,181,124,.25); } }
+@media (prefers-reduced-motion: reduce) {
+  .abc-card-in, .abc-unlock-overlay, .abc-unlock-card, .abc-unlock-lock, .abc-reveal, .abc-unlocked { animation: none !important; }
+  .abc-unlock-btn, body .abc-unlock-trigger { transition: none; }
+  .abc-unlock-btn:not(:disabled), body .abc-unlock-trigger:not(:disabled) { transform: none; }
 }
