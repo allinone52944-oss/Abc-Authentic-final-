@@ -102,12 +102,15 @@ module.exports = async function abcEngineProxy(req, res) {
         return res.status(500).json({ error: 'CHARGE_FAILED', message: 'চার্জ যাচাইয়ে সমস্যা হয়েছে — আবার চেষ্টা করুন।' });
       }
       const { recordKey, ...safe } = record;
+      console.log('[abc-unlock] outcome=ok status=200 charged=' + charged + ' price=' + price);
       return res.json({ ...safe, price, charged });
     }
     if (target.pathname === '/_diag') {
       const d = req.body || {};
       const n = v => Math.max(0, Math.min(9999, Number(v) || 0));
-      console.log('[abc-unlock-diag] family=' + n(d.family) + ' injected=' + n(d.injected) + ' rows=' + n(d.rows));
+      const stage = ['confirm', 'response', 'error'].includes(d.stage) ? d.stage : 'inject';
+      console.log('[abc-unlock-diag] stage=' + stage + ' status=' + n(d.status) +
+        ' family=' + n(d.family) + ' injected=' + n(d.injected) + ' rows=' + n(d.rows));
       return res.sendStatus(204);
     }
     if (target.pathname === '/_access') {

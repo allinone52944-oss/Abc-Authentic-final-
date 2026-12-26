@@ -144,3 +144,12 @@ test('unlock script is inlined into proxied HTML with matching CSP hash', () => 
   expect(body).toContain('/abc-engine/_diag');
   expect(script('abc-unlock')).not.toContain('onclick="');
 });
+
+test('confirm click is not swallowed by the capture unlock interceptor', () => {
+  const src = script('abc-unlock');
+  // Root cause of dead confirm: capture handler matched আনলক করুন too.
+  expect(src).toContain("btn.closest('.abc-unlock-overlay')");
+  expect(src).toContain('diagStage');
+  expect(src).toContain('role="alert"');
+  expect(src).toContain('AbortController');
+});
