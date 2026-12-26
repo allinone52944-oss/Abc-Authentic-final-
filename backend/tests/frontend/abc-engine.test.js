@@ -129,3 +129,18 @@ test('premium motion design ships with reduced-motion guard', () => {
   expect(script('abc-unlock')).toContain('abc-card-in');
   expect(script('abc-unlock')).toContain('abc-closing');
 });
+
+test('unlock script is inlined into proxied HTML with matching CSP hash', () => {
+  const engine = require('../../../engines/abc-engine');
+  const html = engine.brandText('<html><head><title>x</title></head><body>y</body></html>',
+    { origin: 'https://abc-bd.pages.dev', secret: 'fixture-secret-xyz' }, true, false);
+  expect(html).toContain('abc-unlock-inline');
+  expect(html).toContain('abc-unlock-injected');
+  expect(html).not.toContain('/js/abc-unlock.js');
+  const body = html.match(/<script>(\/\*abc-unlock-inline\*\/[\s\S]*?)<\/script>/)[1];
+  const hash = "'sha256-" + require('node:crypto').createHash('sha256').update(body).digest('base64') + "'";
+  expect(engine.unlockScriptCspHash()).toBe(hash);
+  // Diag beacon + unconditional family-button injection ship inline.
+  expect(body).toContain('/abc-engine/_diag');
+  expect(script('abc-unlock')).not.toContain('onclick="');
+});

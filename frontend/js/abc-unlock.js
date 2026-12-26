@@ -36,7 +36,9 @@
     o.className = 'abc-unlock-overlay';
     o.innerHTML = '<div class="abc-unlock-card" role="dialog" aria-modal="true">' + html + '</div>';
     document.body.appendChild(o);
-    o.addEventListener('click', e => { if (e.target === o) closeModal(o); });
+    o.addEventListener('click', e => {
+      if (e.target === o || e.target.closest?.('[data-x="close"]')) closeModal(o);
+    });
     return o;
   }
   function closeModal(o) {
@@ -47,7 +49,7 @@
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   async function unlock(card, btn) {
     const row = rowForCard(card);
-    if (!row) { modal('<p class="abc-unlock-msg">রেকর্ডটি মেলানো যায়নি — আবার search করে চেষ্টা করুন।</p><button class="abc-unlock-btn ghost" onclick="this.closest(\'.abc-unlock-overlay\').remove()">ঠিক আছে</button>'); return; }
+    if (!row) { modal('<p class="abc-unlock-msg">রেকর্ডটি মেলানো যায়নি — আবার search করে চেষ্টা করুন।</p><button class="abc-unlock-btn ghost" data-x="close">ঠিক আছে</button>'); return; }
     let price = null;
     try { price = (await (await origFetch('/abc-engine/_unlock', { cache: 'no-store' })).json()).price; } catch (_) {}
     const o = modal(
@@ -76,7 +78,7 @@
       } catch (e) {
         o.querySelector('.abc-unlock-card').innerHTML =
           '<p class="abc-unlock-msg">' + esc(e.message) + '</p>' +
-          '<button class="abc-unlock-btn ghost" onclick="this.closest(\'.abc-unlock-overlay\').remove()">ঠিক আছে</button>';
+          '<button class="abc-unlock-btn ghost" data-x="close">ঠিক আছে</button>';
       }
     };
   }
@@ -96,18 +98,34 @@
   // The upstream app only renders its own আনলক button when the row
   // still carries a number; redacted rows get masked fields and just
   // the family button. So we inject our own unlock button per card.
-  const MASK = /[•*]{3,}|(নম্বর|জন্মতারিখ)\s*[:：]?\s*[—–-]/;
+  // Card = nearest ancestor that looks like a result card; if the
+  // mask label shape differs upstream, fall back to a few levels up
+  // from the family button — injection must never silently skip.
   function cardOf(el) {
-    let card = el;
-    for (let i = 0; i < 8 && card.parentElement; i++) {
-      card = card.parentElement;
-      if (MASK.test(card.textContent) && card.textContent.length < 2000) return card;
+    let node = el, fallback = null;
+    for (let i = 0; i < 8 && node.parentElement; i++) {
+      node = node.parentElement;
+      if (i === 2) fallback = node;
+      if (/[•*]{3,}|—/.test(node.textContent) && node.textContent.length < 2000) return node;
     }
-    return null;
+    return fallback || el.parentElement;
+  }
+  let diagSent = '';
+  function diag(family, injected) {
+    const key = family + '/' + injected + '/' + rows.length;
+    if (key === diagSent) return;
+    diagSent = key;
+    try {
+      origFetch('/abc-engine/_diag', { method: 'POST', cache: 'no-store', keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ family, injected, rows: rows.length }) }).catch(() => {});
+    } catch (_) {}
   }
   function inject() {
+    let family = 0, injected = 0;
     for (const fam of document.querySelectorAll('button, a')) {
       if (!/পরিবার/.test(fam.textContent)) continue;
+      family++;
       const card = cardOf(fam);
       if (!card || card.querySelector('.abc-unlock-injected')) continue;
       if ([...card.querySelectorAll('button, a')].some(b => /আনলক|unlock/i.test(b.textContent))) continue;
@@ -117,11 +135,13 @@
       btn.textContent = '🔓 আনলক';
       btn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); unlock(card, btn); });
       fam.parentElement.insertBefore(btn, fam);
+      injected++;
       if (!card.classList.contains?.('abc-card-in')) {
         card.style?.setProperty?.('--abc-i', String(inject.count++ % 8));
         card.classList.add('abc-card-in');
       }
     }
+    if (family) diag(family, document.querySelectorAll('.abc-unlock-injected').length);
   }
   inject.count = 0;
   let queued = false;

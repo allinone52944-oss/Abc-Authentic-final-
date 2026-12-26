@@ -21,7 +21,7 @@ module.exports = async function abcEngineProxy(req, res) {
   res.set('Referrer-Policy', 'no-referrer');
   res.set('X-Robots-Tag', 'noindex, nofollow');
   res.set('Content-Security-Policy', [
-    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "default-src 'self'", "script-src 'self' " + (engine.unlockScriptCspHash() || "'unsafe-inline'"), "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:", "img-src 'self' data: blob:", "connect-src 'self'",
     "frame-ancestors 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
   ].join('; '));
@@ -44,6 +44,7 @@ module.exports = async function abcEngineProxy(req, res) {
   if (!target) return res.sendStatus(400);
   if (!['GET', 'HEAD'].includes(req.method) &&
       !(target.pathname === '/_unlock' && req.method === 'POST') &&
+      !(target.pathname === '/_diag' && req.method === 'POST') &&
       !(target.pathname === '/api/auth' && ['POST', 'DELETE'].includes(req.method))) {
     return res.sendStatus(405);
   }
@@ -102,6 +103,12 @@ module.exports = async function abcEngineProxy(req, res) {
       }
       const { recordKey, ...safe } = record;
       return res.json({ ...safe, price, charged });
+    }
+    if (target.pathname === '/_diag') {
+      const d = req.body || {};
+      const n = v => Math.max(0, Math.min(9999, Number(v) || 0));
+      console.log('[abc-unlock-diag] family=' + n(d.family) + ' injected=' + n(d.injected) + ' rows=' + n(d.rows));
+      return res.sendStatus(204);
     }
     if (target.pathname === '/_access') {
       if (req.method !== 'GET') return res.sendStatus(405);
