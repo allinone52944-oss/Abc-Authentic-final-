@@ -1,10 +1,12 @@
 'use strict';
 
-const { createHmac, timingSafeEqual } = require('node:crypto');
+const { createHmac, createHash, timingSafeEqual } = require('node:crypto');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { promisify } = require('node:util');
 const { gunzip } = require('node:zlib');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const unzip = promisify(gunzip);
 const shardPath = /^\/data\/shards\/[a-f0-9]{12}\.json\.gz$/;
@@ -135,13 +137,37 @@ function targetFor(config, requestPath) {
   return url;
 }
 
+let unlockScriptCache = null;
+function unlockScriptBody() {
+  if (!unlockScriptCache) {
+    unlockScriptCache = fs.readFileSync(
+      path.join(__dirname, '..', '..', 'frontend', 'js', 'abc-unlock.js'), 'utf8');
+  }
+  return '/*abc-unlock-inline*/' + unlockScriptCache.replace(/<\/script/gi, '<\\/script');
+}
+function unlockScriptCspHash() {
+  try {
+    return "'sha256-" + createHash('sha256').update(unlockScriptBody()).digest('base64') + "'";
+  } catch { return null; }
+}
+function unlockScriptTag() {
+  // Inline the unlock script into the proxied HTML: an external
+  // versioned file can stay stale in a service-worker/browser cache
+  // while the HTML updates, which silently killed button injection.
+  try {
+    return '<script>' + unlockScriptBody() + '</script>';
+  } catch {
+    return '<script src="/js/abc-unlock.js?v=4"></script>';
+  }
+}
 function brandText(text, config, isHtml, isScript) {
   const host = new URL(config.origin).hostname;
   let value = text.replaceAll(config.origin + '/', prefix).replaceAll(config.origin, prefix);
   if (isScript) value = value.replace(/\b[A-Z]+_ENGINE_CONFIG\b/g, 'ABC_ENGINE_CONFIG');
   if (isHtml) {
     value = value.replace(/<title[^>]*>[\s\S]*?<\/title>/i, '<title>ABC Engine</title>')
-      .replace(/<head\b[^>]*>/i, '$&<script src="/js/abc-session-guard.js?v=2"></script><script src="/js/abc-unlock.js?v=3"></script><link rel="stylesheet" href="/css/abc-engine.css?v=6">')
+      .replace(/<head\b[^>]*>/i, (m) => m + '<script src="/js/abc-session-guard.js?v=2"></script>' +
+        unlockScriptTag() + '<link rel="stylesheet" href="/css/abc-engine.css?v=7">')
       .replace(/<body\b[^>]*>/i, '$&<nav class="abc-engine-return" aria-label="সাইট নেভিগেশন">' +
         '<a href="/dashboard.html"><span aria-hidden="true">←</span> ড্যাশবোর্ডে ফিরুন</a><span>নম্বর ও জন্মতারিখ গোপন রাখা হয়েছে</span></nav>')
       .replace(/<base\b[^>]*>/gi, '')
@@ -223,7 +249,11 @@ async function proxy(req, res, config, session, target) {
   if (req.method === 'HEAD' || !upstream.body) return res.end();
   if (/^(?:text\/|application\/(?:javascript|x-javascript|json|manifest\+json)|image\/svg\+xml)/i.test(type)) {
     const text = await upstream.text();
-    return res.send(brandText(text, config, /^text\/html/i.test(type), /javascript/i.test(type)));
+    const isHtml = /^text\/html/i.test(type);
+    const out = brandText(text, config, isHtml, /javascript/i.test(type));
+    if (isHtml) console.log('[abc-unlock] html served inline=' + out.includes('abc-unlock-inline') +
+      ' head=' + /<head\b/i.test(text) + ' bytes=' + out.length);
+    return res.send(out);
   }
   for (const name of ['content-range', 'accept-ranges']) {
     const header = upstream.headers.get(name);
@@ -238,4 +268,4 @@ function setSession(res, session) {
   else res.clearCookie(cookie, cookieOptions);
 }
 
-module.exports = { configuration, targetFor, proxy, prefix, cookieOptions, unlockToken, parseUnlockToken, fetchUnlockRecord, redactShard };
+module.exports = { configuration, targetFor, proxy, prefix, cookieOptions, unlockToken, parseUnlockToken, fetchUnlockRecord, redactShard, brandText, unlockScriptCspHash };
