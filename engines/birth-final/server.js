@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { runPdfJob, sendPdfBusy, pdfKey, getRecentPdf, rememberPdf, renderTokenScope } = require('../shared/pdf-work');
 const { spawn, spawnSync } = require('child_process');
-const { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, extractPdfImage, pdfStructureDiag } = require('./new-verify');
+const { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, extractPdfImage, readNativeReportImage, applyParentNationalityDefaults, pdfStructureDiag } = require('./new-verify');
 
 // AUDIT #5 (2026-11-05): engine-side render check. The backend
 // charge gate mints a short-lived render token for every render it
@@ -1049,16 +1049,29 @@ app.post('/api/verify', async (req, res) => {
         const imageOnly = dg.images === 1 && !dg.objStm && !dg.encrypted &&
             !/\/Font\b/.test(buf.toString('latin1'));
         if (imageOnly) {
-            const ocr = await extractPdfTextViaOcr(buf);
-            ocrDiag = ocr.diag;
-            candidate = mapReportText(ocr.text, entry);
-            if (countFields(candidate) > 0) {
-                text = ocr.text;
-                via = 'ocr';
+            const nativeDiag = {};
+            const image = extractPdfImage(buf, nativeDiag);
+            if (image) {
+                const nativeText = await readNativeReportImage(image.buf);
+                candidate = mapReportText(nativeText, entry);
+                if (countFields(candidate) === parsedFields.length) {
+                    text = nativeText;
+                    via = 'native-ocr';
+                    ocrDiag = { ...nativeDiag, ocrSource: 'image-xobject', ocrLangs: 'eng+ben' };
+                }
+            }
+            if (via !== 'native-ocr') {
+                const ocr = await extractPdfTextViaOcr(buf);
+                ocrDiag = ocr.diag;
+                candidate = mapReportText(ocr.text, entry);
+                if (countFields(candidate) > 0) {
+                    text = ocr.text;
+                    via = 'ocr';
+                }
             }
         }
         let mapped = candidate;
-        if (via !== 'ocr') {
+        if (via === 'pdfjs') {
             text = await extractPdfTextPdfjs(buf);
             if (!text || text.trim().length < 40) { text = await extractPdfText(buf); via = 'pymupdf'; }
             if (!text || text.trim().length < 40) { text = extractPdfTextJs(buf); via = 'js'; }
@@ -1094,6 +1107,7 @@ app.post('/api/verify', async (req, res) => {
             ...BILINGUAL_LABELS.flatMap(([name]) => [name + 'Bn', name + 'En'])]
             .filter(k => !data[k]);
         if (miss.length) data.missingFields = miss;
+        applyParentNationalityDefaults(data);
         console.log('[birth-verify-map] pdfBytes=' + buf.length + ' textLen=' + String(text || '').length + ' missing=' + miss.length + ' via=' + via +
             ' parseMs=' + Math.round(performance.now() - parseStarted) +
             ' streams=' + dg.streams + ' inflated=' + dg.inflated + ' tj=' + dg.tj + ' images=' + dg.images + ' objStm=' + dg.objStm +

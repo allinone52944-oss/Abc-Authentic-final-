@@ -805,7 +805,10 @@ async function step2(){
     createNow=S.createAfterVerify;
     S.createAfterVerify=false;
     closeCaptcha(true);
-    showOk('যাচাই করা তথ্য পাওয়া গেছে। সেবা চার্জ কাটা হয়েছে।');hideFailReceipt();
+    const nationalityNote=S.record.defaultedNationalities?.length
+      ? ' সরকারি রিপোর্টে ফাঁকা জাতীয়তার ঘরে বাংলাদেশি ডিফল্ট দেওয়া হয়েছে। প্রয়োজনে ঠিক করে নিন।'
+      : '';
+    showOk('যাচাই করা তথ্য পাওয়া গেছে। সেবা চার্জ কাটা হয়েছে।'+nationalityNote);hideFailReceipt();
     ABC.api('/auth/me').then(r=>r.ok?r.json():null).then(d=>showWalletBalance(d?.user)).catch(()=>{});
   }catch(e){
     resetRobot();

@@ -295,3 +295,19 @@ describe('image-only report OCR chain (live 2026-12-26 textLen=0)', () => {
     assert.ok(diag.ocrLangs);
   });
 });
+
+describe('parent nationality defaults', () => {
+  it('defaults only a parent whose two source fields are blank', () => {
+    const { applyParentNationalityDefaults } = require('../new-verify');
+    const result = applyParentNationalityDefaults({
+      fatherNationalityBn: '',
+      fatherNationalityEn: '',
+      motherNationalityBn: 'ভারতীয়',
+    });
+    assert.strictEqual(result.fatherNationalityBn, 'বাংলাদেশি');
+    assert.strictEqual(result.fatherNationalityEn, 'Bangladeshi');
+    assert.strictEqual(result.motherNationalityBn, 'ভারতীয়');
+    assert.strictEqual(result.motherNationalityEn, undefined);
+    assert.deepStrictEqual(result.defaultedNationalities, ['father']);
+  });
+});

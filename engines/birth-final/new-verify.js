@@ -472,6 +472,32 @@ function extractPdfImage(buf, diag) {
   return best;
 }
 
+function readNativeReportImage(image) {
+  const { execFile } = require('node:child_process');
+  return new Promise(resolve => {
+    const proc = execFile('tesseract', ['stdin', 'stdout', '-l', 'eng+ben', '--psm', '3'], {
+      encoding: 'utf8', timeout: 14000, killSignal: 'SIGKILL', maxBuffer: 256 * 1024,
+      windowsHide: true, env: { ...process.env, OMP_THREAD_LIMIT: '1' },
+    }, (error, text) => resolve(error ? '' : text));
+    proc.stdin.on('error', () => {});
+    proc.stdin.end(image);
+  });
+}
+
+function applyParentNationalityDefaults(record) {
+  const defaulted = [];
+  for (const parent of ['father', 'mother']) {
+    const bn = parent + 'NationalityBn';
+    const en = parent + 'NationalityEn';
+    if (record[bn] || record[en]) continue;
+    record[bn] = 'বাংলাদেশি';
+    record[en] = 'Bangladeshi';
+    defaulted.push(parent);
+  }
+  if (defaulted.length) record.defaultedNationalities = defaulted;
+  return record;
+}
+
 const OCR_IDLE_MS = 60000;
 const ocrWorkers = new Map();
 
@@ -572,4 +598,4 @@ async function fetchAltchaChallenge({ fetchImpl, base, ua, timeoutMs = 18000, lo
   return { ok: false, ...last };
 }
 
-module.exports = { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, extractPdfImage, encodePng, pdfStructureDiag };
+module.exports = { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, extractPdfImage, readNativeReportImage, applyParentNationalityDefaults, encodePng, pdfStructureDiag };
