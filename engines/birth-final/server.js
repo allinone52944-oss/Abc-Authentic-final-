@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { runPdfJob, sendPdfBusy, pdfKey, getRecentPdf, rememberPdf, renderTokenScope } = require('../shared/pdf-work');
 const { spawn, spawnSync } = require('child_process');
-const { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, pdfStructureDiag } = require('./new-verify');
+const { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, extractPdfImage, pdfStructureDiag } = require('./new-verify');
 
 // AUDIT #5 (2026-11-05): engine-side render check. The backend
 // charge gate mints a short-lived render token for every render it
@@ -962,9 +962,21 @@ function extractPdfText(buf) {
 }
 
 
-// Image-only report fallback: render page 1 in the existing Chrome,
-// OCR the screenshot. Best-effort, temp file always removed.
+// Image-only report fallback (live 2026-12-26: one FlateDecode
+// image XObject, Chrome-render OCR textLen=0): extract the image
+// directly and OCR it; Chrome screenshot only if no image decodes.
+// Returns {text, diag} — diag counts/stages only, never values.
 async function extractPdfTextViaOcr(buf) {
+    const diag = {};
+    try {
+        const img = extractPdfImage(buf, diag);
+        if (img) {
+            diag.ocrSource = 'image-xobject';
+            const text = await ocrFromPng(img.buf, diag);
+            if (text && text.trim().length >= 40) return { text, diag };
+            diag.ocrSource = 'image-xobject+chrome';
+        } else diag.ocrSource = 'chrome';
+    } catch (e) { diag.ocrErr = 'image-extract-failed'; diag.ocrSource = 'chrome'; }
     const tmp = path.join(os.tmpdir(), 'birth-verify-' + crypto.randomBytes(6).toString('hex') + '.pdf');
     let page;
     try {
@@ -975,9 +987,13 @@ async function extractPdfTextViaOcr(buf) {
         await page.goto('file://' + tmp + '#toolbar=0&navpanes=0&scrollbar=0', { waitUntil: 'networkidle0', timeout: 20000 }).catch(() => {});
         await new Promise(r => setTimeout(r, 2500));
         const shot = await page.screenshot({ type: 'png' });
-        return await ocrFromPng(Buffer.from(shot));
-    } catch (_) { return ''; }
-    finally {
+        diag.shotBytes = shot.length;
+        const text = await ocrFromPng(Buffer.from(shot), diag);
+        return { text, diag };
+    } catch (e) {
+        if (!diag.ocrErr) diag.ocrErr = 'chrome-render-failed';
+        return { text: '', diag };
+    } finally {
         try { if (page) await page.close(); } catch (_) {}
         try { fs.unlinkSync(tmp); } catch (_) {}
     }
@@ -1017,7 +1033,8 @@ app.post('/api/verify', async (req, res) => {
         let via = 'pdfjs';
         if (!text || text.trim().length < 40) { text = await extractPdfText(buf); via = 'pymupdf'; }
         if (!text || text.trim().length < 40) { text = extractPdfTextJs(buf); via = 'js'; }
-        if (!text || text.trim().length < 40) { text = await extractPdfTextViaOcr(buf); via = 'ocr'; }
+        let ocrDiag = null;
+        if (!text || text.trim().length < 40) { const o = await extractPdfTextViaOcr(buf); text = o.text; ocrDiag = o.diag; via = 'ocr'; }
         const data = normalizeBdrisData(mapReportText(text, {
             brn: String(brn).trim(),
             dob: String(dob).trim(),
@@ -1045,7 +1062,13 @@ app.post('/api/verify', async (req, res) => {
         console.log('[birth-verify-map] pdfBytes=' + buf.length + ' textLen=' + String(text || '').length + ' missing=' + miss.length + ' via=' + via +
             ' streams=' + dg.streams + ' inflated=' + dg.inflated + ' tj=' + dg.tj + ' images=' + dg.images + ' objStm=' + dg.objStm +
             ' type0=' + dg.type0 + ' cid=' + dg.cidFont + ' tt=' + dg.trueType + ' t1=' + dg.type1 + ' t3=' + dg.type3 +
-            ' toUni=' + dg.toUnicode + ' enc=' + dg.encrypted + ' filters=' + dg.filters);
+            ' toUni=' + dg.toUnicode + ' enc=' + dg.encrypted + ' filters=' + dg.filters +
+            (ocrDiag ? ' ocrSource=' + (ocrDiag.ocrSource || '-') + ' img=' + (ocrDiag.imgW || 0) + 'x' + (ocrDiag.imgH || 0) +
+              ' imgKind=' + (ocrDiag.imgKind || '-') + ' imgBytes=' + (ocrDiag.imgBytes || 0) +
+              ' imgFilter=' + (ocrDiag.imgFilter || '-') + ' imgCs=' + (ocrDiag.imgCs || '-') +
+              ' ocrStage=' + (ocrDiag.ocrStage || '-') + ' ocrLangs=' + (ocrDiag.ocrLangs || '-') +
+              ' ocrTextLen=' + (ocrDiag.ocrTextLen || 0) + ' ocrErr=' + (ocrDiag.ocrErr || '-') +
+              ' imgErr=' + (ocrDiag.imgErr || '-') : ''));
         res.json({ success: true, data });
     } catch (e) {
         if (isBdrisConnectionError(e)) return sendBdrisConnectionError(res);

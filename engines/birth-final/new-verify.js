@@ -52,8 +52,8 @@ function cleanVerifyError(status, json) {
 const REPORT_LABELS = [
   ['name', /^name$/i, /^নাম$/],
   ['sex', /^sex$/i, /^লিঙ্গ$/],
-  ['fatherName', /^father'?s name$/i, /^পিতার নাম$/],
-  ['motherName', /^mother'?s name$/i, /^মাতার নাম$/],
+  ['fatherName', /^father'?s? name$/i, /^পিতার নাম$/],
+  ['motherName', /^mother'?s? name$/i, /^মাতার নাম$/],
   ['placeOfBirth', /^place of birth$/i, /^জন্মস্থান$/],
   ['permanentAddress', /^permanent address$/i, /^স্থায়ী ঠিকানা$/],
   ['dateOfRegistration', /^date of registration$/i, /^নিবন্ধনের তারিখ$/],
@@ -91,7 +91,13 @@ function mapReportText(text, entry) {
   for (let i = 0; i < lines.length; i++) {
     const key = labelAt[i];
     if (!key) continue;
-    const values = inline[i] ? [inline[i].value] : [];
+    const values = [];
+    if (inline[i]) {
+      const v = inline[i].value;
+      const bnAt = v.search(BN_RE);
+      if (bnAt > 0) { values.push(v.slice(0, bnAt).trim(), v.slice(bnAt).trim()); }
+      else values.push(v);
+    }
     for (let j = i + 1; j < lines.length && !labelAt[j] && values.length < 4; j++) {
       if (/^information \(/i.test(lines[j]) || /^nb:/i.test(lines[j])) continue;
       values.push(lines[j]);
@@ -250,17 +256,169 @@ async function extractPdfTextPdfjs(buf) {
   finally { try { if (doc) await doc.destroy(); } catch (_) {} }
 }
 
-/* Last resort for image-only reports: OCR a rendered page image
-   (server renders via its existing Chrome). English+Bangla.
-   Guarded: missing dep returns ''. Canvas rendering is NOT used:
-   @napi-rs/canvas segfaulted in testing — never crash the engine. */
-async function ocrFromPng(pngBuf) {
+/* Image-only report (live diag 2026-12-26: pdfBytes=117225
+   streams=2 images=1 tj=1 filters=FlateDecode:2, via=ocr
+   textLen=0): the report page is ONE FlateDecode image XObject.
+   Chrome-render screenshot OCR returned zero (viewer/file/timing
+   fragile on the small server), so extract that image directly:
+   inflate raw pixels, undo PNG predictor, encode PNG in pure JS.
+   DCTDecode passes through as JPEG. No canvas, no native deps. */
+const _crcTable = (() => {
+  const t = new Int32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c; }
+  return t;
+})();
+function _crc32(buf) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) c = _crcTable[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+function encodePng(width, height, rgba) {
+  const zlib = require('zlib');
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(_crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; ihdr[9] = 6; // 8-bit RGBA
+  const stride = width * 4;
+  const raw = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y++) rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+function undoPredictor(data, width, height, comps, predictor, columns) {
+  if (!predictor || predictor === 1) return data;
+  const rowBytes = columns || width * comps;
+  if (predictor === 2) { // TIFF horizontal differencing
+    const out = Buffer.from(data);
+    for (let y = 0; y < height; y++) {
+      const off = y * rowBytes;
+      for (let i = comps; i < rowBytes; i++) out[off + i] = (out[off + i] + out[off + i - comps]) & 0xFF;
+    }
+    return out;
+  }
+  if (predictor >= 10) { // PNG row filters, 1 tag byte per row
+    const out = Buffer.alloc(rowBytes * height);
+    let prev = Buffer.alloc(rowBytes);
+    for (let y = 0; y < height; y++) {
+      const srcOff = y * (rowBytes + 1);
+      const tag = data[srcOff];
+      const row = Buffer.from(data.slice(srcOff + 1, srcOff + 1 + rowBytes));
+      for (let i = 0; i < rowBytes; i++) {
+        const a = i >= comps ? row[i - comps] : 0;
+        const b = prev[i];
+        const c = i >= comps ? prev[i - comps] : 0;
+        if (tag === 1) row[i] = (row[i] + a) & 0xFF;
+        else if (tag === 2) row[i] = (row[i] + b) & 0xFF;
+        else if (tag === 3) row[i] = (row[i] + ((a + b) >> 1)) & 0xFF;
+        else if (tag === 4) {
+          const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+          row[i] = (row[i] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 0xFF;
+        }
+      }
+      row.copy(out, y * rowBytes);
+      prev = row;
+    }
+    return out;
+  }
+  return data;
+}
+/* Returns largest image as {buf, width, height, kind} or null.
+   Diag counts only via optional diag object (never values). */
+function extractPdfImage(buf, diag) {
+  const zlib = require('zlib');
+  const raw = Buffer.isBuffer(buf) ? buf : Buffer.from(buf || '');
+  const latin = raw.toString('latin1');
+  let best = null;
+  let idx = 0;
+  while (true) {
+    const a = latin.indexOf('stream', idx); if (a < 0) break;
+    if (latin.slice(a - 3, a) === 'end') { idx = a + 6; continue; }
+    let start = a + 6;
+    if (raw[start] === 13) start++;
+    if (raw[start] === 10) start++;
+    const b = latin.indexOf('endstream', start); if (b < 0) break;
+    idx = b + 9;
+    const dict = latin.slice(Math.max(0, latin.lastIndexOf('obj', a)), a);
+    if (!/\/Subtype\s*\/Image/.test(dict)) continue;
+    const num = (re) => { const m = dict.match(re); return m ? parseInt(m[1], 10) : 0; };
+    const width = num(/\/Width\s+(\d+)/), height = num(/\/Height\s+(\d+)/);
+    const bpc = num(/\/BitsPerComponent\s+(\d+)/) || 8;
+    const filter = (dict.match(/\/Filter\s*(?:\[\s*)?\/([A-Za-z0-9]+)/) || [])[1] || '';
+    const cs = (dict.match(/\/ColorSpace\s*(?:\[\s*)?\/([A-Za-z0-9]+)/) || [])[1] || '';
+    if (diag) { diag.imgW = width; diag.imgH = height; diag.imgFilter = filter || '-'; diag.imgCs = cs || '-'; diag.imgBpc = bpc; }
+    if (!width || !height || width * height > 40000000) continue;
+    let end = b;
+    while (end > start && (raw[end - 1] === 10 || raw[end - 1] === 13)) end--;
+    const stream = raw.slice(start, end);
+    try {
+      if (filter === 'DCTDecode') {
+        const cand = { buf: Buffer.from(stream), width, height, kind: 'jpeg' };
+        if (!best || width * height > best.width * best.height) best = cand;
+        continue;
+      }
+      if (filter && filter !== 'FlateDecode' && filter !== 'Fl') { if (diag) diag.imgErr = 'filter-' + filter; continue; }
+      if (bpc !== 8) { if (diag) diag.imgErr = 'bpc-' + bpc; continue; }
+      const comps = /CMYK/.test(cs) ? 4 : /RGB/.test(cs) ? 3 : 1;
+      let pixels = filter ? zlib.inflateSync(stream) : Buffer.from(stream);
+      pixels = undoPredictor(pixels, width, height, comps,
+        num(/\/Predictor\s+(\d+)/), num(/\/Columns\s+(\d+)/));
+      if (pixels.length < width * height * comps) { if (diag) diag.imgErr = 'short-pixels'; continue; }
+      const rgba = Buffer.alloc(width * height * 4);
+      for (let i = 0, n = width * height; i < n; i++) {
+        const sOff = i * comps, dOff = i * 4;
+        if (comps === 3) { rgba[dOff] = pixels[sOff]; rgba[dOff + 1] = pixels[sOff + 1]; rgba[dOff + 2] = pixels[sOff + 2]; }
+        else if (comps === 4) {
+          rgba[dOff] = 255 - Math.min(255, pixels[sOff] + pixels[sOff + 3]);
+          rgba[dOff + 1] = 255 - Math.min(255, pixels[sOff + 1] + pixels[sOff + 3]);
+          rgba[dOff + 2] = 255 - Math.min(255, pixels[sOff + 2] + pixels[sOff + 3]);
+        } else { rgba[dOff] = rgba[dOff + 1] = rgba[dOff + 2] = pixels[sOff]; }
+        rgba[dOff + 3] = 255;
+      }
+      const cand = { buf: encodePng(width, height, rgba), width, height, kind: 'png' };
+      if (!best || width * height > best.width * best.height) best = cand;
+    } catch (e) { if (diag) diag.imgErr = (e && e.code) || 'decode-failed'; }
+  }
+  if (diag && best) { diag.imgBytes = best.buf.length; diag.imgKind = best.kind; }
+  return best;
+}
+
+/* OCR an image buffer (eng+ben). Traineddata downloads once from
+   CDN and caches under the engine dir (writable deploy tree);
+   if ben fails (download/cache), retry eng-only so English
+   fields still map. Diag: stage/langs/textLen/error-name only. */
+async function ocrFromPng(pngBuf, diag) {
   let Tesseract;
-  try { Tesseract = require('tesseract.js'); } catch (_) { return ''; }
-  try {
-    const { data } = await Tesseract.recognize(pngBuf, 'eng+ben');
-    return (data && data.text) || '';
-  } catch (_) { return ''; }
+  try { Tesseract = require('tesseract.js'); } catch (_) { if (diag) diag.ocrErr = 'no-tesseract'; return ''; }
+  const path = require('path');
+  const cachePath = path.join(__dirname, '.tessdata-cache');
+  for (const langs of ['eng+ben', 'eng']) {
+    let worker;
+    try {
+      if (diag) { diag.ocrStage = 'worker'; diag.ocrLangs = langs; }
+      worker = await Tesseract.createWorker(langs, undefined, {
+        cachePath,
+        logger: (m) => { if (diag && m && m.status) diag.ocrStage = String(m.status).replace(/\s+/g, '-').slice(0, 40); },
+      });
+      if (diag) diag.ocrStage = 'recognize';
+      const { data } = await Promise.race([
+        worker.recognize(pngBuf),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('ocr-timeout')), 90000)),
+      ]);
+      const text = (data && data.text) || '';
+      if (diag) { diag.ocrTextLen = text.length; diag.ocrStage = 'done'; }
+      if (text.trim().length >= 40 || langs === 'eng') return text;
+    } catch (e) {
+      if (diag) diag.ocrErr = String((e && (e.code || e.message)) || 'ocr-failed').replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 60);
+    } finally { try { if (worker) await worker.terminate(); } catch (_) {} }
+  }
+  return '';
 }
 
 
@@ -296,4 +454,4 @@ async function fetchAltchaChallenge({ fetchImpl, base, ua, timeoutMs = 18000, lo
   return { ok: false, ...last };
 }
 
-module.exports = { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, pdfStructureDiag };
+module.exports = { fetchAltchaChallenge, buildVerificationBody, isPdfBuffer, cleanVerifyError, mapReportText, extractPdfTextJs, extractPdfTextPdfjs, ocrFromPng, extractPdfImage, encodePng, pdfStructureDiag };
