@@ -177,3 +177,35 @@ body .abc-unlock-trigger > span { white-space: normal; text-overflow: clip; }
   .abc-unlock-btn, body .abc-unlock-trigger { transition: none; }
   .abc-unlock-btn:not(:disabled), body .abc-unlock-trigger:not(:disabled) { transform: none; }
 }
+
+/* Keep the unlock action with its two fields, even in narrow result columns. */
+.abc-record-lock {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid rgba(48, 151, 112, .33);
+  border-radius: 14px;
+  background: rgba(19, 141, 95, .07);
+  container-type: inline-size;
+  animation: abc-card-in .22s ease-out both;
+}
+.abc-lock-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 9px;
+  color: var(--text, #164233);
+  font-size: .86rem;
+  font-weight: 700;
+}
+.abc-lock-controls { display: grid; align-items: center; gap: 8px; }
+.abc-lock-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.abc-lock-fields > div { min-width: 0; padding: 6px 8px; border-radius: 8px; background: rgba(19, 141, 95, .08); }
+.abc-lock-fields dt { color: var(--muted, #46675b); font-size: .78rem; }
+.abc-lock-fields dd { margin: 0; color: var(--text, #164233); overflow-wrap: anywhere; font-weight: 600; }
+.abc-lock-controls > .abc-unlock-trigger { width: 100%; }
+@container (min-width: 330px) {
+  .abc-lock-controls { grid-template-columns: minmax(0, 1fr) auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .abc-record-lock { animation: none; }
+}
