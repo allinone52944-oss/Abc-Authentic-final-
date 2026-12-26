@@ -57,7 +57,7 @@ test('server exchanges a 120-second HMAC, scopes the cookie and hides the upstre
   const exp = Math.floor(Date.now() / 1000) + 120;
   const sig = createHmac('sha256', secret).update('sso.v1.' + exp).digest('hex');
   fetch.mockResolvedValueOnce(accepted()).mockResolvedValueOnce(new Response(
-    '<head><title>Old title</title></head><script src="' + host + '/assets/main.js"></script>',
+    '<head><title>Old title</title></head><body><script src="' + host + '/assets/main.js"></script></body>',
     { headers: { 'Content-Type': 'text/html', 'Link': host, 'Set-Cookie': 'other=unsafe' } }
   ));
   const res = await get().set('Authorization', 'Bearer never-forward').expect(200);
@@ -76,6 +76,7 @@ test('server exchanges a 120-second HMAC, scopes the cookie and hides the upstre
   expect(res.headers['set-cookie'][0]).not.toContain('Domain');
   expect(res.text).toContain('<title>ABC Engine</title>');
   expect(res.text).toContain('/js/abc-session-guard.js');
+  expect(res.text).toContain('<a href="/dashboard.html"><span aria-hidden="true">←</span> ড্যাশবোর্ডে ফিরুন</a>');
   expect(res.text).toContain('/abc-engine/assets/main.js');
   for (const value of [host, secret, sig, 'never-forward']) {
     expect(JSON.stringify(res.headers) + res.text).not.toContain(value);

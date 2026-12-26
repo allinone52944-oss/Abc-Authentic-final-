@@ -27,3 +27,25 @@
 @media (prefers-reduced-motion: reduce) {
   .abc-launch #launchStatus::before { animation: none !important; }
 }
+
+.abc-engine-return {
+  display: flex;
+  align-items: center;
+  padding: 6px clamp(12px, 3vw, 28px);
+  background: var(--card, #f0f8f4);
+  border-bottom: 1px solid var(--border, #c6ded4);
+  font: 600 0.95rem/1.4 "Hind Siliguri", system-ui, sans-serif;
+}
+.abc-engine-return a {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: #f4fffa;
+  background: #086749;
+}
+.abc-engine-return a:hover { background: #064b36; }
+.abc-engine-return a:focus-visible { outline: 2px solid #15956b; outline-offset: 3px; }
