@@ -1029,10 +1029,8 @@ app.post('/api/verify', async (req, res) => {
         // Success: BDRIS returned the Birth Verification Report PDF.
         // It lives only in this request's memory; fields are mapped
         // from its text, entry values as the floor.
-        let text = await extractPdfTextPdfjs(buf);
-        let via = 'pdfjs';
-        if (!text || text.trim().length < 40) { text = await extractPdfText(buf); via = 'pymupdf'; }
-        if (!text || text.trim().length < 40) { text = extractPdfTextJs(buf); via = 'js'; }
+        const parseStarted = performance.now();
+        const dg = pdfStructureDiag(buf);
         const entry = {
             brn: String(brn).trim(),
             dob: String(dob).trim(),
@@ -1041,19 +1039,40 @@ app.post('/api/verify', async (req, res) => {
         const parsedFields = ['registrationDate', 'office1', 'sex', 'fatherNameBn',
             'fatherNameEn', 'motherNameBn', 'motherNameEn'];
         const countFields = record => parsedFields.filter(key => record[key]).length;
-        let mapped = mapReportText(text, entry);
+        let text = '';
+        let via = 'pdfjs';
         let ocrDiag = null;
-        const visibleFields = countFields(mapped);
-        // An image-only report may still yield bytes that look like PDF text.
-        // Run OCR when direct extraction could not recover the report fields.
-        if (visibleFields < parsedFields.length && pdfStructureDiag(buf).images) {
+        let candidate;
+        // Single-image scans without font resources cannot supply selectable
+        // text. Read the embedded image first and keep the text fallbacks
+        // available if OCR fails.
+        const imageOnly = dg.images === 1 && !dg.objStm && !dg.encrypted &&
+            !/\/Font\b/.test(buf.toString('latin1'));
+        if (imageOnly) {
             const ocr = await extractPdfTextViaOcr(buf);
             ocrDiag = ocr.diag;
-            const candidate = mapReportText(ocr.text, entry);
-            if (countFields(candidate) > visibleFields) {
+            candidate = mapReportText(ocr.text, entry);
+            if (countFields(candidate) > 0) {
                 text = ocr.text;
                 via = 'ocr';
-                mapped = candidate;
+            }
+        }
+        let mapped = candidate;
+        if (via !== 'ocr') {
+            text = await extractPdfTextPdfjs(buf);
+            if (!text || text.trim().length < 40) { text = await extractPdfText(buf); via = 'pymupdf'; }
+            if (!text || text.trim().length < 40) { text = extractPdfTextJs(buf); via = 'js'; }
+            mapped = mapReportText(text, entry);
+            const visibleFields = countFields(mapped);
+            if (!imageOnly && visibleFields < parsedFields.length && dg.images) {
+                const ocr = await extractPdfTextViaOcr(buf);
+                ocrDiag = ocr.diag;
+                candidate = mapReportText(ocr.text, entry);
+                if (countFields(candidate) > visibleFields) {
+                    text = ocr.text;
+                    via = 'ocr';
+                    mapped = candidate;
+                }
             }
         }
         const data = normalizeBdrisData(mapped);
@@ -1075,8 +1094,8 @@ app.post('/api/verify', async (req, res) => {
             ...BILINGUAL_LABELS.flatMap(([name]) => [name + 'Bn', name + 'En'])]
             .filter(k => !data[k]);
         if (miss.length) data.missingFields = miss;
-        const dg = pdfStructureDiag(buf);
         console.log('[birth-verify-map] pdfBytes=' + buf.length + ' textLen=' + String(text || '').length + ' missing=' + miss.length + ' via=' + via +
+            ' parseMs=' + Math.round(performance.now() - parseStarted) +
             ' streams=' + dg.streams + ' inflated=' + dg.inflated + ' tj=' + dg.tj + ' images=' + dg.images + ' objStm=' + dg.objStm +
             ' type0=' + dg.type0 + ' cid=' + dg.cidFont + ' tt=' + dg.trueType + ' t1=' + dg.type1 + ' t3=' + dg.type3 +
             ' toUni=' + dg.toUnicode + ' enc=' + dg.encrypted + ' filters=' + dg.filters +
