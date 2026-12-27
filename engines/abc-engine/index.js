@@ -185,7 +185,7 @@ async function proxy(req, res, config, session, target) {
   }
   const controller = new AbortController();
   res.once('close', () => controller.abort());
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(shard ? 240000 : 45000)]);
   const headers = { Accept: req.get('Accept') || '*/*' };
   if (!shard && req.get('Range')) headers.Range = req.get('Range');
   const auth = target.pathname === '/api/auth';
