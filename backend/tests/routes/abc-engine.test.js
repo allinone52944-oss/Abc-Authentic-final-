@@ -8,7 +8,16 @@ const express = require('express');
 const request = require('supertest');
 const db = require('../../db');
 const { signAccess } = require('../../auth');
+const searchFs = require('node:fs');
+const searchDir = searchFs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'abc-index-test-'));
+const originalSearchDir = process.env.ABC_ENGINE_SEARCH_DIR;
+process.env.ABC_ENGINE_SEARCH_DIR = searchDir;
 const handler = require('../../lib/abcEngineSso');
+afterAll(() => {
+  if (originalSearchDir === undefined) delete process.env.ABC_ENGINE_SEARCH_DIR;
+  else process.env.ABC_ENGINE_SEARCH_DIR = originalSearchDir;
+  searchFs.rmSync(searchDir, { recursive: true, force: true });
+});
 const { notifySuccess } = require('../../lib/telegramNotify');
 const { notifyAdmins } = require('../../utils/push');
 
@@ -376,3 +385,39 @@ test('streams a shard larger than the previous limit and discards private fields
   expect(rows).toBe(count);
   expect(bytes).toBeGreaterThan(0);
 }, 45000);
+
+test('search requires login and explicit service access and does not call payment', async () => {
+  const data = { shardId: 'abcdef123456', name: 'নমুনা' };
+  const search = cookie => request(app).post('/abc-engine/_search').set('Cookie', cookie || '').send(data);
+  await search().expect(401);
+  db.query.mockResolvedValueOnce({ rows: [{ access_enabled: false, schedule: {} }] });
+  await search(proof).expect(403);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(db.withTransaction).not.toHaveBeenCalled();
+});
+
+test('search returns at most thirty indexed previews without number or date', async () => {
+  const shardId = 'abcdef123456';
+  const example = Array.from({ length: 45 }, (_, i) => [
+    'private-number-' + i, 'নমুনা ব্যক্তি', '', 0, '', 0, '1991-12-25', null, '', 'নমুনা ঠিকানা',
+    '', '', '', '',
+  ]);
+  fetch.mockResolvedValueOnce(accepted()).mockResolvedValueOnce(new Response(JSON.stringify({ r: example })));
+  const search = () => request(app).post('/abc-engine/_search').set('Cookie', proof).send({ shardId, name: 'নমুনা' });
+  await search().expect(202);
+  let result;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    result = await search();
+    if (result.status !== 202) break;
+    await new Promise(resolve => setTimeout(resolve, 80));
+  }
+  expect(result.status).toBe(200);
+  expect(result.body.results).toHaveLength(30);
+  expect(result.body.results[0]).toMatchObject({ name: 'নমুনা ব্যক্তি', address: 'নমুনা ঠিকানা' });
+  expect(result.text).not.toContain('private-number');
+  expect(result.text).not.toContain('1991-12-25');
+  expect(result.body.results[0]).not.toHaveProperty('dob');
+  expect(result.body.results[0]).not.toHaveProperty('number');
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(db.withTransaction).not.toHaveBeenCalled();
+}, 12000);

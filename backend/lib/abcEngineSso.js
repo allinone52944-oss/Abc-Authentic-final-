@@ -2,6 +2,7 @@
 
 const engine = require('../../engines/abc-engine');
 const db = require('../db');
+const { findRecords } = require('./abcEngineSearch');
 const { watchAccess } = require('./abcEngineAccess');
 const { serviceAcceptsNewWork } = require('./serviceAvailability');
 const { readEngineSession } = require('./abcEngineSession');
@@ -51,6 +52,7 @@ module.exports = async function abcEngineProxy(req, res) {
   if (!['GET', 'HEAD'].includes(req.method) &&
       !(target.pathname === '/_unlock' && req.method === 'POST') &&
       !(target.pathname === '/_diag' && req.method === 'POST') &&
+      !(target.pathname === '/_search' && req.method === 'POST') &&
       !(target.pathname === '/api/auth' && ['POST', 'DELETE'].includes(req.method))) {
     return res.sendStatus(405);
   }
@@ -72,6 +74,22 @@ module.exports = async function abcEngineProxy(req, res) {
     }
     if (rows.length !== 1 || rows[0].access_enabled !== true || !serviceAcceptsNewWork(rows[0])) {
       return res.status(403).json({ error: 'SERVICE_UNAVAILABLE' });
+    }
+    if (target.pathname === '/_search') {
+      if (req.method !== 'POST') return res.sendStatus(405);
+      const { shardId, name, guardian, mother, gender } = req.body || {};
+      const textFields = [name, guardian, mother];
+      if (typeof shardId !== 'string' || !/^[a-f0-9]{12}$/.test(shardId) ||
+          textFields.some(value => value != null && (typeof value !== 'string' || value.length > 100)) ||
+          !textFields.some(value => /\p{L}.*\p{L}/u.test(value || '')) ||
+          (gender && !['male', 'female'].includes(gender))) {
+        return res.status(400).json({ error: 'SEARCH_INPUT_REQUIRED' });
+      }
+      const result = await findRecords(shardId, { name, guardian, mother, gender },
+        signal => engine.fetchSearchShard(config, shardId, signal),
+        (row, index) => engine.searchPreview(config.secret, shardId, row, index));
+      const status = { ready: 200, preparing: 202, busy: 429, unavailable: 503 }[result.state];
+      return res.status(status).json(result);
     }
     if (target.pathname === '/_unlock') {
       const price = rows[0].custom_price != null ? Number(rows[0].custom_price) : Number(rows[0].price) || 0;

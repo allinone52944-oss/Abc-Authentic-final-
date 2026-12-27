@@ -31,7 +31,7 @@ async function* decode(body) {
   }
 }
 
-async function* redactShardStream(body, redactRow) {
+async function* redactShardStream(body, redactRow, { rowsOnly = false } = {}) {
   const parser = new JSONParser({ paths: ['$.r.*', '$.div', '$.dist', '$.upz'], keepStack: false });
   const metadata = { div: '', dist: '', upz: '' };
   let size = 0;
@@ -63,10 +63,11 @@ async function* redactShardStream(body, redactRow) {
       return;
     }
     if (stack.length !== 2 || !Array.isArray(parent) || key !== count) throw new Error('Invalid shard row');
-    pending.push((count ? ',' : '') + JSON.stringify(redactRow(value, count)));
+    const row = JSON.stringify(redactRow(value, count));
+    pending.push(rowsOnly ? row + '\n' : (count ? ',' : '') + row);
     count++;
   };
-  yield '{"r":[';
+  if (!rowsOnly) yield '{"r":[';
   for await (const chunk of decode(body)) {
     size += chunk.length;
     if (size > 256 * 1024 * 1024) throw new Error('Shard too large');
@@ -77,7 +78,7 @@ async function* redactShardStream(body, redactRow) {
   }
   if (!parser.isEnded) parser.end();
   if (!foundRows) throw new Error('Invalid shard');
-  yield '],' + JSON.stringify(metadata).slice(1);
+  if (!rowsOnly) yield '],' + JSON.stringify(metadata).slice(1);
 }
 
 module.exports = { redactShardStream };

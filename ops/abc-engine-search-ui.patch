@@ -1,0 +1,86 @@
+diff --git a/src/App.jsx b/src/App.jsx
+index 1337932..2faca0b 100644
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -167,0 +168 @@ export default function App() {
++  const serverSearch = window.location.pathname.startsWith('/abc-engine/')
+@@ -205,0 +207,2 @@ export default function App() {
++  const searchRequest = useRef(null)
++  useEffect(() => () => searchRequest.current?.abort(), [])
+@@ -403,0 +407 @@ export default function App() {
++    searchRequest.current?.abort()
+@@ -405,0 +410,6 @@ export default function App() {
++    if (serverSearch) {
++      setLoadingShard(false); setSearchOut(null); setManifestErr('')
++      const meta = manifest?.shards.find((area) => area.id === sid)
++      setLoadedShard(meta ? { meta } : null)
++      return
++    }
+@@ -429 +439 @@ export default function App() {
+-  const runSearch = (e) => {
++  const runSearch = async (e) => {
+@@ -432,0 +443,38 @@ export default function App() {
++    if (serverSearch) {
++      searchRequest.current?.abort()
++      const controller = new AbortController()
++      searchRequest.current = controller
++      setLoadingShard(true); setManifestErr(''); setSearchOut(null)
++      try {
++        const body = JSON.stringify({ shardId, name, guardian: father, mother, gender })
++        const started = Date.now()
++        while (!controller.signal.aborted && Date.now() - started < 420000) {
++          const response = await fetch('./_search', {
++            method: 'POST', credentials: 'same-origin', signal: controller.signal,
++            headers: { 'Content-Type': 'application/json' }, body,
++          })
++          const result = await response.json()
++          if (response.status === 202 || response.status === 429) {
++            setManifestErr('এই এলাকার দ্রুত অনুসন্ধান প্রস্তুত হচ্ছে…')
++            await new Promise(resolve => setTimeout(resolve, 3500))
++            continue
++          }
++          if (!response.ok) throw new Error(response.status === 400
++            ? 'নাম বা অভিভাবকের নাম লিখে আবার খুঁজুন।'
++            : 'অনুসন্ধান সম্পন্ন হয়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।')
++          if (controller.signal.aborted) return
++          const meta = loadedShard.meta
++          setManifestErr('')
++          setSearchOut({ ...result, results: result.results.map(item => ({
++            ...item, division_bn: meta.div_bn, district_bn: meta.dist_bn, upazila_bn: meta.upz_name,
++          })) })
++          return
++        }
++        if (!controller.signal.aborted) setManifestErr('প্রস্তুত হতে বেশি সময় লাগছে। আবার খুঁজুন।')
++      } catch (error) {
++        if (!controller.signal.aborted) setManifestErr(error.message)
++      } finally {
++        if (searchRequest.current === controller) setLoadingShard(false)
++      }
++      return
++    }
+@@ -436,0 +485,2 @@ export default function App() {
++    searchRequest.current?.abort()
++    setSearchOut(null); setLoadingShard(false); setManifestErr('')
+@@ -438 +488 @@ export default function App() {
+-    if (loadedShard) setSearchOut(searchInShard(loadedShard.voters, { name: '', father: '', mother: '', voter_no: '', gender: '' }))
++    if (!serverSearch && loadedShard) setSearchOut(searchInShard(loadedShard.voters, { name: '', father: '', mother: '', voter_no: '', gender: '' }))
+@@ -443,0 +494 @@ export default function App() {
++    if (serverSearch) return null
+@@ -446 +497 @@ export default function App() {
+-  }, [lockMode, familyCenter, serverFamilyData, loadedShard])
++  }, [lockMode, serverSearch, familyCenter, serverFamilyData, loadedShard])
+@@ -675 +726 @@ export default function App() {
+-                onChange={(e) => { setDivId(e.target.value); setDistBn(''); setShardId(''); setLoadedShard(null); setSearchOut(null) }}
++                onChange={(e) => { setDivId(e.target.value); setDistBn(''); selectShardAndLoad('') }}
+@@ -683 +734 @@ export default function App() {
+-                onChange={(e) => { setDistBn(e.target.value); setShardId(''); setLoadedShard(null); setSearchOut(null) }}
++                onChange={(e) => { setDistBn(e.target.value); selectShardAndLoad('') }}
+@@ -709 +760 @@ export default function App() {
+-              {!lockMode && (
++              {!lockMode && !serverSearch && (
+@@ -853 +904 @@ export default function App() {
+-                      <button
++                      {(!serverSearch || lockMode) && (<button
+@@ -859 +910 @@ export default function App() {
+-                      </button>
++                      </button>)}

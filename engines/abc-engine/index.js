@@ -178,6 +178,34 @@ function brandText(text, config, isHtml, isScript) {
   return value;
 }
 
+async function fetchSearchShard(config, id, signal) {
+  const sess = await exchange(config, signal);
+  const response = await fetch(config.origin + '/data/shards/' + id + '.json.gz', {
+    signal, redirect: 'error', headers: { Cookie: cookie + '=' + sess.value },
+  });
+  if (response.status !== 200 || !response.body) {
+    await response.body?.cancel();
+    throw new Error('Search source unavailable');
+  }
+  return response.body;
+}
+
+function searchPreview(secret, id, row, index) {
+  if (!Array.isArray(row) || row.length < 14 ||
+      row.slice(0, 14).some(field => field !== null && typeof field === 'object')) {
+    throw new Error('Invalid shard row');
+  }
+  return {
+    id: index + 1, rowIndex: index, shardId: id, record_id: id + ':' + index,
+    unlockToken: unlockToken(secret, id, index, row),
+    name: String(row[1] ?? ''), father: String(row[2] ?? ''),
+    father_label: row[3] ? 'স্বামী' : 'পিতা', mother: String(row[4] ?? ''),
+    gender: row[5] ? 'female' : 'male', age: row[7] || null,
+    occupation: String(row[8] ?? ''), address: String(row[9] ?? ''),
+    area_name: String(row[11] ?? ''), union_ward: String(row[12] ?? ''), serial: String(row[13] ?? ''),
+  };
+}
+
 async function proxy(req, res, config, session, target) {
   const shard = shardPath.test(target.pathname);
   if (target.pathname.startsWith('/data/') && !shard && target.pathname !== '/data/manifest.json') {
@@ -285,4 +313,4 @@ function setSession(res, session) {
   else res.clearCookie(cookie, cookieOptions);
 }
 
-module.exports = { configuration, targetFor, proxy, prefix, cookieOptions, unlockToken, parseUnlockToken, fetchUnlockRecord, brandText, unlockScriptCspHash };
+module.exports = { configuration, targetFor, proxy, prefix, cookieOptions, unlockToken, parseUnlockToken, fetchUnlockRecord, fetchSearchShard, searchPreview, brandText, unlockScriptCspHash };
