@@ -4,11 +4,17 @@ import sqlite3
 import sys
 import time
 import unicodedata
+from pathlib import Path
+
+with Path(__file__).with_name("abcEngineNameAliases.json").open(encoding="utf-8") as aliases:
+    NAME_ALIASES = json.load(aliases)
+
+BN_EQUIVALENTS = str.maketrans("ীূষশণৎ", "িুসসনত")
 
 
 def normalize(text):
     value = unicodedata.normalize("NFC", str(text or "")).casefold()
-    value = value.replace("য়", "য").translate(str.maketrans("ীূষশণৎ", "িুসসনত"))
+    value = value.replace("য়", "য").translate(BN_EQUIVALENTS)
     return " ".join("".join(
         ch if unicodedata.category(ch)[0] in "LMN" else " "
         for ch in value
@@ -41,31 +47,45 @@ def build(path):
         db.commit()
 
 
-def search(path):
-    start = time.monotonic()
-    query = json.load(sys.stdin.buffer)
+def find_previews(db, groups, gender, limit, seen=()):
     where = []
     params = []
     phrases = []
-    for field in ("name", "guardian", "mother"):
-        for token in normalize(query.get(field)).split():
-            where.append(f"instr({field}, ?) > 0")
-            params.append(token)
-            if len(token) >= 3:
-                phrases.append(f'{field} : "{token}"')
-    if not where:
-        print(json.dumps({"results": [], "took_ms": 0}))
-        return
-    if query.get("gender"):
+    for field, spellings in groups:
+        where.append("(" + " OR ".join(f"instr({field}, ?) > 0" for _ in spellings) + ")")
+        params.extend(spellings)
+        if all(len(spelling) >= 3 for spelling in spellings):
+            phrases.append("(" + " OR ".join(f'{field} : "{spelling}"' for spelling in spellings) + ")")
+    if gender:
         where.append("gender = ?")
-        params.append(query["gender"])
-    with contextlib.closing(sqlite3.connect("file:" + path + "?mode=ro", uri=True)) as db:
-        if phrases and db.execute("SELECT 1 FROM sqlite_master WHERE name = 'terms'").fetchone():
-            where.insert(0, "row_id IN (SELECT rowid FROM terms WHERE terms MATCH ?)")
-            params.insert(0, " AND ".join(phrases))
-        sql = "SELECT preview FROM records WHERE " + " AND ".join(where) + " ORDER BY row_id LIMIT 30"
-        results = [json.loads(row[0]) for row in db.execute(sql, params)]
-        print(json.dumps({"results": results, "took_ms": round((time.monotonic() - start) * 1000)}))
+        params.append(gender)
+    if seen:
+        where.append("row_id NOT IN (" + ", ".join("?" for _ in seen) + ")")
+        params.extend(seen)
+    if phrases and db.execute("SELECT 1 FROM sqlite_master WHERE name = 'terms'").fetchone():
+        where.insert(0, "row_id IN (SELECT rowid FROM terms WHERE terms MATCH ?)")
+        params.insert(0, " AND ".join(phrases))
+    sql = "SELECT row_id, preview FROM records WHERE " + " AND ".join(where) + " ORDER BY row_id LIMIT ?"
+    return db.execute(sql, [*params, limit]).fetchall()
+
+
+def search(path):
+    start = time.monotonic()
+    query = json.load(sys.stdin.buffer)
+    original = [(field, (token,)) for field in ("name", "guardian", "mother")
+                for token in normalize(query.get(field)).split()]
+    matches = []
+    if original:
+        preferred = [(field, tuple(dict.fromkeys(map(normalize, NAME_ALIASES.get(tokens[0], tokens)))))
+                     for field, tokens in original]
+        gender = query.get("gender")
+        with contextlib.closing(sqlite3.connect("file:" + path + "?mode=ro", uri=True)) as db:
+            matches = find_previews(db, preferred, gender, 30)
+            if preferred != original and len(matches) < 30:
+                seen = [row_id for row_id, _ in matches]
+                matches.extend(find_previews(db, original, gender, 30 - len(matches), seen))
+    results = [json.loads(preview) for _, preview in matches]
+    print(json.dumps({"results": results, "took_ms": round((time.monotonic() - start) * 1000)}))
 
 
 if __name__ == "__main__":

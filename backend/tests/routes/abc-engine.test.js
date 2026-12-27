@@ -399,7 +399,7 @@ test('search requires login and explicit service access and does not call paymen
 test('search returns at most thirty indexed previews without number or date', async () => {
   const shardId = 'abcdef123456';
   const example = Array.from({ length: 45 }, (_, i) => [
-    'private-number-' + i, 'নমুনা ব্যক্তি', '', 0, '', 0, '1991-12-25', null, '', 'নমুনা ঠিকানা',
+    'private-number-' + i, 'নমুনা হাসান', 'মোহাম্মদ করিম', 0, 'রহিমা বেগম', 0, '1991-12-25', null, '', 'নমুনা ঠিকানা',
     '', '', '', '',
   ]);
   fetch.mockResolvedValueOnce(accepted()).mockResolvedValueOnce(new Response(JSON.stringify({ r: example })));
@@ -413,7 +413,7 @@ test('search returns at most thirty indexed previews without number or date', as
   }
   expect(result.status).toBe(200);
   expect(result.body.results).toHaveLength(30);
-  expect(result.body.results[0]).toMatchObject({ name: 'নমুনা ব্যক্তি', address: 'নমুনা ঠিকানা' });
+  expect(result.body.results[0]).toMatchObject({ name: 'নমুনা হাসান', address: 'নমুনা ঠিকানা' });
   expect(result.text).not.toContain('private-number');
   expect(result.text).not.toContain('1991-12-25');
   expect(result.body.results[0]).not.toHaveProperty('dob');
@@ -421,6 +421,16 @@ test('search returns at most thirty indexed previews without number or date', as
   const miss = await request(app).post('/abc-engine/_search').set('Cookie', proof)
     .send({ shardId, name: 'মেলেনি এমন নমুনা' }).expect(200);
   expect(miss.body.results).toEqual([]);
+  const bangla = await request(app).post('/abc-engine/_search').set('Cookie', proof)
+    .send({ shardId, name: 'হাসান', guardian: 'মোহাম্মদ করিম' }).expect(200);
+  for (const name of ['Hasan', 'HASSAN', 'নমুনা Hasan']) {
+    const banglish = await request(app).post('/abc-engine/_search').set('Cookie', proof)
+      .send({ shardId, name, guardian: 'Mohammad Karim' }).expect(200);
+    expect(banglish.body.results).toEqual(bangla.body.results);
+    expect(banglish.body.results).toHaveLength(30);
+  }
+  expect(bangla.text).not.toContain('private-number');
+  expect(bangla.text).not.toContain('1991-12-25');
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(db.withTransaction).not.toHaveBeenCalled();
 }, 12000);
