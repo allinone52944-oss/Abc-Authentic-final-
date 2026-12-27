@@ -4,8 +4,10 @@ const { createHmac, createHash, timingSafeEqual } = require('node:crypto');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { promisify } = require('node:util');
-const { gunzip } = require('node:zlib');
+const { createGzip, gunzip } = require('node:zlib');
 const fs = require('node:fs');
+const os = require('node:os');
+const { redactShardStream } = require('../../backend/lib/abcEngineShardStream');
 const path = require('node:path');
 
 const unzip = promisify(gunzip);
@@ -35,25 +37,6 @@ async function readShard(body) {
   const parsed = JSON.parse(json.toString('utf8'));
   if (!Array.isArray(parsed.r)) throw new Error('Invalid shard');
   return parsed;
-}
-async function redactShard(body, shard, secret) {
-  const { r, div, dist, upz } = await readShard(body);
-  return {
-    div: String(div ?? ''), dist: String(dist ?? ''), upz: String(upz ?? ''),
-    r: r.map((row, index) => {
-      if (!Array.isArray(row) || row.length < 14 ||
-          row.slice(1, 14).some(value => value !== null && typeof value === 'object')) {
-        throw new Error('Invalid shard row');
-      }
-      const safe = row.slice(0, 14);
-      // Opaque HMAC token only — number/DOB never reach the browser
-      // until the paid unlock endpoint verifies this token.
-      safe[14] = unlockToken(secret, shard, index, row);
-      safe[0] = '';
-      safe[6] = '';
-      return safe;
-    }),
-  };
 }
 // Fetch one record server-side for a paid unlock. Token binds shard,
 // row index and the protected values; any tamper fails verification.
@@ -253,7 +236,29 @@ async function proxy(req, res, config, session, target) {
   if (shard) {
     if (req.method === 'HEAD') return res.status(200).type('json').end();
     if (upstream.status !== 200 || !upstream.body) throw new Error('Incomplete shard');
-    return res.json(await redactShard(upstream.body, target.pathname.split('/').pop().replace('.json.gz',''), config.secret));
+    const temp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'abc-shard-'));
+    const file = path.join(temp, 'redacted.json.gz');
+    const id = path.basename(target.pathname, '.json.gz');
+    try {
+      const redactRow = (row, index) => {
+        if (!Array.isArray(row) || row.length < 14 ||
+            row.slice(0, 14).some(field => field !== null && typeof field === 'object')) {
+          throw new Error('Invalid shard row');
+        }
+        const safe = row.slice(0, 14);
+        safe[14] = unlockToken(config.secret, id, index, row);
+        safe[0] = '';
+        safe[6] = '';
+        return safe;
+      };
+      await pipeline(redactShardStream(upstream.body, redactRow), createGzip({ level: 1 }),
+        fs.createWriteStream(file, { mode: 0o600 }), { signal });
+      res.status(200).type('json').set('Content-Encoding', 'gzip');
+      return await pipeline(fs.createReadStream(file), res, { signal });
+    } finally {
+      await fs.promises.unlink(file).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      await fs.promises.rmdir(temp);
+    }
   }
   const type = upstream.headers.get('content-type') || 'application/octet-stream';
   if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;.*)?$/i.test(type) || type.includes(target.hostname)) throw new Error('Invalid media type');
@@ -280,4 +285,4 @@ function setSession(res, session) {
   else res.clearCookie(cookie, cookieOptions);
 }
 
-module.exports = { configuration, targetFor, proxy, prefix, cookieOptions, unlockToken, parseUnlockToken, fetchUnlockRecord, redactShard, brandText, unlockScriptCspHash };
+module.exports = { configuration, targetFor, proxy, prefix, cookieOptions, unlockToken, parseUnlockToken, fetchUnlockRecord, brandText, unlockScriptCspHash };

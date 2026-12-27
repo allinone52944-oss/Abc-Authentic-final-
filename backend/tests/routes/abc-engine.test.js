@@ -340,3 +340,39 @@ describe('paid unlock', () => {
     expect(db.withTransaction).not.toHaveBeenCalled();
   });
 });
+
+test('streams a shard larger than the previous limit and discards private fields', async () => {
+  const { Readable, Writable } = require('node:stream');
+  const { pipeline } = require('node:stream/promises');
+  const { createGzip } = require('node:zlib');
+  const { redactShardStream } = require('../../lib/abcEngineShardStream');
+  const count = 250000;
+  const row = JSON.stringify(['hidden-id', 'নমুনা', '', 0, '', 0, 'hidden-date', null,
+    '', 'ক'.repeat(100), '', '', '', '']);
+  async function* input() {
+    yield '{"r":[';
+    for (let index = 0; index < count; index++) {
+      yield (index ? ',' : '') + row;
+    }
+    yield '],"div":"নমুনা","hidden":"private-metadata"}';
+  }
+  const compressed = Readable.from(input()).pipe(createGzip({ level: 1 }));
+  let rows = 0;
+  let bytes = 0;
+  await pipeline(redactShardStream(compressed, (value, index) => {
+    if (index !== rows++) throw new Error('Unexpected row index');
+    return [value[1]];
+  }), new Writable({
+    write(chunk, encoding, done) {
+      const output = chunk.toString('utf8');
+      if (/hidden-id|hidden-date|private-metadata/.test(output)) {
+        return done(new Error('Unexpected private data'));
+      }
+      bytes += chunk.length;
+      done();
+    },
+  }));
+  expect(Buffer.byteLength(row) * count).toBeGreaterThan(64 * 1024 * 1024);
+  expect(rows).toBe(count);
+  expect(bytes).toBeGreaterThan(0);
+}, 45000);

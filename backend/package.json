@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@streamparser/json": "0.0.22",
     "bcryptjs": "^2.4.3",
     "bwip-js": "^4.5.1",
     "compression": "^1.8.2",
