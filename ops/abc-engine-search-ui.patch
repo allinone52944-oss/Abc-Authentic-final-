@@ -1,5 +1,5 @@
 diff --git a/src/App.jsx b/src/App.jsx
-index 1337932..2faca0b 100644
+index 1337932..4591f6a 100644
 --- a/src/App.jsx
 +++ b/src/App.jsx
 @@ -167,0 +168 @@ export default function App() {
@@ -7,19 +7,45 @@ index 1337932..2faca0b 100644
 @@ -205,0 +207,2 @@ export default function App() {
 +  const searchRequest = useRef(null)
 +  useEffect(() => () => searchRequest.current?.abort(), [])
-@@ -403,0 +407 @@ export default function App() {
+@@ -293,0 +297,25 @@ export default function App() {
++  useEffect(() => {
++    if (!serverSearch || lockMode || !familyCenter || !manifest) return
++    let active = true
++    const meta = manifest.shards.find(area => area.id === familyCenter.shardId)
++    if (!meta) return
++    setServerFamilyData(null)
++    setServerFamilyLoading(true)
++    const cached = shardCacheRef.current.get(meta.id)
++    Promise.resolve(cached || loadShard(baseUrl, meta)).then((loaded) => {
++      if (!active) return
++      shardCacheRef.current.clear()
++      shardCacheRef.current.set(meta.id, loaded)
++      const record = loaded.voters.find(item => item.rowIndex === familyCenter.rowIndex)
++      if (!record) throw new Error('রেকর্ডটি পাওয়া যায়নি।')
++      setServerFamilyData(computeFamilyInShard(loaded.voters, record))
++    }).catch(() => {
++      if (!active) return
++      setFamilyCenter(null)
++      setManifestErr('পরিবারের তথ্য খোলা যায়নি। আবার চেষ্টা করুন।')
++    }).finally(() => {
++      if (active) setServerFamilyLoading(false)
++    })
++    return () => { active = false }
++  }, [serverSearch, lockMode, familyCenter, manifest, baseUrl])
++
+@@ -403,0 +432 @@ export default function App() {
 +    searchRequest.current?.abort()
-@@ -405,0 +410,6 @@ export default function App() {
+@@ -405,0 +435,6 @@ export default function App() {
 +    if (serverSearch) {
 +      setLoadingShard(false); setSearchOut(null); setManifestErr('')
 +      const meta = manifest?.shards.find((area) => area.id === sid)
 +      setLoadedShard(meta ? { meta } : null)
 +      return
 +    }
-@@ -429 +439 @@ export default function App() {
+@@ -429 +464 @@ export default function App() {
 -  const runSearch = (e) => {
 +  const runSearch = async (e) => {
-@@ -432,0 +443,38 @@ export default function App() {
+@@ -432,0 +468,38 @@ export default function App() {
 +    if (serverSearch) {
 +      searchRequest.current?.abort()
 +      const controller = new AbortController()
@@ -58,29 +84,24 @@ index 1337932..2faca0b 100644
 +      }
 +      return
 +    }
-@@ -436,0 +485,2 @@ export default function App() {
+@@ -436,0 +510,2 @@ export default function App() {
 +    searchRequest.current?.abort()
 +    setSearchOut(null); setLoadingShard(false); setManifestErr('')
-@@ -438 +488 @@ export default function App() {
+@@ -438 +513 @@ export default function App() {
 -    if (loadedShard) setSearchOut(searchInShard(loadedShard.voters, { name: '', father: '', mother: '', voter_no: '', gender: '' }))
 +    if (!serverSearch && loadedShard) setSearchOut(searchInShard(loadedShard.voters, { name: '', father: '', mother: '', voter_no: '', gender: '' }))
-@@ -443,0 +494 @@ export default function App() {
-+    if (serverSearch) return null
-@@ -446 +497 @@ export default function App() {
+@@ -443 +518 @@ export default function App() {
+-    if (lockMode) return serverFamilyData
++    if (lockMode || serverSearch) return serverFamilyData
+@@ -446 +521 @@ export default function App() {
 -  }, [lockMode, familyCenter, serverFamilyData, loadedShard])
 +  }, [lockMode, serverSearch, familyCenter, serverFamilyData, loadedShard])
-@@ -675 +726 @@ export default function App() {
+@@ -675 +750 @@ export default function App() {
 -                onChange={(e) => { setDivId(e.target.value); setDistBn(''); setShardId(''); setLoadedShard(null); setSearchOut(null) }}
 +                onChange={(e) => { setDivId(e.target.value); setDistBn(''); selectShardAndLoad('') }}
-@@ -683 +734 @@ export default function App() {
+@@ -683 +758 @@ export default function App() {
 -                onChange={(e) => { setDistBn(e.target.value); setShardId(''); setLoadedShard(null); setSearchOut(null) }}
 +                onChange={(e) => { setDistBn(e.target.value); selectShardAndLoad('') }}
-@@ -709 +760 @@ export default function App() {
+@@ -709 +784 @@ export default function App() {
 -              {!lockMode && (
 +              {!lockMode && !serverSearch && (
-@@ -853 +904 @@ export default function App() {
--                      <button
-+                      {(!serverSearch || lockMode) && (<button
-@@ -859 +910 @@ export default function App() {
--                      </button>
-+                      </button>)}
