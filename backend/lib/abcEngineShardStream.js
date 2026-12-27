@@ -70,7 +70,7 @@ async function* redactShardStream(body, redactRow, { rowsOnly = false } = {}) {
   if (!rowsOnly) yield '{"r":[';
   for await (const chunk of decode(body)) {
     size += chunk.length;
-    if (size > 256 * 1024 * 1024) throw new Error('Shard too large');
+    if (size > (rowsOnly ? 384 : 256) * 1024 * 1024) throw new Error('Shard too large');
     for (let offset = 0; offset < chunk.length; offset += 32768) {
       parser.write(chunk.subarray(offset, offset + 32768));
       if (pending.length) { yield pending.join(''); pending = []; }
