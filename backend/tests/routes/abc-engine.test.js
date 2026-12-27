@@ -418,6 +418,9 @@ test('search returns at most thirty indexed previews without number or date', as
   expect(result.text).not.toContain('1991-12-25');
   expect(result.body.results[0]).not.toHaveProperty('dob');
   expect(result.body.results[0]).not.toHaveProperty('number');
+  const miss = await request(app).post('/abc-engine/_search').set('Cookie', proof)
+    .send({ shardId, name: 'মেলেনি এমন নমুনা' }).expect(200);
+  expect(miss.body.results).toEqual([]);
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(db.withTransaction).not.toHaveBeenCalled();
 }, 12000);

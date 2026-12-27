@@ -1,5 +1,5 @@
 diff --git a/src/App.jsx b/src/App.jsx
-index 1337932..4591f6a 100644
+index 1337932..dcb2793 100644
 --- a/src/App.jsx
 +++ b/src/App.jsx
 @@ -167,0 +168 @@ export default function App() {
@@ -96,6 +96,9 @@ index 1337932..4591f6a 100644
 @@ -446 +521 @@ export default function App() {
 -  }, [lockMode, familyCenter, serverFamilyData, loadedShard])
 +  }, [lockMode, serverSearch, familyCenter, serverFamilyData, loadedShard])
+@@ -448 +523 @@ export default function App() {
+-  const perPage = 18
++  const perPage = serverSearch ? 30 : 18
 @@ -675 +750 @@ export default function App() {
 -                onChange={(e) => { setDivId(e.target.value); setDistBn(''); setShardId(''); setLoadedShard(null); setSearchOut(null) }}
 +                onChange={(e) => { setDivId(e.target.value); setDistBn(''); selectShardAndLoad('') }}
