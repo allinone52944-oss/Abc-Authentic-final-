@@ -180,14 +180,16 @@ async function family(bucket,key,q) {
     }
     return readRows(bucket,q.shardId,entry,etag,q.part)
   }
-  let relevant
+  let relevant, intervals
   if (q.family === 'center' && info[7]) {
     const stream = new Blob([bytes(info[7])]).stream().pipeThrough(new DecompressionStream('gzip'))
     const runs = await new Response(stream).json()
     const group = runs.findLast(pair => pair[0] <= q.index)?.[1]
     const selected = new Set()
+    intervals = []
     for (let i = 0; i < runs.length; i++) {
       if (runs[i][1] !== group) continue
+      intervals.push([runs[i][0], runs[i+1]?.[0] ?? Infinity])
       const last = runs[i+1] ? locate(runs[i+1][0]-1) : blocks-1
       for (let b = locate(runs[i][0]); b <= last; b++) selected.add(b)
     }
@@ -220,15 +222,21 @@ async function family(bucket,key,q) {
     const compact = (r,index) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],true,identity(r)]
     const center = {...ranking.peer(compact(row,q.index)),area_name:row[11]}
     if (!ranking.isMeaningfulHouse(center.house_key,row[11])) {
-      const candidates = [], source = new Map()
-      const area = JSON.stringify(row[10])
+      // Parse only the indexed runs. Drop duplicate copies before the expensive
+      // name normalization, always retaining the exact selected row.
+      const candidates = [], source = new Map(), seen = new Set([center.identity])
       for (const p of pages) {
-        for (let i=0;i<p.lines.length;i++) {
-          if (!p.lines[i].includes(area) && !p.lines[i].includes('\\u')) continue
-          const r = at(p,i)
-          if (r[10] !== row[10]) continue
-          source.set(p.base+i,r)
-          candidates.push(ranking.peer(compact(r,p.base+i)))
+        for (const [start,end] of intervals) {
+          const stop = Math.min(end, p.base + p.lines.length)
+          for (let index = Math.max(start,p.base); index < stop; index++) {
+            const r = at(p,index-p.base)
+            if (r[10] !== row[10]) continue
+            const id = identity(r)
+            if (id && index !== q.index && seen.has(id)) continue
+            seen.add(id)
+            source.set(index,r)
+            candidates.push(index === q.index ? center : ranking.peer(compact(r,index)))
+          }
         }
       }
       const match = ranking.computeFamilyInShard(candidates,center)
@@ -239,6 +247,7 @@ async function family(bucket,key,q) {
       return reply(200,{members,summary:match.summary})
     }
   }
+  if (q.warmOnly) return reply(200,{deferred:true})
   const {lines,base,from,to} = await page(cursor)
   const rowAt = i => JSON.parse((i ? '["' : '') + lines[i] + (i+1 === lines.length ? '' : ']'))
   const peer = async (r,index,local) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],local,await opaque(r)]

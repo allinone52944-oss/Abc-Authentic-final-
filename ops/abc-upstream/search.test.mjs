@@ -113,4 +113,13 @@ test('one signed call returns the same locked family groups', async t=>{
   assert.equal(calls,1)
   assert.equal(result.groups.siblings[0].unlockToken,item(1).token)
   assert.equal(result.summary.total_members,2)
+  const response = new EventEmitter()
+  family.warm({},item(0).token,'session-a')
+  for (let i=0;i<2;i++) {
+    const cached=await family({},item(0).token,response,'session-a')
+    assert.equal(cached.summary.total_members,2)
+  }
+  assert.equal(calls,2)
+  await family({},item(0).token,response,'session-b')
+  assert.equal(calls,3)
 })

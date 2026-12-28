@@ -3,13 +3,13 @@
 const engine = require('../../engines/abc-engine');
 let active = 0;
 
-module.exports = async function family(config, token, res) {
+async function family(config, token, res, warmOnly = false) {
   if (active >= 4) return { ok: false, status: 429 };
   active++;
   const abort = new AbortController();
   const stop = () => abort.abort();
-  res.once('close', stop);
-  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(55000)]);
+  res?.once('close', stop);
+  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(warmOnly ? 1800 : 55000)]);
   const start = Date.now();
   try {
     const { computeFamilyInShard, peer, isMeaningfulHouse } = await import('../../engines/abc-engine/family.mjs');
@@ -26,10 +26,12 @@ module.exports = async function family(config, token, res) {
     }
     let quick;
     try {
-      quick = await engine.signedPage(config, { family: 'center', shardId, index, token, fast: true, includePeers: true }, 0, signal);
+      const params = { index, token, fast: true, includePeers: !warmOnly, warmOnly };
+      quick = await engine.signedPage(config, { family: 'center', shardId, ...params }, 0, signal);
     } catch (error) {
       if (signal.aborted || error.status !== 503) throw error;
     }
+    if (warmOnly && !quick?.members) return { ok: false };
     if (quick?.members) {
       if (quick.members.length > 54 || quick.members[0]?.token !== token) throw Error();
       const all = quick.members.map(({ relation, relation_bn, score, reason, ...item }) =>
@@ -92,11 +94,52 @@ module.exports = async function family(config, token, res) {
       groups: Object.fromEntries(Object.entries(match.groups).map(([k, items]) => [k, items.map(convert)])),
       summary: { ...match.summary, took_ms: Date.now() - start } };
   } catch (error) {
-    console.warn('[abc-family] lookup failed', error.name, error.status);
+    if (!warmOnly) console.warn('[abc-family] lookup failed', error.name, error.status);
     return { ok: false, status: error.status === 403 ? 403 : 503 };
   } finally {
-    res.off('close', stop);
+    res?.off('close', stop);
     stop();
     active--;
   }
 };
+
+// Access is checked by abcEngineSso before every read. Only locked previews
+// are retained in process memory, scoped to one session and signed record.
+const previews = new Map();
+let warming = false;
+function remember(key, value) {
+  const item = { value };
+  if (previews.size >= 64) previews.delete(previews.keys().next().value);
+  previews.set(key, item);
+  setTimeout(() => {
+    if (previews.get(key) === item) previews.delete(key);
+  }, 60000).unref();
+}
+
+async function lookup(config, token, res, session) {
+  if (!session) return family(config, token, res);
+  const key = JSON.stringify([session, token]);
+  const existing = previews.get(key);
+  if (existing) {
+    const result = await existing.value;
+    if (result.ok || res.destroyed) return result;
+  }
+  const result = await family(config, token, res);
+  if (result.ok) remember(key, result);
+  return result;
+}
+
+lookup.warm = (config, token, session) => {
+  if (!session || !engine.parseUnlockToken(token) || warming || active > 0) return;
+  const key = JSON.stringify([session, token]);
+  if (previews.has(key)) return;
+  warming = true;
+  const job = family(config, token, null, true);
+  remember(key, job);
+  job.then(result => {
+    if (!result.ok && previews.get(key)?.value === job) previews.delete(key);
+    warming = false;
+  });
+};
+
+module.exports = lookup;

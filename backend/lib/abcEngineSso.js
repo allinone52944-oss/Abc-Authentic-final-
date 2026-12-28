@@ -79,7 +79,7 @@ module.exports = async function abcEngineProxy(req, res) {
       if (req.method !== 'POST') return res.sendStatus(405);
       const token = req.body?.token;
       if (typeof token !== 'string' || !engine.parseUnlockToken(token)) return res.sendStatus(400);
-      const result = await require('./abcFamily')(config, token, res);
+      const result = await require('./abcFamily')(config, token, res, user.sid);
       if (!res.destroyed) return res.status(result.ok ? 200 : result.status).json(result);
       return;
     }
@@ -99,7 +99,11 @@ module.exports = async function abcEngineProxy(req, res) {
       const result = await findRemote(config, [user.id, user.sid],
         { shardId, name, guardian, mother, gender });
       const status = { ready: 200, preparing: 202, busy: 429, unavailable: 503 }[result.state];
-      return res.status(status).json(result);
+      res.status(status).json(result);
+      if (result.state === 'ready' && result.results?.length) {
+        require('./abcFamily').warm(config, result.results[0].unlockToken, user.sid);
+      }
+      return;
     }
     if (target.pathname === '/_unlock') {
       const price = rows[0].custom_price != null ? Number(rows[0].custom_price) : Number(rows[0].price) || 0;
