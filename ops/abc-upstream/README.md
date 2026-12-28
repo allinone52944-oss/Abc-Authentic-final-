@@ -67,3 +67,10 @@ Short results can display confirmed preferred hits before the final response.
 Only the final set includes lower-priority literal matches. The gateway
 retains the running job between polls, and never downloads or indexes an
 entire shard for search. Incomplete reads fail closed.
+
+Apply render-ui.patch after full-ui.patch in the Pages source tree.
+Build with npm run build. With Chrome and playwright-core installed, run
+`node render-smoke.cjs /path/to/dist` from this directory. Each viewport
+uses a fresh browser context with intercepted requests and a synthetic
+450 ms response. The timer includes two animation frames and requires
+all 30 cards at full opacity. This measures UI behavior, not backend latency.

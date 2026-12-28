@@ -1,0 +1,90 @@
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -565,50 +565,8 @@
+     return () => cancelAnimationFrame(frame)
+   }, [familyData, familyCenter])
+
+-  // Queue only visible buttons. The gateway sends no family data on prepare.
+-  useEffect(() => {
+-    if (!serverSearch || lockMode || !searchOut?.results?.length ||
+-        typeof IntersectionObserver === 'undefined' || navigator.connection?.saveData) return
+-    const controller = new AbortController()
+-    const visible = new Set()
+-    const attempted = new Set()
+-    let running = false
+-    async function prepareVisible() {
+-      if (running || document.hidden || controller.signal.aborted) return
+-      running = true
+-      try {
+-        for (const button of visible) {
+-          if (document.hidden || controller.signal.aborted || attempted.size >= 6) break
+-          const index = Number(button.dataset.familyIndex)
+-          const token = searchOut.results[index]?.unlockToken
+-          if (!token || attempted.has(index)) continue
+-          attempted.add(index)
+-          const response = await fetch('./_family', {
+-            priority: 'low',
+-            method: 'POST', credentials: 'same-origin', cache: 'no-store',
+-            headers: { 'Content-Type': 'application/json' },
+-            body: JSON.stringify({ token, prepare: true }),
+-            signal: controller.signal,
+-          })
+-          if (!response.ok) break
+-        }
+-      } catch {
+-        // A direct click still uses the normal authenticated lookup.
+-      } finally {
+-        running = false
+-      }
+-    }
+-    const observer = new IntersectionObserver(entries => {
+-      for (const entry of entries) {
+-        if (entry.isIntersecting) visible.add(entry.target)
+-        else visible.delete(entry.target)
+-      }
+-      prepareVisible()
+-    }, { rootMargin: '0px 0px 120px' })
+-    document.querySelectorAll('[data-family-index]').forEach(button => observer.observe(button))
+-    return () => { observer.disconnect(); controller.abort() }
+-  }, [serverSearch, lockMode, searchOut])
+-
++  // Request family data only on explicit interaction.
++  const ResultCard = serverSearch ? "article" : motion.article
+   const perPage = serverSearch ? 30 : 18
+   const pageItems = searchOut ? searchOut.results.slice((page - 1) * perPage, page * perPage) : []
+   const totalPages = searchOut ? Math.max(1, Math.ceil(searchOut.results.length / perPage)) : 1
+@@ -623,11 +581,13 @@
+                 const unlockedData = engineMeta.unlocked?.[v.record_id]
+                 const isFemale = v.gender === 'female'
+                 return (
+-                  <motion.article
++                  <ResultCard
+                     key={v.id}
+-                    initial={reduced ? false : { opacity: 0, y: 12 }}
+-                    animate={{ opacity: 1, y: 0 }}
+-                    transition={{ delay: reduced ? 0 : Math.min(i * 0.02, 0.18) }}
++                    {...(serverSearch ? {} : {
++                      initial: reduced ? false : { opacity: 0, y: 12 },
++                      animate: { opacity: 1, y: 0 },
++                      transition: { delay: reduced ? 0 : Math.min(i * 0.02, 0.18) },
++                    })}
+                     className="group relative glass rounded-2xl p-3 sm:p-5 flex flex-col justify-between gap-1.5 sm:gap-2 hover:border-emerald-400/45 hover:shadow-[0_14px_40px_-14px_rgba(16,185,129,0.28)] transition-all min-w-0"
+                   >
+                     <div
+@@ -701,7 +661,6 @@
+                     <div className="pt-2 mt-1 border-t border-[var(--border)] flex items-center justify-between gap-1.5">
+                       <span className="hidden sm:inline text-[11px] text-[var(--muted)] truncate">{v.union_ward || v.area_name || ''}</span>
+                       <button
+-                        data-family-index={i}
+                         onClick={event => {
+                           familyStart.current = serverSearch ? event.timeStamp : null
+                           if (serverSearch && !lockMode) {
+@@ -719,7 +678,7 @@
+                         <span>পরিবার দেখুন</span>
+                       </button>
+                     </div>
+-                  </motion.article>
++                  </ResultCard>
+                 )
+               })}
+             </div>
