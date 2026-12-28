@@ -123,3 +123,26 @@ test('one signed call returns the same locked family groups', async t=>{
   await family({},item(0).token,response,'session-b')
   assert.equal(calls,3)
 })
+
+test('one delayed foreground read can recover without waiting for a stalled origin',async t=>{
+  const {default:engine}=await import('../../engines/abc-engine/index.js')
+  const {default:family}=await import('../../backend/lib/abcFamily.js')
+  const {EventEmitter}=await import('node:events')
+  const original=engine.signedPage
+  t.after(()=>{engine.signedPage=original})
+  const token='v1.'+id+'.0.'+'b'.repeat(64)
+  let calls=0, cancelled=false
+  engine.signedPage=async(_,q,cursor,signal)=>{
+    assert.equal(q.family,'center')
+    assert.equal(q.fast,true)
+    if (++calls===1) return new Promise((resolve,reject)=>{
+      signal.addEventListener('abort',()=>{cancelled=true;reject(signal.reason)},{once:true})
+    })
+    return {members:[{index:0,token,relation:'self',fields:['Test','F',0,'M',0,28,'','','','','']}],
+      summary:{total_members:1,male:1,female:0,area_total:1}}
+  }
+  const result=await family({},token,new EventEmitter())
+  assert.equal(result.ok,true)
+  assert.equal(calls,2)
+  assert.equal(cancelled,true)
+})

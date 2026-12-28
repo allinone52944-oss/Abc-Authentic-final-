@@ -2,6 +2,36 @@
 
 const engine = require('../../engines/abc-engine');
 let active = 0;
+let backupActive = false;
+
+// Only hedge a foreground read. Never duplicate a payment, a background
+// preparation, or the full multi-block fallback. Bound extra work per worker.
+async function firstPage(config, query, signal) {
+  const read = child => engine.signedPage(config, query, 0, child);
+  if (query.warmOnly) return read(signal);
+  const stop = new AbortController();
+  const child = AbortSignal.any([signal, stop.signal]);
+  let timer;
+  const primary = read(child);
+  try {
+    const delayed = new Promise(resolve => {
+      timer = setTimeout(() => resolve(null), 320);
+    });
+    const result = await Promise.race([primary, delayed]);
+    if (result || signal.aborted || backupActive || active > 1) return await primary;
+    backupActive = true;
+    try {
+      return await Promise.any([primary, read(child)]);
+    } catch (error) {
+      throw error.errors?.[0] || error;
+    } finally {
+      backupActive = false;
+    }
+  } finally {
+    clearTimeout(timer);
+    stop.abort();
+  }
+}
 
 async function family(config, token, res, warmOnly = false) {
   if (active >= 4) return { ok: false, status: 429 };
@@ -26,7 +56,7 @@ async function family(config, token, res, warmOnly = false) {
     let quick;
     try {
       const params = { index, token, fast: true, includePeers: !warmOnly, warmOnly };
-      quick = await engine.signedPage(config, { family: 'center', shardId, ...params }, 0, signal);
+      quick = await firstPage(config, { family: 'center', shardId, ...params }, signal);
     } catch (error) {
       if (signal.aborted || error.status !== 503) throw error;
     }

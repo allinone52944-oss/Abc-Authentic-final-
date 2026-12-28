@@ -30,6 +30,7 @@ module.exports = async function abcEngineProxy(req, res) {
   ].join('; '));
   res.set('X-Frame-Options', 'SAMEORIGIN');
   if (req.path === '/abc-engine') return res.redirect(308, engine.prefix);
+  const startedAt = performance.now();
   const root = req.path === engine.prefix && req.method === 'GET';
   const cookies = cookiesFrom(req.get('Cookie'));
   const user = readEngineSession(cookies);
@@ -87,7 +88,8 @@ module.exports = async function abcEngineProxy(req, res) {
       if (res.destroyed) return;
       if (result.ok && req.body.compact === true) {
         const { all_members, summary, reused } = result;
-        return res.json({ ok: true, all_members, summary, reused: Boolean(reused) });
+        return res.json({ ok: true, all_members, summary, reused: Boolean(reused),
+          serverMs: Math.round(performance.now() - startedAt) });
       }
       return res.status(result.ok ? 200 : result.status).json(result);
     }
