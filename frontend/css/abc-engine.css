@@ -479,7 +479,10 @@ body .abc-unlock-guide {
 article.glass {
   opacity: 1 !important;
   transform: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition-property: border-color, box-shadow !important;
   content-visibility: auto;
   contain-intrinsic-size: auto 320px;
 }
-#abc-first-result { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#abc-first-result, #abc-full-result { font-variant-numeric: tabular-nums; white-space: nowrap; }

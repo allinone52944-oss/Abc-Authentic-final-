@@ -1,27 +1,29 @@
 (() => {
   'use strict';
   const url = '/abc-engine/_search';
-  let submitted, generation = 0;
+  let submitted, firstScheduled, generation = 0;
   if (typeof document !== 'undefined') {
     document.addEventListener('submit', event => {
       submitted = event.timeStamp;
       generation++;
+      firstScheduled = false;
+      document.getElementById("abc-full-result")?.remove();
       document.getElementById('abc-first-result')?.remove();
     }, true);
   }
 
-  function measureFirstResult(start, id) {
+  function measureResult(start, id, full) {
     // Allow React to commit, then give the browser a frame to paint the cards.
     function check() {
       if (id !== generation || document.hidden || performance.now() - start > 60000) return;
       const card = document.querySelector('article.glass');
-      if (!card) return requestAnimationFrame(check);
+      if (!card || (full && card.parentElement.querySelectorAll('article.glass').length !== 30)) return requestAnimationFrame(check);
       requestAnimationFrame(() => {
         if (id !== generation || !card.isConnected || document.hidden) return;
         const elapsed = Math.round(performance.now() - start);
         const badge = document.createElement('span');
-        badge.id = 'abc-first-result';
-        badge.textContent = 'প্রথম ফল ' + elapsed + ' ms';
+        badge.id = full ? 'abc-full-result' : 'abc-first-result';
+        badge.textContent = (full ? '৩০টি ফল ' : 'প্রথম ফল ') + elapsed + ' ms';
         card.parentElement.previousElementSibling?.append(badge);
       });
     }
@@ -36,7 +38,7 @@
     if (init.signal?.aborted) cancel();
     const timeout = setTimeout(cancel, 20000);
     try {
-      const response = await fetch(url, { ...init, cache: 'no-store', signal: controller.signal });
+      const response = await fetch(url, { ...init, priority: 'high', cache: 'no-store', signal: controller.signal });
       if (response.status === 401) {
         location.replace('/abc-engine.html');
         throw new Error('সেশন শেষ হয়েছে। আবার প্রবেশ করুন।');
@@ -45,8 +47,10 @@
       if (response.status === 429) return { status: 429, json: async () => ({}) };
       const data = await response.json();
       if (id === generation && submitted != null && data?.results?.length) {
-        measureFirstResult(submitted, id);
-        submitted = null;
+        const full = response.ok && response.status !== 202 && data.results.length === 30;
+        if (full || !firstScheduled) measureResult(submitted, id, full);
+        firstScheduled = true;
+        if (full) submitted = null;
       }
       return { status: response.status, ok: response.ok, json: async () => data };
     } catch (error) {
