@@ -14,8 +14,16 @@ module.exports = async function family(config, token, res) {
   try {
     const { computeFamilyInShard, peer, isMeaningfulHouse } = await import('../../engines/abc-engine/family.mjs');
     const { shard: shardId, index } = engine.parseUnlockToken(token);
-    const load = (family, cursor, params) => engine.signedPage(config,
-      { family, shardId, ...params }, cursor, signal);
+    async function load(family, cursor, params) {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await engine.signedPage(config, { family, shardId, ...params }, cursor, signal);
+        } catch (error) {
+          if (signal.aborted || error.status !== 503 || attempt >= 2) throw error;
+          await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)));
+        }
+      }
+    }
     const { center, area, areaName, blocks } = await load('center', 0, { index, token });
     if (center[0] !== index || !Number.isInteger(blocks) || blocks < 1 || blocks > 512) throw Error();
     const origin = { ...peer(center), area_name: areaName };

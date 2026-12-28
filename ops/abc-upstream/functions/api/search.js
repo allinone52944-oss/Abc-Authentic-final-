@@ -161,19 +161,29 @@ function normalizeBn(text) {
 async function family(bucket,key,q) {
   const info = directory.areas[q.shardId]
   if (!info) return reply(404,{})
-  const [offset,length,,etag] = info
-  const entries = await (await bucket.get(directory.key,{range:{offset,length}})).json()
-  const locate = index => entries.findIndex(e => index >= e[6] && index < e[6]+e[7])
+  const [offset,length,,etag,total,first,positions] = info
+  // Seek directly to the selected dictionary instead of re-reading every block.
+  const entries = positions ? null : await (await bucket.get(directory.key,{range:{offset,length}})).json()
+  const blocks = positions ? total : entries.length
+  const locate = index => positions
+    ? positions.findLastIndex(pair => pair[1] <= index)
+    : entries.findIndex(e => index >= e[6] && index < e[6]+e[7])
   const cursor = q.family === 'center' ? locate(q.index) : q.cursor
-  if (!Number.isInteger(cursor) || !entries[cursor]) return reply(400,{})
-  const {lines,base,from,to} = await readRows(bucket,q.shardId,entries[cursor],etag,q.part)
+  if (!Number.isInteger(cursor) || cursor < 0 || cursor >= blocks) return reply(400,{})
+  let entry = entries ? entries[cursor] : first
+  if (positions && cursor) {
+    const start = positions[cursor][0]
+    const end = positions[cursor+1]?.[0] ?? length
+    entry = await (await bucket.get(directory.key,{range:{offset:offset+start,length:end-start-1}})).json()
+  }
+  const {lines,base,from,to} = await readRows(bucket,q.shardId,entry,etag,q.part)
   const rowAt = i => JSON.parse((i ? '["' : '') + lines[i] + (i+1 === lines.length ? '' : ']'))
   const peer = (r,index,local) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],local]
   if (q.family === 'center') {
     const row = rowAt(q.index-base)
     const item = await preview(key,q.shardId,{row,index:q.index})
     if (item.token !== q.token) return reply(403,{})
-    return reply(200,{blocks:entries.length,area:row[10],areaName:row[11],center:peer(row,q.index,true)})
+    return reply(200,{blocks,area:row[10],areaName:row[11],center:peer(row,q.index,true)})
   }
   if (q.family === 'members' && Array.isArray(q.ids) && q.ids.length <= 54) {
     const members = await Promise.all(q.ids.map(index => {

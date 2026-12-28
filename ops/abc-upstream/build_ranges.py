@@ -98,7 +98,13 @@ def build(root,out):
                 data=make(root/a['path'],a)
                 index[a['id']]=[f.tell(),len(data),(root/a['path']).stat().st_size,hashlib.file_digest((root/a['path']).open('rb'),'md5').hexdigest()]
                 entries=json.loads(data)
-                index[a["id"]].extend([len(entries), entries[0]])
+                offsets=[]
+                pos=1
+                for entry in entries:
+                    offsets.append([pos,entry[6]])
+                    pos+=len(json.dumps(entry,separators=(',',':')))+1
+                assert pos==len(data)
+                index[a["id"]].extend([len(entries), entries[0], offsets])
                 f.write(data)
             except Exception as exc:
                 print('ERROR',a['id'],str(exc)[:100],flush=True)
