@@ -77,17 +77,18 @@ module.exports = async function abcEngineProxy(req, res) {
     }
     if (target.pathname === '/_search') {
       if (req.method !== 'POST') return res.sendStatus(405);
+      const prepare = req.body?.prepare === true;
       const { shardId, name, guardian, mother, gender } = req.body || {};
       const textFields = [name, guardian, mother];
       if (typeof shardId !== 'string' || !/^[a-f0-9]{12}$/.test(shardId) ||
           textFields.some(value => value != null && (typeof value !== 'string' || value.length > 100)) ||
-          !textFields.some(value => /\p{L}.*\p{L}/u.test(value || '')) ||
+          (!prepare && !textFields.some(value => /\p{L}.*\p{L}/u.test(value || ''))) ||
           (gender && !['male', 'female'].includes(gender))) {
         return res.status(400).json({ error: 'SEARCH_INPUT_REQUIRED' });
       }
-      const result = await findRecords(shardId, { name, guardian, mother, gender },
+      const result = await findRecords(shardId, prepare ? null : { name, guardian, mother, gender },
         signal => engine.fetchSearchShard(config, shardId, signal),
-        (row, index) => engine.searchPreview(config.secret, shardId, row, index));
+        (row, index) => engine.searchPreview(config.secret, shardId, row, index), config.secret);
       const status = { ready: 200, preparing: 202, busy: 429, unavailable: 503 }[result.state];
       return res.status(status).json(result);
     }

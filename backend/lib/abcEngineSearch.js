@@ -6,6 +6,7 @@ const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
 const { redactShardStream } = require('./abcEngineShardStream');
 
+const { createHash } = require('node:crypto');
 const worker = path.join(__dirname, 'abcEngineSearch.py');
 const cacheDir = path.resolve(process.env.ABC_ENGINE_SEARCH_DIR ||
   path.join(process.cwd(), 'private', 'abc-search'));
@@ -31,21 +32,61 @@ function startWorker(mode, filename, signal) {
   return { process: child, finished };
 }
 
-async function buildIndex(id, source, preview) {
+// Keep only a digest on disk. On expiry compare the compressed source before
+// doing any JSON parsing, token generation or full-text indexing.
+async function checkSource(body, previous, hash) {
+  const iterator = body[Symbol.asyncIterator]();
+  const buffered = [];
+  let size = 0;
+  async function* remaining() {
+    try {
+      yield* buffered;
+      for (;;) {
+        const item = await iterator.next();
+        if (item.done) return;
+        hash.update(item.value);
+        yield item.value;
+      }
+    } finally { await iterator.return?.(); }
+  }
+  if (previous) {
+    while (size <= 24 * 1024 * 1024) {
+      const item = await iterator.next();
+      if (item.done) return hash.copy().digest('hex') === previous ? null : buffered;
+      size += item.value.byteLength;
+      hash.update(item.value);
+      buffered.push(item.value);
+    }
+  }
+  return remaining();
+}
+
+async function buildIndex(id, source, preview, version = '') {
   await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
+  const target = shardFile(id);
+  const stamp = target + '.sha256';
+  const previous = await fs.readFile(stamp, 'utf8').catch(() => '');
+  const signal = AbortSignal.timeout(420000);
+  const hash = createHash('sha256').update('preview-v1:' + version + ':');
+  const body = await checkSource(await source(signal), previous, hash);
+  if (!body) {
+    const now = new Date();
+    await fs.utimes(target, now, now);
+    return;
+  }
   const temp = await fs.mkdtemp(path.join(cacheDir, 'index-'));
   const filename = path.join(temp, 'search.sqlite');
-  const signal = AbortSignal.timeout(420000);
   const { process, finished } = startWorker('build', filename, signal);
   process.stdout.resume();
   try {
-    const body = await source(signal);
     await Promise.all([
       pipeline(redactShardStream(body, preview, { rowsOnly: true }), process.stdin, { signal }),
       finished,
     ]);
     await fs.chmod(filename, 0o600);
-    await fs.rename(filename, shardFile(id));
+    await fs.rm(stamp, { force: true });
+    await fs.rename(filename, target);
+    await fs.writeFile(stamp, hash.digest('hex'), { mode: 0o600 });
     const indexes = await Promise.all((await fs.readdir(cacheDir))
       .filter(name => /^[a-f0-9]{12}\.sqlite$/.test(name))
       .map(async name => {
@@ -53,7 +94,10 @@ async function buildIndex(id, source, preview) {
         return { file, mtime: (await fs.stat(file)).mtimeMs };
       }));
     indexes.sort((a, b) => b.mtime - a.mtime);
-    for (const entry of indexes.slice(8)) await fs.unlink(entry.file);
+    for (const entry of indexes.slice(8)) {
+      await fs.rm(entry.file + '.sha256', { force: true });
+      await fs.unlink(entry.file);
+    }
   } finally {
     process.kill();
     await finished.catch(() => {});
@@ -62,13 +106,13 @@ async function buildIndex(id, source, preview) {
   }
 }
 
-async function findRecords(id, query, source, preview) {
+async function findRecords(id, query, source, preview, version = '') {
   const filename = shardFile(id);
   const info = await fs.stat(filename).catch(error => { if (error.code !== 'ENOENT') throw error; });
   if (!info || Date.now() - info.mtimeMs >= maxAgeMs) {
     if (Date.now() - (failures.get(id) || 0) < 30000) return { state: 'unavailable' };
     if (!activeBuild) {
-      activeBuild = buildIndex(id, source, preview).catch(() => {
+      activeBuild = buildIndex(id, source, preview, version).catch(() => {
         if (failures.size >= 16) failures.delete(failures.keys().next().value);
         failures.set(id, Date.now());
         console.warn('[abc-search] index preparation failed for area ' + id);
@@ -76,6 +120,7 @@ async function findRecords(id, query, source, preview) {
     }
     return { state: 'preparing' };
   }
+  if (!query) return { state: 'ready' };
   if (activeQueries >= 6) return { state: 'busy' };
   activeQueries++;
   try {

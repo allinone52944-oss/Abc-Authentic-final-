@@ -195,3 +195,30 @@ test('confirm click is not swallowed by the capture unlock interceptor', () => {
   expect(src).toContain('role="alert"');
   expect(src).toContain('AbortSignal.timeout');
 });
+test('search adapter prepares only the last selected area and handles expired sessions', async () => {
+  jest.useFakeTimers();
+  try {
+    let change;
+    const window = {};
+    const location = { replace: jest.fn() };
+    const fetch = jest.fn().mockResolvedValue({ status: 401 });
+    vm.runInNewContext(script('abc-search'), {
+      document: { addEventListener: (_, handler) => { change = handler; } },
+      window, fetch, location, setTimeout, clearTimeout, AbortController,
+    });
+    const target = { tagName: 'SELECT', isConnected: true, value: 'aaaabbbbcccc',
+      options: [{ value: 'aaaabbbbcccc' }, { value: 'aaaabbbbdddd' }] };
+    change({ target });
+    target.value = 'aaaabbbbdddd';
+    change({ target });
+    jest.advanceTimersByTime(750);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ shardId: target.value, prepare: true });
+    await expect(window.abcSearchFetch('./_search', {})).rejects.toThrow('সেশন');
+    expect(location.replace).toHaveBeenCalledWith('/abc-engine.html');
+    const engine = require('../../../engines/abc-engine');
+    const transformed = engine.brandText('fetch("./_search",{method:"POST"})',
+      { origin: 'https://abc-bd.pages.dev', secret: 'fixture-secret-xyz' }, false, true);
+    expect(transformed).toContain('window.abcSearchFetch');
+  } finally { jest.useRealTimers(); }
+});

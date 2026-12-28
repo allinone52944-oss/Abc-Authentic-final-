@@ -1,4 +1,5 @@
 import json
+from functools import lru_cache
 import contextlib
 import sqlite3
 import sys
@@ -36,12 +37,14 @@ def build(path):
             row_id INTEGER PRIMARY KEY, name TEXT, guardian TEXT, mother TEXT,
             gender TEXT, preview TEXT NOT NULL
         )""")
+        cached = lru_cache(maxsize=8192)(normalize)
         def rows():
             for raw in sys.stdin.buffer:
-                item = json.loads(raw)
-                yield (item["rowIndex"], normalize(item["name"]), normalize(item["father"]),
-                       normalize(item["mother"]), item["gender"],
-                       json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+                preview = raw.decode("utf-8").strip()
+                item = json.loads(preview)
+                yield (item["rowIndex"], cached(item["name"]), cached(item["father"]),
+                       cached(item["mother"]), item["gender"],
+                       preview)
         db.executemany("INSERT INTO records VALUES (?, ?, ?, ?, ?, ?)", rows())
         add_text_index(db)
         db.commit()

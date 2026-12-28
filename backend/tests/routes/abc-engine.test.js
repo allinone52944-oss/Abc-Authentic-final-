@@ -434,3 +434,38 @@ test('search returns at most thirty indexed previews without number or date', as
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(db.withTransaction).not.toHaveBeenCalled();
 }, 12000);
+test('area preparation checks access, returns no records and reuses only identical sources', async () => {
+  const shardId = 'face00001234';
+  const prepare = cookie => request(app).post('/abc-engine/_search')
+    .set('Cookie', cookie).send({ shardId, prepare: true });
+  await prepare('').expect(401);
+  const row = ['', 'নমুনা', '', 0, '', 0, '', null, '', '', '', '', '', ''];
+  const mockSource = () => {
+    fetch.mockResolvedValueOnce(accepted()).mockResolvedValueOnce(new Response(JSON.stringify({ r: [row] })));
+  };
+  const file = require('node:path').join(searchDir, shardId + '.sqlite');
+  async function refresh() {
+    mockSource();
+    await prepare(proof).expect(202);
+    for (let i = 0; i < 70; i++) {
+      await new Promise(resolve => setTimeout(resolve, 70));
+      const res = await prepare(proof);
+      if (res.status === 202) continue;
+      expect(res.body).toEqual({ state: 'ready' });
+      return;
+    }
+    throw new Error('Index failed to become ready');
+  }
+  await refresh();
+  const first = searchFs.statSync(file).ino;
+  searchFs.utimesSync(file, 1, 1);
+  await refresh();
+  expect(searchFs.statSync(file).ino).toBe(first);
+  row[1] = 'পরিবর্তন';
+  searchFs.utimesSync(file, 1, 1);
+  await refresh();
+  const result = await request(app).post('/abc-engine/_search').set('Cookie', proof)
+    .send({ shardId, name: row[1] }).expect(200);
+  expect(result.body.results[0].name).toBe(row[1]);
+  expect(fetch).toHaveBeenCalledTimes(6);
+});
