@@ -224,8 +224,12 @@ async function signedPage(config, query, cursor, signal) {
     body,
   });
   if (!response.ok) {
-    await response.body?.cancel();
-    throw Object.assign(new Error('Search origin returned ' + response.status), { status: response.status });
+    let limited = false;
+    if (response.status === 503 && response.headers.get('content-type')?.includes('text/html')) {
+      const html = await response.text();
+      limited = /Worker exceeded resource limits|\b1102\b/i.test(html);
+    } else await response.body?.cancel();
+    throw Object.assign(new Error('Search origin returned ' + response.status), { status: response.status, limited });
   }
   return response.json();
 }
