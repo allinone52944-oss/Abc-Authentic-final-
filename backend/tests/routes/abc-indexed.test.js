@@ -85,3 +85,17 @@ test('continuation takes only preferred hits from disjoint compact ranges',async
   expect(result.results).toEqual([...rows(0,3),...rows(3072,27)]);
   expect(mock.mock.calls[1][1].operation).toBe('continuation');
 });
+
+test('stalled compact read is cancelled when the bounded retry wins',async()=>{
+  const {findRemote}=require('../../lib/abcRemoteSearch');
+  let cancelled=false;
+  const mock=jest.spyOn(engine,'remoteSearch').mockImplementationOnce((c,q,i,signal)=>
+    new Promise((resolve,reject)=>signal.addEventListener('abort',()=>{
+      cancelled=true;
+      reject(signal.reason);
+    },{once:true}))).mockResolvedValueOnce({blocks:1,results:[],fallback:[],next:null});
+  const result=await findRemote({},['slow'],query);
+  expect(result.state).toBe('ready');
+  expect(mock).toHaveBeenCalledTimes(2);
+  expect(cancelled).toBe(true);
+});

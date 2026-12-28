@@ -7,6 +7,29 @@ const engine = require('../../engines/abc-engine');
 // already polls 202 responses. No index or raw area file is written here.
 const jobs = new Map();
 const maxJobs = 12;
+let backupActive = false;
+
+// A single stalled compact read may use one spare request across all jobs.
+// Never duplicate multi-page scans, payments, or requests under load.
+async function compactRead(config, query, signal) {
+  const stop = new AbortController();
+  const child = AbortSignal.any([signal,stop.signal]);
+  const read = () => engine.remoteSearch(config,query,0,child);
+  const primary = read();
+  let timer;
+  try {
+    const slow = new Promise(resolve => {timer=setTimeout(()=>resolve(null),360);});
+    const first = await Promise.race([primary,slow]);
+    if (first || signal.aborted || backupActive || jobs.size>1) return await primary;
+    backupActive=true;
+    try { return await Promise.any([primary,read()]); }
+    catch (error) { throw error.errors?.[0] || error; }
+    finally { backupActive=false; }
+  } finally {
+    clearTimeout(timer);
+    stop.abort();
+  }
+}
 const { indexed } = require('./abcIndexedSearch');
 
 async function collect(config, query, job) {
@@ -25,7 +48,8 @@ async function collect(config, query, job) {
   async function page(cursor) {
     const signal = AbortSignal.any([job.abort.signal, remote.signal, AbortSignal.timeout(15000)]);
     try {
-      return await engine.remoteSearch(config, cursor === 0 ? {...query, indexed:true, smallPage:true} : query, cursor, signal);
+      return cursor===0 ? await compactRead(config,{...query,indexed:true,smallPage:true},signal)
+        : await engine.remoteSearch(config,query,cursor,signal);
     } catch (error) {
       if (cursor === 0 && error.status === 503) return {needsStream:true};
       if (error.limited || error.status !== 503 || signal.aborted) throw error;
@@ -42,15 +66,14 @@ async function collect(config, query, job) {
   const continuation = () => {
     if (!tailPromise) {
       const signal = AbortSignal.any([job.abort.signal,stop.signal,AbortSignal.timeout(900)]);
-      tailPromise = engine.remoteSearch(config, {...query,smallPage:true,operation:'continuation'},
-        0,signal).catch(()=>null);
+      tailPromise = compactRead(config, {...query,smallPage:true,operation:'continuation'},signal).catch(()=>null);
     }
     return tailPromise;
   };
   try {
     // Overlap at most one additional read on slow, single-term requests.
     if (jobs.size <= 2 && !query.guardian && !query.mother && !query.gender &&
-        /^\p{Script=Bengali}{2,7}$/u.test(query.name || '')) timer=setTimeout(continuation,120);
+        /^\p{Script=Bengali}{2,7}$/u.test(query.name || '')) timer=setTimeout(continuation,80);
     const first = await page(0);
     clearTimeout(timer);
     const publish = () => job.publish({state:'partial',results:first.partial,took_ms:Date.now()-start});
@@ -58,7 +81,7 @@ async function collect(config, query, job) {
     if (first.canContinue && first.partial?.length) {
       // Only a complete ordered prefix can finish early. Literal matches
       // remain deferred until the full index has settled their priority.
-      publishTimer=setTimeout(publish,120);
+      publishTimer=setTimeout(publish,Math.max(0,550-(Date.now()-start)));
       const tail = await continuation();
       clearTimeout(publishTimer);
       if (tail?.results?.length && first.partial.length + tail.results.length >= 30) {
