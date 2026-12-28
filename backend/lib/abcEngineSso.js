@@ -111,11 +111,8 @@ module.exports = async function abcEngineProxy(req, res) {
       if (req.body.expectedPrice !== price) {
         return res.status(409).json({ error: 'PRICE_CHANGED', price, message: 'দাম বদলেছে। নতুন মূল্য দেখে আবার নিশ্চিত করুন। টাকা কাটেনি।' });
       }
-      const cookies2 = cookiesFrom(req.get('Cookie'));
-      const sess = /^[\x21-\x7e]{1,4096}$/.test(cookies2.bdv_sess || '') && !/[,;\\"]/.test(cookies2.bdv_sess)
-        ? cookies2.bdv_sess : null;
       let record;
-      try { record = await engine.fetchUnlockRecord(config, sess, req.body?.token); }
+      try { record = await engine.fetchUnlockRecord(config, req.body?.token); }
       catch { return res.status(502).json({ error: 'ENGINE_CONNECTION_FAILED', message: 'তথ্য আনা যায়নি — আবার চেষ্টা করুন। টাকা কাটেনি।' }); }
       if (!record || !record.number) {
         return res.status(404).json({ error: 'RECORD_NOT_FOUND', message: 'রেকর্ডটি পাওয়া যায়নি। টাকা কাটেনি।' });

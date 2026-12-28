@@ -169,7 +169,7 @@ async function family(bucket,key,q) {
   const locate = index => positions
     ? positions.findLastIndex(pair => pair[1] <= index)
     : entries.findIndex(e => index >= e[6] && index < e[6]+e[7])
-  const cursor = q.family === 'center' ? locate(q.index) : q.cursor
+  const cursor = q.operation === 'record' || q.family === 'center' ? locate(q.index) : q.cursor
   if (!Number.isInteger(cursor) || cursor < 0 || cursor >= blocks) return reply(400,{})
   async function page(cursor) {
     let entry = entries ? entries[cursor] : first
@@ -193,13 +193,31 @@ async function family(bucket,key,q) {
     }
     relevant = [...selected]
   }
+  if (q.operation === 'record') {
+    const p = await page(cursor)
+    const i = q.index - p.base
+    if (i < 0 || i >= p.lines.length) return reply(404,{})
+    const row = JSON.parse((i ? '["' : '') + p.lines[i] + (i+1 === p.lines.length ? '' : ']'))
+    const expected = await preview(key,q.shardId,{row,index:q.index})
+    if (expected.token !== q.token) return reply(403,{})
+    const [div,dist,upz] = info[8] || []
+    return reply(200,{row:row.slice(0,14),div,dist,upz})
+  }
+  // Only compare nonempty identifiers. Never send them in family previews.
+  const identity = r => r[0] ? JSON.stringify([r[0],r[6]]) : null
+  async function opaque(r) {
+    const value = identity(r)
+    if (!value) return null
+    const tag = await crypto.subtle.sign('HMAC',key,encoder.encode('family.v1:'+q.shardId+':'+value))
+    return btoa(String.fromCharCode(...new Uint8Array(tag,0,16)))
+  }
   if (q.fast && relevant?.length && relevant.length <= 4) {
     const pages = await Promise.all(relevant.map(page))
     const at = (p,i) => JSON.parse((i ? '["' : '') + p.lines[i] + (i+1 === p.lines.length ? '' : ']'))
     const origin = pages[relevant.indexOf(cursor)]
     const row = at(origin,q.index-origin.base)
     if ((await preview(key,q.shardId,{row,index:q.index})).token !== q.token) return reply(403,{})
-    const compact = (r,index) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],true]
+    const compact = (r,index) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],true,identity(r)]
     const center = {...ranking.peer(compact(row,q.index)),area_name:row[11]}
     if (!ranking.isMeaningfulHouse(center.house_key,row[11])) {
       const candidates = [], source = new Map()
@@ -223,12 +241,12 @@ async function family(bucket,key,q) {
   }
   const {lines,base,from,to} = await page(cursor)
   const rowAt = i => JSON.parse((i ? '["' : '') + lines[i] + (i+1 === lines.length ? '' : ']'))
-  const peer = (r,index,local) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],local]
+  const peer = async (r,index,local) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],local,await opaque(r)]
   if (q.family === 'center') {
     const row = rowAt(q.index-base)
     const item = await preview(key,q.shardId,{row,index:q.index})
     if (item.token !== q.token) return reply(403,{})
-    const result = {blocks,relevant,area:row[10],areaName:row[11],center:peer(row,q.index,true)}
+    const result = {blocks,relevant,area:row[10],areaName:row[11],center:await peer(row,q.index,true)}
     if (relevant && q.includePeers) {
       result.cursor = cursor
       result.peers = []
@@ -239,6 +257,7 @@ async function family(bucket,key,q) {
         if (candidate[10] === row[10]) result.peers.push(peer(candidate,base+i,true))
       }
     }
+    if (result.peers) result.peers = await Promise.all(result.peers)
     return reply(200,result)
   }
   if (q.family === 'members' && Array.isArray(q.ids) && q.ids.length <= 54) {
@@ -260,7 +279,7 @@ async function family(bucket,key,q) {
     if (!local && (!q.house || normalizeBn(String(row[9]||'').split(',')[0]).replace(/ /g,'') !== q.house)) continue
     peers.push(peer(row,base+i,local))
   }
-  return reply(200,{peers})
+  return reply(200,{peers:await Promise.all(peers)})
 }
 
 export async function onRequest({request,env}) {
@@ -272,6 +291,12 @@ export async function onRequest({request,env}) {
   if (!key) return reply(401,{error:'UNAUTHORIZED'})
   let q
   try { q = JSON.parse(raw) } catch { return reply(400,{error:'INVALID_QUERY'}) }
+  if (q?.operation === 'record') {
+    if (!/^[a-f0-9]{12}$/.test(q.shardId) || !Number.isSafeInteger(q.index) || q.index < 0 ||
+        typeof q.token !== 'string' || q.family || q.fast || q.part) return reply(400,{})
+    try { return await family(env.VOTER_BUCKET,key,q) }
+    catch { return reply(503,{error:'RECORD_UNAVAILABLE'}) }
+  }
   if (q?.family && /^[a-f0-9]{12}$/.test(q.shardId)) {
     try { return await family(env.VOTER_BUCKET,key,q) }
     catch { return reply(503,{error:'FAMILY_UNAVAILABLE'}) }

@@ -39,12 +39,12 @@ def build(task):
 if __name__ == "__main__":
     root, directory = map(Path,sys.argv[1:])
     data = json.loads(directory.read_bytes())
-    counts = {s["id"]:s["voters"] for s in json.loads((root/"manifest.json").read_bytes())["shards"]}
+    meta = {s["id"]:s for s in json.loads((root/"manifest.json").read_bytes())["shards"]}
     with ProcessPoolExecutor(2) as pool:
         tasks = [(root/"shards"/(k+".json.gz"),v) for k,v in data["areas"].items()]
         for i,(key,runs,count) in enumerate(pool.map(build,tasks)):
-            assert counts[key] == count
-            data["areas"][key][7:] = [runs]
+            assert meta[key]["voters"] == count
+            data["areas"][key][7:] = [runs, [meta[key][k] for k in ("div_bn","dist_bn","upz_name")]]
             if i%100==0:
                 print(i,flush=True)
     directory.write_text(json.dumps(data,separators=(',',':')))

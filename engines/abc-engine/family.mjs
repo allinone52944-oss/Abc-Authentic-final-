@@ -60,7 +60,14 @@ export function computeFamilyInShard(voters, center) {
   const t0 = performance.now()
   const cHouseSpec = isMeaningfulHouse(center.house_key, center.area_name)
   const sameHouseCheck = (a, b) => cHouseSpec && a && b && (a === b || a.replace(/ /g, '') === b.replace(/ /g, ''))
-  const peers = voters.filter((v) => v.area_code === center.area_code || sameHouseCheck(center.house_key, v.house_key))
+  // Keep the selected copy even if an earlier row has the same identity.
+  const seen = new Set([center.identity])
+  const peers = voters.filter(v => {
+    if (v.id === center.id || !v.identity) return true
+    if (seen.has(v.identity)) return false
+    seen.add(v.identity)
+    return true
+  }).filter((v) => v.area_code === center.area_code || sameHouseCheck(center.house_key, v.house_key))
   const assigned = new Set([center.id])
 
   const parents = [], spouse = [], siblings = [], children = [], same_house = []
@@ -201,8 +208,8 @@ export function computeFamilyInShard(voters, center) {
   }
 }
 
-export function peer([index,name,father,husband,mother,sex,age,address,local]) {
-  return {id:index+1, order_hint:index+1, rowIndex:index,
+export function peer([index,name,father,husband,mother,sex,age,address,local,identity]) {
+  return {identity, id:index+1, order_hint:index+1, rowIndex:index,
     name_core:normalizeCore(name), father_core:normalizeCore(father), mother_core:normalizeCore(mother),
     father_label:husband?'স্বামী':'পিতা', gender:sex?'female':'male', age,
     house_key:normalizeBn(address), area_code:local}

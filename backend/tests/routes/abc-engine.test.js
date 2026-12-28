@@ -285,8 +285,12 @@ describe('paid unlock', () => {
   test('charges price once and reveals; re-view free', async () => {
     money(500);
     const t = await token();
-    fetch.mockResolvedValueOnce(shardResponse());
+    fetch.mockResolvedValueOnce(Response.json({row, div: 'd', dist: 'd', upz: 'u'}));
     const first = await unlock(t).expect(200);
+    const [url, init] = fetch.mock.calls.at(-1);
+    expect(url).toMatch(/\/api\/search$/);
+    expect(JSON.parse(init.body)).toMatchObject({ operation: 'record', token: t, index: 0 });
+    expect(init.headers['X-ABC-Signature']).toHaveLength(64);
     expect(first.body).toMatchObject({
       number: 'demo-number', dob: '2000-01-01', price: 60, charged: true,
       details: { name: 'Name', guardian: 'Parent', address: 'Address', occupation: 'Work', upazila: 'u' },
@@ -301,7 +305,7 @@ describe('paid unlock', () => {
     expect(walletCalls).toHaveLength(1);
     expect(walletCalls[0][1][1]).toBe(-60);
     money(440, [{ '?column?': 1 }]);
-    fetch.mockResolvedValueOnce(shardResponse());
+    fetch.mockResolvedValueOnce(Response.json({row, div: 'd', dist: 'd', upz: 'u'}));
     const again = await unlock(t).expect(200);
     expect(again.body.charged).toBe(false);
     expect(notifySuccess).toHaveBeenCalledTimes(1);
@@ -312,7 +316,7 @@ describe('paid unlock', () => {
   test('does not notify for a zero-price unlock', async () => {
     db.query.mockResolvedValue({ rows: [{ access_enabled: true, schedule: {}, service_id: 'svc', price: 60, custom_price: 0 }] });
     const t = await token();
-    fetch.mockResolvedValueOnce(shardResponse());
+    fetch.mockResolvedValueOnce(Response.json({row, div: 'd', dist: 'd', upz: 'u'}));
     const response = await unlock(t, 0).expect(200);
     expect(response.body.charged).toBe(false);
     expect(notifySuccess).not.toHaveBeenCalled();
@@ -332,7 +336,7 @@ describe('paid unlock', () => {
   test('insufficient balance: 402, no reveal, no charge', async () => {
     money(10);
     const t = await token();
-    fetch.mockResolvedValueOnce(shardResponse());
+    fetch.mockResolvedValueOnce(Response.json({row, div: 'd', dist: 'd', upz: 'u'}));
     const res = await unlock(t).expect(402);
     expect(res.body.number).toBeUndefined();
     expect(res.body.details).toBeUndefined();
@@ -344,7 +348,7 @@ describe('paid unlock', () => {
   test('tampered token: 404, no charge', async () => {
     money(500);
     const t = await token();
-    fetch.mockResolvedValueOnce(shardResponse());
+    fetch.mockResolvedValueOnce(Response.json({row, div: 'd', dist: 'd', upz: 'u'}));
     await unlock(t.slice(0, -1) + (t.endsWith('0') ? '1' : '0')).expect(404);
     expect(db.withTransaction).not.toHaveBeenCalled();
   });

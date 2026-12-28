@@ -3,16 +3,13 @@
 const { createHmac, createHash, timingSafeEqual } = require('node:crypto');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
-const { promisify } = require('node:util');
-const { createGzip, gunzip } = require('node:zlib');
+const { createGzip } = require('node:zlib');
 const fs = require('node:fs');
 const os = require('node:os');
 const { redactShardStream } = require('../../backend/lib/abcEngineShardStream');
 const path = require('node:path');
 
-const unzip = promisify(gunzip);
 const shardPath = /^\/data\/shards\/[a-f0-9]{12}\.json\.gz$/;
-const maxShardBytes = 64 * 1024 * 1024;
 
 function unlockToken(secret, shard, index, row) {
   const sig = createHmac('sha256', secret)
@@ -23,37 +20,22 @@ function parseUnlockToken(token) {
   const m = String(token || '').match(/^v1\.([a-f0-9]{12})\.(\d{1,7})\.([a-f0-9]{64})$/);
   return m ? { shard: m[1], index: Number(m[2]), sig: m[3] } : null;
 }
-async function readShard(body) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of body) {
-    size += chunk.byteLength;
-    if (size > maxShardBytes) throw new Error('Shard too large');
-    chunks.push(chunk);
-  }
-  const raw = Buffer.concat(chunks, size);
-  const json = raw[0] === 0x1f && raw[1] === 0x8b
-    ? await unzip(raw, { maxOutputLength: maxShardBytes }) : raw;
-  const parsed = JSON.parse(json.toString('utf8'));
-  if (!Array.isArray(parsed.r)) throw new Error('Invalid shard');
-  return parsed;
-}
-// Fetch one record server-side for a paid unlock. Token binds shard,
-// row index and the protected values; any tamper fails verification.
-async function fetchUnlockRecord(config, session, token) {
+// Only the server can sign a record request. Recheck the row before billing.
+async function fetchUnlockRecord(config, token) {
+  if (typeof token !== 'string') return null;
   const parsed = parseUnlockToken(token);
   if (!parsed) return null;
-  const controller = new AbortController();
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
-  let sess = session;
-  if (!sess) sess = (await exchange(config, signal)).value;
-  const target = new URL(config.origin + '/data/shards/' + parsed.shard + '.json.gz');
-  const upstream = await fetch(target, { signal, redirect: 'manual',
-    headers: { Accept: '*/*', Cookie: cookie + '=' + sess } });
-  if (!upstream.ok || !upstream.body) { await upstream.body?.cancel(); throw new Error('Shard fetch failed'); }
-  const { r, div, dist, upz } = await readShard(upstream.body);
-  const row = r[parsed.index];
-  if (!Array.isArray(row) || row.length < 14) return null;
+  let record;
+  try {
+    record = await signedPage(config, { operation: 'record', shardId: parsed.shard,
+      index: parsed.index, token }, 0, AbortSignal.timeout(15000));
+  } catch (error) {
+    if ([403, 404].includes(error.status)) return null;
+    throw error;
+  }
+  const { row, div, dist, upz } = record;
+  if (!Array.isArray(row) || row.length !== 14 ||
+      row.some(field => field !== null && typeof field === 'object')) return null;
   const expect = unlockToken(config.secret, parsed.shard, parsed.index, row);
   const a = Buffer.from(expect), b = Buffer.from(String(token));
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
