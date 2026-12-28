@@ -79,6 +79,10 @@ module.exports = async function abcEngineProxy(req, res) {
       if (req.method !== 'POST') return res.sendStatus(405);
       const token = req.body?.token;
       if (typeof token !== 'string' || !engine.parseUnlockToken(token)) return res.sendStatus(400);
+      if (req.body?.prepare === true) {
+        await require('./abcFamily').warm(config, token, user.sid);
+        return res.status(204).end();
+      }
       const result = await require('./abcFamily')(config, token, res, user.sid);
       if (!res.destroyed) return res.status(result.ok ? 200 : result.status).json(result);
       return;

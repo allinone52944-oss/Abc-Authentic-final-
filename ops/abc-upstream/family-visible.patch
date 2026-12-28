@@ -1,0 +1,56 @@
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -534,4 +534,47 @@
+     return () => cancelAnimationFrame(frame)
+   }, [familyData, familyCenter])
++
++  // Queue only visible buttons. The gateway sends no family data on prepare.
++  useEffect(() => {
++    if (!serverSearch || lockMode || !searchOut?.results?.length ||
++        typeof IntersectionObserver === 'undefined' || navigator.connection?.saveData) return
++    const controller = new AbortController()
++    const visible = new Set()
++    const attempted = new Set()
++    let running = false
++    async function prepareVisible() {
++      if (running || document.hidden || controller.signal.aborted) return
++      running = true
++      try {
++        for (const button of visible) {
++          if (document.hidden || controller.signal.aborted || attempted.size >= 6) break
++          const index = Number(button.dataset.familyIndex)
++          const token = searchOut.results[index]?.unlockToken
++          if (!token || attempted.has(index)) continue
++          attempted.add(index)
++          const response = await fetch('./_family', {
++            method: 'POST', credentials: 'same-origin', cache: 'no-store',
++            headers: { 'Content-Type': 'application/json' },
++            body: JSON.stringify({ token, prepare: true }),
++            signal: controller.signal,
++          })
++          if (!response.ok) break
++        }
++      } catch {
++        // A direct click still uses the normal authenticated lookup.
++      } finally {
++        running = false
++      }
++    }
++    const observer = new IntersectionObserver(entries => {
++      for (const entry of entries) {
++        if (entry.isIntersecting) visible.add(entry.target)
++        else visible.delete(entry.target)
++      }
++      prepareVisible()
++    }, { rootMargin: '0px 0px 120px' })
++    document.querySelectorAll('[data-family-index]').forEach(button => observer.observe(button))
++    return () => { observer.disconnect(); controller.abort() }
++  }, [serverSearch, lockMode, searchOut])
+
+   const perPage = serverSearch ? 30 : 18
+@@ -941,4 +984,5 @@
+                       <span className="hidden sm:inline text-[11px] text-[var(--muted)] truncate">{v.union_ward || v.area_name || ''}</span>
+                       <button
++                        data-family-index={i}
+                         onClick={event => {
+                           familyStart.current = serverSearch ? event.timeStamp : null

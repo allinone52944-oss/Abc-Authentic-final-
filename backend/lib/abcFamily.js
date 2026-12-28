@@ -130,9 +130,10 @@ async function lookup(config, token, res, session) {
 }
 
 lookup.warm = (config, token, session) => {
-  if (!session || !engine.parseUnlockToken(token) || warming || active > 0) return;
+  if (!session || !engine.parseUnlockToken(token)) return;
   const key = JSON.stringify([session, token]);
-  if (previews.has(key)) return;
+  if (previews.has(key)) return previews.get(key).value;
+  if (warming || active > 0) return;
   warming = true;
   const job = family(config, token, null, true);
   remember(key, job);
@@ -140,6 +141,7 @@ lookup.warm = (config, token, session) => {
     if (!result.ok && previews.get(key)?.value === job) previews.delete(key);
     warming = false;
   });
+  return job;
 };
 
 module.exports = lookup;
