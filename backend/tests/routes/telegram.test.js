@@ -146,3 +146,30 @@ test('membership status is private and scoped to the active channel', async () =
   expect(response.headers['cache-control']).toBe('private, no-store');
   expect(db.query).toHaveBeenCalledWith(expect.stringContaining('verified_chat_id = $2'), ['site-user',group]);
 });
+
+const privateStart = { chat: { id: user.id, type: 'private' }, from: user, text: '/start' };
+test.each(['/start', '/start@abc_authentic_bot', '/start abc_123'])('private welcome %s', async text => {
+  global.fetch.mockResolvedValueOnce(telegramResult({ message_id: 1 }));
+  await webhook({ message: { ...privateStart, text } }).expect(200);
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  const [url, options] = global.fetch.mock.calls[0];
+  expect(url).toMatch(/sendMessage$/);
+  expect(JSON.parse(options.body)).toEqual({
+    chat_id: user.id, text: expect.stringContaining('স্বাগতম'),
+    reply_markup: { inline_keyboard: [[{ text: 'সাইটে ফিরুন', url: 'https://abc-authentic.store/dashboard.html' }]] },
+  });
+});
+test.each(['group','supergroup','channel'])('ignore /start in %s', async type => {
+  await webhook({ message: { ...privateStart, chat: { type, id: -123 } } }).expect(200);
+  expect(global.fetch).not.toHaveBeenCalled();
+});
+test('ignore unrelated messages and spoofed private destinations', async () => {
+  await webhook({ message: { ...privateStart, text: '/starting' } }).expect(200);
+  await webhook({ message: { ...privateStart, from: { id: 12 } } }).expect(200);
+  await webhook({ message: privateStart }, 'bad').expect(403);
+  expect(global.fetch).not.toHaveBeenCalled();
+});
+test('retry failed private delivery', async () => {
+  global.fetch.mockResolvedValueOnce({ ok: false });
+  await webhook({ message: privateStart }).expect(503);
+});

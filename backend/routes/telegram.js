@@ -165,6 +165,24 @@ router.post('/link', requireAuth, rateLimit({ windowMs: 60_000, limit: 12, keyGe
 router.post('/webhook', async (req, res) => {
   if (!validSecret(req.get('X-Telegram-Bot-Api-Secret-Token'))) return res.sendStatus(403);
   try {
+    const message = req.body?.message;
+    if (message) {
+      const chatId = message.chat?.id;
+      if (message.chat?.type !== 'private' || !Number.isSafeInteger(chatId) ||
+          chatId <= 0 || message.from?.id !== chatId || message.from.is_bot ||
+          !/^\/start(?:@abc_authentic_bot)?(?:\s+[a-zA-Z0-9_-]{1,64})?$/i.test(message.text?.trim() || '')) {
+        return res.sendStatus(200);
+      }
+      const sent = await telegramRequest('sendMessage', {
+        chat_id: chatId,
+        text: '👋 All In One-এ স্বাগতম!\n\nসেবা নিতে বা আগের কাজ দেখতে নিচের বাটনে চাপুন।',
+        reply_markup: { inline_keyboard: [[{
+          text: 'সাইটে ফিরুন',
+          url: 'https://abc-authentic.store/dashboard.html',
+        }]] },
+      });
+      return res.sendStatus(sent ? 200 : 503);
+    }
     await handleJoin(req.body?.chat_member);
     return res.sendStatus(200);
   } catch (_) {
