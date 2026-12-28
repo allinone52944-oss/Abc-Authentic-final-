@@ -10,7 +10,7 @@ Only the authenticated function should access these files.
 Copy functions/api/search.js to the same path in the Pages project. Copy
 engines/abc-engine/family.mjs from All In One to the Pages project root as
 family.mjs. Keep this module outside the public build directory. Apply
-family-ui.patch, family-timing.patch and then family-visible.patch to the original server-search
+family-ui.patch, family-timing.patch family-visible.patch and then family-compact.patch to the original server-search
 React source if not already applied. Build with npm run build and deploy the
 Pages project including functions. Run the Node tests with the backend
 dependencies installed.

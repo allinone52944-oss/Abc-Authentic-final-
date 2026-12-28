@@ -44,13 +44,18 @@ function bytes(text) {
   return out
 }
 
-async function readRows(bucket, id, entry, etag, part) {
-  const [start,end,head,tail,lo,hi,base,count] = entry
+async function readBlock(bucket, id, start, end, etag) {
   const object = await bucket.get('shards/' + id + '.json.gz', {
     range: {offset:start,length:end-start}, onlyIf: {etagMatches:etag}
   })
   if (!object?.body || object.etag !== etag) throw new Error('Source changed')
-  const input = new Blob([bytes(head),await object.arrayBuffer(),bytes(tail)])
+  return object.arrayBuffer()
+}
+
+async function readRows(bucket, id, entry, etag, part, fetched) {
+  const [start,end,head,tail,lo,hi,base,count] = entry
+  const data = fetched ?? await readBlock(bucket,id,start,end,etag)
+  const input = new Blob([bytes(head),data,bytes(tail)])
   const decoded = await new Response(input.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
   const text = new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array(decoded,lo,hi-lo))
   // The export uses scalar arrays and literal UTF-8. A quoted delimiter
@@ -176,7 +181,14 @@ async function family(bucket,key,q) {
     if (positions && cursor) {
       const start = positions[cursor][0]
       const end = positions[cursor+1]?.[0] ?? length
-      entry = await (await bucket.get(directory.key,{range:{offset:offset+start,length:end-start-1}})).json()
+      const hints = bucket.get(directory.key,{range:{offset:offset+start,length:end-start-1}}).then(r => r.json())
+      const [,,lo,hi] = positions[cursor]
+      if (Number.isInteger(lo) && hi > lo) {
+        const [decoded,data] = await Promise.all([hints,readBlock(bucket,q.shardId,lo,hi,etag)])
+        if (decoded[0] !== lo || decoded[1] !== hi) throw new Error('Range changed')
+        return readRows(bucket,q.shardId,decoded,etag,q.part,data)
+      }
+      entry = await hints
     }
     return readRows(bucket,q.shardId,entry,etag,q.part)
   }

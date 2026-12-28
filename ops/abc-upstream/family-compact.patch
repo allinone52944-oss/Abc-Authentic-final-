@@ -1,0 +1,758 @@
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -118,5 +118,5 @@
+
+ function MemberCard({ m, isCenter, onPivot, lockMode, unlockedMap, price, unlockingId, onRequestUnlock }) {
+-  const reduced = useReducedMotion()
++  const reduced = useReducedMotion() || window.location.pathname.startsWith('/abc-engine/')
+   const unlockedData = m.record_id ? unlockedMap[m.record_id] : null
+   return (
+@@ -162,4 +162,15 @@
+ }
+
++function requestFamily(record) {
++  const controller = new AbortController()
++  const response = fetch('./_family', {
++      method: 'POST', credentials: 'same-origin', cache: 'no-store',
++      headers: { 'Content-Type': 'application/json' },
++      body: JSON.stringify({ token: record.unlockToken, compact: true }),
++      signal: controller.signal,
++    }).catch(() => null)
++  return { record, controller, response }
++}
++
+ export default function App() {
+   const reduced = useReducedMotion()
+@@ -198,4 +209,5 @@
+   const [page, setPage] = useState(1)
+   const [searchOut, setSearchOut] = useState(null)
++  const pendingFamily = useRef(null)
+   const familyStart = useRef(null)
+   const [familyTime, setFamilyTime] = useState(null)
+@@ -299,16 +311,23 @@
+   useEffect(() => {
+     if (!serverSearch || lockMode || !familyCenter) return
+-    const controller = new AbortController()
++    const pending = pendingFamily.current
++    pendingFamily.current = null
++    const { controller, response } = pending?.record === familyCenter ? pending : requestFamily(familyCenter)
+     setServerFamilyData(null)
+     setServerFamilyLoading(true)
+     setManifestErr('')
+-    fetch('./_family', {
+-      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+-      headers: { 'Content-Type': 'application/json' },
+-      body: JSON.stringify({ token: familyCenter.unlockToken }),
+-      signal: controller.signal,
+-    }).then(async response => {
+-      if (!response.ok) throw new Error('Family unavailable')
+-      const result = await response.json()
++    response.then(async reply => {
++      if (!reply?.ok) throw new Error('Family unavailable')
++      const result = await reply.json()
++      if (result.ok && !result.groups) {
++        const groups = { parents: [], spouse: [], siblings: [], children: [], same_house: [] }
++        const keys = { father: 'parents', mother: 'parents', spouse: 'spouse',
++          sibling: 'siblings', child: 'children', household: 'same_house' }
++        for (const item of result.all_members) {
++          if (item.relation === 'self') result.center = item
++          else groups[keys[item.relation]].push(item)
++        }
++        result.groups = groups
++      }
+       if (!result.ok || result.center?.record_id !== familyCenter.record_id) throw new Error('Invalid family')
+       if (!controller.signal.aborted) setServerFamilyData(result)
+@@ -583,322 +602,8 @@
+   const optCls = dark ? 'bg-[#0b1612] text-white' : 'bg-white text-slate-900'
+
+-  const openUnlock = (rec) => { setUnlockError(''); setConfirmVoter(rec) }
++  const openUnlock = useCallback(rec => { setUnlockError(''); setConfirmVoter(rec) }, [])
+   const pivotFamily = (x) => { familyStart.current = null; setFamilyTime(null); setFamilyHist((h) => [...h, familyCenter]); setFamilyCenter(x) }
+
+-  return (
+-    <div className="relative min-h-[100dvh] dot-grid">
+-      <div className="aurora-bg" />
+-
+-      {/* Top Sticky Header */}
+-      <header className="sticky top-0 z-30 glass border-b border-[var(--border)] no-print">
+-        <div className="max-w-[1440px] mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2.5">
+-          {/* Brand */}
+-          <button onClick={() => setTab('search')} className="flex items-center gap-2.5 cursor-pointer min-w-0">
+-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-[0_6px_18px_-4px_rgba(16,185,129,0.55)] shrink-0">
+-              <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+-            </div>
+-            <div className="text-left leading-tight truncate">
+-              <div className="font-bold text-[0.98rem] sm:text-base tracking-tight truncate">ABC Engine</div>
+-              <div className="text-[11px] text-[var(--muted)] hidden md:block">বাংলাদেশ তথ্য ও পরিবার অনুসন্ধান</div>
+-            </div>
+-          </button>
+-
+-          {/* Desktop Center Nav Pills */}
+-          {authState === 'ok' && lockMode && (
+-            <nav className="hidden md:inline-flex p-1 rounded-xl bg-black/5 dark:bg-white/[0.05] border border-[var(--border)]">
+-              {[
+-                { id: 'search', label: 'অনুসন্ধান', Icon: Search },
+-                { id: 'history', label: 'ইতিহাস', Icon: History },
+-              ].map(({ id, label, Icon }) => (
+-                <button
+-                  key={id}
+-                  onClick={() => setTab(id)}
+-                  className={`relative px-4 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+-                    tab === id ? 'text-white' : 'text-[var(--muted)] hover:text-[var(--text)]'
+-                  }`}
+-                >
+-                  {tab === id && (
+-                    <motion.span
+-                      layoutId="topNavPill"
+-                      className="absolute inset-0 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 shadow"
+-                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+-                    />
+-                  )}
+-                  <Icon className="w-3.5 h-3.5 relative z-10" />
+-                  <span className="relative z-10">{label}</span>
+-                </button>
+-              ))}
+-            </nav>
+-          )}
+-
+-          {/* Right Action Controls */}
+-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+-            {authState === 'ok' && lockMode && engineMeta.totalAvailable !== null && (
+-              <span className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-[11.5px] sm:text-xs font-bold text-emerald-600 dark:text-emerald-300">
+-                <Wallet className="w-3.5 h-3.5" />
+-                ৳{toBnDigits(engineMeta.totalAvailable)}
+-              </span>
+-            )}
+-            <span className="hidden xl:inline-flex items-center px-2 py-1 rounded-lg bg-black/5 dark:bg-white/[0.04] border border-[var(--border)] text-[11px] font-mono text-[var(--muted)]">
+-              Ctrl + K
+-            </span>
+-            {authState === 'ok' && (
+-              <button
+-                onClick={handleLogout}
+-                title="লগআউট"
+-                className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl glass text-xs font-semibold hover:border-rose-500/40 hover:text-rose-400 cursor-pointer"
+-              >
+-                <LogOut className="w-3.5 h-3.5" />
+-                <span className="hidden sm:inline">লগআউট</span>
+-              </button>
+-            )}
+-            <button
+-              onClick={() => setDark((d) => !d)}
+-              title="থিম পরিবর্তন"
+-              className="w-9 h-9 rounded-xl glass flex items-center justify-center hover:border-emerald-500/40 cursor-pointer"
+-            >
+-              {dark ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-emerald-700" />}
+-            </button>
+-          </div>
+-        </div>
+-      </header>
+-
+-      {/* Checking */}
+-      {authState === 'checking' && (
+-        <main className="relative z-10 min-h-[75dvh] flex items-center justify-center">
+-          <Loader2 className="w-8 h-8 animate-spin text-emerald-500" />
+-        </main>
+-      )}
+-
+-      {/* Lock Screen */}
+-      {authState === 'locked' && (
+-        <main className="relative z-10 min-h-[82dvh] flex items-center justify-center px-4 py-10">
+-          <motion.form
+-            onSubmit={handleLogin}
+-            initial={reduced ? false : { opacity: 0, y: 18, scale: 0.97 }}
+-            animate={{ opacity: 1, y: 0, scale: 1 }}
+-            className="glass rounded-3xl p-6 sm:p-8 w-full max-w-md space-y-5 shadow-[0_24px_70px_-20px_rgba(16,185,129,0.28)]"
+-          >
+-            <div className="flex items-center gap-3.5">
+-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500/20 to-teal-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-500 shrink-0">
+-                <ShieldCheck className="w-6 h-6" />
+-              </div>
+-              <div>
+-                <h2 className="text-xl font-bold tracking-tight">সুরক্ষিত ABC পোর্টাল</h2>
+-                <p className="text-xs text-[var(--muted)]">প্রবেশ করতে অনুমোদিত অ্যাক্সেস পিন দিন</p>
+-              </div>
+-            </div>
+-            <div className="relative">
+-              <Lock className="w-4 h-4 text-[var(--muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+-              <input
+-                type={showPin ? 'text' : 'password'}
+-                value={pin}
+-                onChange={(e) => setPin(e.target.value)}
+-                placeholder="অ্যাক্সেস পিন লিখুন"
+-                autoFocus
+-                className="input-ctrl pl-10 pr-11"
+-              />
+-              <button
+-                type="button"
+-                onClick={() => setShowPin((s) => !s)}
+-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--text)] cursor-pointer p-1"
+-              >
+-                {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+-              </button>
+-            </div>
+-            {authErr && (
+-              <p className="text-xs text-rose-500 dark:text-rose-400 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-2">{authErr}</p>
+-            )}
+-            <button
+-              type="submit"
+-              disabled={authBusy || !pin.trim()}
+-              className="btn-shimmer w-full h-11 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-emerald-600 to-teal-500 shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer active:scale-[0.98]"
+-            >
+-              {authBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+-              <span>প্রবেশ করুন</span>
+-            </button>
+-          </motion.form>
+-        </main>
+-      )}
+-
+-      {/* History Tab */}
+-      {authState === 'ok' && tab === 'history' && (
+-        <main className="relative z-10 max-w-[1440px] mx-auto px-3.5 sm:px-6 pt-5 sm:pt-8 pb-28 md:pb-16 space-y-5">
+-          <div className="flex items-center justify-between gap-3">
+-            <div>
+-              <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
+-                <History className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-500" />
+-                <span>আনলককৃত তথ্যের ইতিহাস</span>
+-              </h1>
+-              <p className="text-xs text-[var(--muted)] mt-0.5">আগে আনলক করা সব তথ্য এখানে স্থায়ীভাবে সংরক্ষিত থাকে</p>
+-            </div>
+-            <button onClick={loadHistory} className="px-3.5 py-2 rounded-xl glass text-xs font-semibold hover:border-emerald-500/40 cursor-pointer shrink-0">
+-              রিফ্রেশ
+-            </button>
+-          </div>
+-          {historyLoading ? (
+-            <div className="h-52 flex items-center justify-center"><Loader2 className="w-7 h-7 animate-spin text-emerald-500" /></div>
+-          ) : historyItems.length === 0 ? (
+-            <div className="glass rounded-3xl p-10 text-center space-y-2">
+-              <History className="w-8 h-8 mx-auto text-[var(--muted)] opacity-60" />
+-              <p className="text-sm font-semibold">এখনো কোনো তথ্য আনলক করা হয়নি</p>
+-              <p className="text-xs text-[var(--muted)]">অনুসন্ধান ট্যাব থেকে যেকোনো রেকর্ড আনলক করলে তা এখানে দেখাবে।</p>
+-            </div>
+-          ) : (
+-            <div className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-4">
+-              {historyItems.map((it) => (
+-                <article key={it.id} className="glass rounded-2xl p-3 sm:p-5 flex flex-col justify-between gap-1.5 sm:gap-2 min-w-0">
+-                  <div className="min-w-0">
+-                    <div className="flex items-start justify-between gap-1.5 sm:gap-2">
+-                      <div className="min-w-0">
+-                        <h3 className="font-bold text-[0.86rem] sm:text-base truncate">{it.name}</h3>
+-                        <p className="text-[10.5px] sm:text-xs text-[var(--muted)] truncate">{it.upazila_bn}, {it.district_bn}</p>
+-                      </div>
+-                      <span className="px-1.5 sm:px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25 shrink-0">
+-                        ৳{toBnDigits(it.price_paid)}
+-                      </span>
+-                    </div>
+-                    <div className="mt-2 sm:mt-2.5 text-[11px] sm:text-xs text-[var(--muted)] space-y-0.5 sm:space-y-1">
+-                      <div className="truncate">{it.father_label || 'পিতা'}: <span className="text-[var(--text)] font-medium">{it.father || '—'}</span></div>
+-                      <div className="truncate">মাতা: <span className="text-[var(--text)] font-medium">{it.mother || '—'}</span></div>
+-                      <div className="line-clamp-2 leading-snug">{it.address}</div>
+-                    </div>
+-                  </div>
+-                  <LockedFieldsBox lockMode={false} unlockedData={it} voter={it} />
+-                </article>
+-              ))}
+-            </div>
+-          )}
+-        </main>
+-      )}
+-
+-      {/* Search Tab */}
+-      {authState === 'ok' && tab === 'search' && (
+-        <main className="relative z-10 max-w-[1440px] mx-auto px-3.5 sm:px-6 pt-5 sm:pt-8 pb-28 md:pb-16 space-y-5 sm:space-y-6">
+-          {/* Compact Airy Hero */}
+-          <section className="text-center max-w-2xl mx-auto space-y-2">
+-            <h1 className="text-[1.65rem] sm:text-4xl font-bold tracking-tight leading-tight">
+-              তথ্য ও <span className="bg-gradient-to-r from-emerald-500 via-teal-400 to-amber-400 bg-clip-text text-transparent">পরিবার</span> খুঁজুন মুহূর্তেই
+-            </h1>
+-            {manifest && (
+-              <p className="text-xs sm:text-[13px] text-[var(--muted)]">
+-                {toBnDigits(districtCount)} জেলা • {formatBnNumber(manifest.total_shards)} উপজেলা/ওয়ার্ড • {formatCompactBn(manifest.total_voters)} তথ্য
+-              </p>
+-            )}
+-          </section>
+-
+-          {manifestErr && (
+-            <div className="glass rounded-2xl p-3.5 border-rose-500/35 bg-rose-500/10 text-rose-500 dark:text-rose-400 text-xs flex items-center gap-2">
+-              <AlertCircle className="w-4 h-4 shrink-0" />
+-              <span>{manifestErr}</span>
+-            </div>
+-          )}
+-
+-          {/* Responsive Search Console */}
+-          <form onSubmit={runSearch} className="glass rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-3.5 sm:space-y-4 shadow-[0_20px_60px_-24px_rgba(16,185,129,0.2)]">
+-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)]">
+-              <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-500" />
+-              <span>এলাকা নির্বাচন করুন</span>
+-            </div>
+-
+-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3">
+-              <select
+-                value={divId}
+-                onChange={(e) => { setDivId(e.target.value); setDistBn(''); selectShardAndLoad('') }}
+-                className="input-ctrl"
+-              >
+-                <option value="" className={optCls}>সকল বিভাগ</option>
+-                {(manifest?.divisions || []).map((d) => <option key={d.id} value={d.id} className={optCls}>{d.bn}</option>)}
+-              </select>
+-              <select
+-                value={distBn}
+-                onChange={(e) => { setDistBn(e.target.value); selectShardAndLoad('') }}
+-                className="input-ctrl"
+-              >
+-                <option value="" className={optCls}>সকল জেলা ({toBnDigits(districts.length)})</option>
+-                {districts.map((d) => <option key={d} value={d} className={optCls}>{d}</option>)}
+-              </select>
+-              <select
+-                value={shardId}
+-                onChange={(e) => selectShardAndLoad(e.target.value)}
+-                className="input-ctrl font-medium col-span-2 sm:col-span-1"
+-              >
+-                <option value="" className={optCls}>
+-                  {distBn ? `${distBn}-এর উপজেলা/ওয়ার্ড (${toBnDigits(upazilas.length)})` : 'উপজেলা / ওয়ার্ড নির্বাচন করুন'}
+-                </option>
+-                {upazilas.map((s) => (
+-                  <option key={s.id} value={s.id} className={optCls}>
+-                    {distBn ? s.upz_name : `${s.dist_bn} › ${s.upz_name}`} ({formatCompactBn(s.voters)})
+-                  </option>
+-                ))}
+-              </select>
+-            </div>
+-
+-            <div className={`grid grid-cols-2 ${lockMode ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-2 sm:gap-3`}>
+-              <input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} placeholder="নাম (বাংলা/ইংরেজি)" className="input-ctrl" />
+-              <input value={father} onChange={(e) => setFather(e.target.value)} placeholder="পিতা / স্বামী" className="input-ctrl" />
+-              <input value={mother} onChange={(e) => setMother(e.target.value)} placeholder="মাতার নাম" className={`input-ctrl ${lockMode ? 'col-span-2 lg:col-span-1' : ''}`} />
+-              {!lockMode && !serverSearch && (
+-                <input value={voterNo} onChange={(e) => setVoterNo(e.target.value)} placeholder="আইডি / নিবন্ধন নম্বর" className="input-ctrl font-mono" />
+-              )}
+-            </div>
+-
+-            <div className="pt-0.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
+-              <div className="grid grid-cols-3 sm:inline-flex p-1 rounded-xl bg-black/5 dark:bg-white/[0.05] border border-[var(--border)]">
+-                {[{ id: '', l: 'সকল' }, { id: 'male', l: 'পুরুষ' }, { id: 'female', l: 'মহিলা' }].map((g) => (
+-                  <button
+-                    key={g.id}
+-                    type="button"
+-                    onClick={() => setGender(g.id)}
+-                    className={`px-3.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+-                      gender === g.id ? 'bg-emerald-600 text-white shadow' : 'text-[var(--muted)] hover:text-[var(--text)]'
+-                    }`}
+-                  >
+-                    {g.l}
+-                  </button>
+-                ))}
+-              </div>
+-
+-              <div className="grid grid-cols-[auto_1fr] sm:flex items-center gap-2">
+-                <button
+-                  type="button"
+-                  onClick={handleReset}
+-                  className="inline-flex items-center justify-center gap-1.5 h-11 px-4 rounded-xl text-xs font-semibold glass hover:border-emerald-500/40 cursor-pointer active:scale-95"
+-                >
+-                  <RotateCcw className="w-3.5 h-3.5" />
+-                  <span>রিসেট</span>
+-                </button>
+-                <button
+-                  type="submit"
+-                  disabled={!loadedShard || loadingShard}
+-                  className="btn-shimmer inline-flex items-center justify-center gap-2 h-11 px-6 sm:px-7 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-500 shadow-[0_10px_26px_-8px_rgba(16,185,129,0.6)] disabled:opacity-50 cursor-pointer active:scale-[0.98]"
+-                >
+-                  {loadingShard ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+-                  <span>{loadingShard ? 'লোড হচ্ছে...' : 'খুঁজুন'}</span>
+-                </button>
+-              </div>
+-            </div>
+-          </form>
+-
+-          {!loadedShard && !loadingShard && (
+-            <div className="glass rounded-2xl p-6 sm:p-8 text-center text-sm text-[var(--muted)]">
+-              উপরের তালিকা থেকে <strong className="text-[var(--text)]">বিভাগ → জেলা → উপজেলা/ওয়ার্ড</strong> নির্বাচন করুন।
+-            </div>
+-          )}
+-
+-          {searchOut && (
+-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)] px-1">
+-              <div className="flex items-center gap-2">
+-                <span className="font-bold text-[var(--text)]">{formatBnNumber(searchOut.results.length)}টি ফলাফল</span>
+-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/20 font-mono">
+-                  <Clock className="w-3 h-3" /> {toBnDigits(searchOut.took_ms)} ms
+-                </span>
+-              </div>
+-              <span className="truncate max-w-full">{loadedShard?.meta.dist_bn} › {loadedShard?.meta.upz_name}</span>
+-            </div>
+-          )}
+-
+-          {/* Responsive Cards Grid: 2 col side-by-side on mobile, 3 col laptop, 4 col wide PC */}
+-          {pageItems.length > 0 && (
++  const resultCards = useMemo(() => pageItems.length > 0 && (
+             <div className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-4">
+               {pageItems.map((v, i) => {
+@@ -987,4 +692,9 @@
+                         onClick={event => {
+                           familyStart.current = serverSearch ? event.timeStamp : null
++                          if (serverSearch && !lockMode) {
++                            pendingFamily.current?.controller.abort()
++                            pendingFamily.current = requestFamily(v)
++                            setServerFamilyData(null)
++                          }
+                           setFamilyTime(null)
+                           setFamilyHist([])
+@@ -1001,5 +711,321 @@
+               })}
+             </div>
++          ), [searchOut, page, engineMeta, unlockingId, reduced, lockMode, serverSearch, openUnlock])
++
++  return (
++    <div className="relative min-h-[100dvh] dot-grid">
++      <div className="aurora-bg" />
++
++      {/* Top Sticky Header */}
++      <header className="sticky top-0 z-30 glass border-b border-[var(--border)] no-print">
++        <div className="max-w-[1440px] mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2.5">
++          {/* Brand */}
++          <button onClick={() => setTab('search')} className="flex items-center gap-2.5 cursor-pointer min-w-0">
++            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-[0_6px_18px_-4px_rgba(16,185,129,0.55)] shrink-0">
++              <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
++            </div>
++            <div className="text-left leading-tight truncate">
++              <div className="font-bold text-[0.98rem] sm:text-base tracking-tight truncate">ABC Engine</div>
++              <div className="text-[11px] text-[var(--muted)] hidden md:block">বাংলাদেশ তথ্য ও পরিবার অনুসন্ধান</div>
++            </div>
++          </button>
++
++          {/* Desktop Center Nav Pills */}
++          {authState === 'ok' && lockMode && (
++            <nav className="hidden md:inline-flex p-1 rounded-xl bg-black/5 dark:bg-white/[0.05] border border-[var(--border)]">
++              {[
++                { id: 'search', label: 'অনুসন্ধান', Icon: Search },
++                { id: 'history', label: 'ইতিহাস', Icon: History },
++              ].map(({ id, label, Icon }) => (
++                <button
++                  key={id}
++                  onClick={() => setTab(id)}
++                  className={`relative px-4 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
++                    tab === id ? 'text-white' : 'text-[var(--muted)] hover:text-[var(--text)]'
++                  }`}
++                >
++                  {tab === id && (
++                    <motion.span
++                      layoutId="topNavPill"
++                      className="absolute inset-0 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 shadow"
++                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
++                    />
++                  )}
++                  <Icon className="w-3.5 h-3.5 relative z-10" />
++                  <span className="relative z-10">{label}</span>
++                </button>
++              ))}
++            </nav>
+           )}
++
++          {/* Right Action Controls */}
++          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
++            {authState === 'ok' && lockMode && engineMeta.totalAvailable !== null && (
++              <span className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-[11.5px] sm:text-xs font-bold text-emerald-600 dark:text-emerald-300">
++                <Wallet className="w-3.5 h-3.5" />
++                ৳{toBnDigits(engineMeta.totalAvailable)}
++              </span>
++            )}
++            <span className="hidden xl:inline-flex items-center px-2 py-1 rounded-lg bg-black/5 dark:bg-white/[0.04] border border-[var(--border)] text-[11px] font-mono text-[var(--muted)]">
++              Ctrl + K
++            </span>
++            {authState === 'ok' && (
++              <button
++                onClick={handleLogout}
++                title="লগআউট"
++                className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl glass text-xs font-semibold hover:border-rose-500/40 hover:text-rose-400 cursor-pointer"
++              >
++                <LogOut className="w-3.5 h-3.5" />
++                <span className="hidden sm:inline">লগআউট</span>
++              </button>
++            )}
++            <button
++              onClick={() => setDark((d) => !d)}
++              title="থিম পরিবর্তন"
++              className="w-9 h-9 rounded-xl glass flex items-center justify-center hover:border-emerald-500/40 cursor-pointer"
++            >
++              {dark ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-emerald-700" />}
++            </button>
++          </div>
++        </div>
++      </header>
++
++      {/* Checking */}
++      {authState === 'checking' && (
++        <main className="relative z-10 min-h-[75dvh] flex items-center justify-center">
++          <Loader2 className="w-8 h-8 animate-spin text-emerald-500" />
++        </main>
++      )}
++
++      {/* Lock Screen */}
++      {authState === 'locked' && (
++        <main className="relative z-10 min-h-[82dvh] flex items-center justify-center px-4 py-10">
++          <motion.form
++            onSubmit={handleLogin}
++            initial={reduced ? false : { opacity: 0, y: 18, scale: 0.97 }}
++            animate={{ opacity: 1, y: 0, scale: 1 }}
++            className="glass rounded-3xl p-6 sm:p-8 w-full max-w-md space-y-5 shadow-[0_24px_70px_-20px_rgba(16,185,129,0.28)]"
++          >
++            <div className="flex items-center gap-3.5">
++              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500/20 to-teal-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-500 shrink-0">
++                <ShieldCheck className="w-6 h-6" />
++              </div>
++              <div>
++                <h2 className="text-xl font-bold tracking-tight">সুরক্ষিত ABC পোর্টাল</h2>
++                <p className="text-xs text-[var(--muted)]">প্রবেশ করতে অনুমোদিত অ্যাক্সেস পিন দিন</p>
++              </div>
++            </div>
++            <div className="relative">
++              <Lock className="w-4 h-4 text-[var(--muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
++              <input
++                type={showPin ? 'text' : 'password'}
++                value={pin}
++                onChange={(e) => setPin(e.target.value)}
++                placeholder="অ্যাক্সেস পিন লিখুন"
++                autoFocus
++                className="input-ctrl pl-10 pr-11"
++              />
++              <button
++                type="button"
++                onClick={() => setShowPin((s) => !s)}
++                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--text)] cursor-pointer p-1"
++              >
++                {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
++              </button>
++            </div>
++            {authErr && (
++              <p className="text-xs text-rose-500 dark:text-rose-400 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-2">{authErr}</p>
++            )}
++            <button
++              type="submit"
++              disabled={authBusy || !pin.trim()}
++              className="btn-shimmer w-full h-11 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-emerald-600 to-teal-500 shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer active:scale-[0.98]"
++            >
++              {authBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
++              <span>প্রবেশ করুন</span>
++            </button>
++          </motion.form>
++        </main>
++      )}
++
++      {/* History Tab */}
++      {authState === 'ok' && tab === 'history' && (
++        <main className="relative z-10 max-w-[1440px] mx-auto px-3.5 sm:px-6 pt-5 sm:pt-8 pb-28 md:pb-16 space-y-5">
++          <div className="flex items-center justify-between gap-3">
++            <div>
++              <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
++                <History className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-500" />
++                <span>আনলককৃত তথ্যের ইতিহাস</span>
++              </h1>
++              <p className="text-xs text-[var(--muted)] mt-0.5">আগে আনলক করা সব তথ্য এখানে স্থায়ীভাবে সংরক্ষিত থাকে</p>
++            </div>
++            <button onClick={loadHistory} className="px-3.5 py-2 rounded-xl glass text-xs font-semibold hover:border-emerald-500/40 cursor-pointer shrink-0">
++              রিফ্রেশ
++            </button>
++          </div>
++          {historyLoading ? (
++            <div className="h-52 flex items-center justify-center"><Loader2 className="w-7 h-7 animate-spin text-emerald-500" /></div>
++          ) : historyItems.length === 0 ? (
++            <div className="glass rounded-3xl p-10 text-center space-y-2">
++              <History className="w-8 h-8 mx-auto text-[var(--muted)] opacity-60" />
++              <p className="text-sm font-semibold">এখনো কোনো তথ্য আনলক করা হয়নি</p>
++              <p className="text-xs text-[var(--muted)]">অনুসন্ধান ট্যাব থেকে যেকোনো রেকর্ড আনলক করলে তা এখানে দেখাবে।</p>
++            </div>
++          ) : (
++            <div className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-4">
++              {historyItems.map((it) => (
++                <article key={it.id} className="glass rounded-2xl p-3 sm:p-5 flex flex-col justify-between gap-1.5 sm:gap-2 min-w-0">
++                  <div className="min-w-0">
++                    <div className="flex items-start justify-between gap-1.5 sm:gap-2">
++                      <div className="min-w-0">
++                        <h3 className="font-bold text-[0.86rem] sm:text-base truncate">{it.name}</h3>
++                        <p className="text-[10.5px] sm:text-xs text-[var(--muted)] truncate">{it.upazila_bn}, {it.district_bn}</p>
++                      </div>
++                      <span className="px-1.5 sm:px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25 shrink-0">
++                        ৳{toBnDigits(it.price_paid)}
++                      </span>
++                    </div>
++                    <div className="mt-2 sm:mt-2.5 text-[11px] sm:text-xs text-[var(--muted)] space-y-0.5 sm:space-y-1">
++                      <div className="truncate">{it.father_label || 'পিতা'}: <span className="text-[var(--text)] font-medium">{it.father || '—'}</span></div>
++                      <div className="truncate">মাতা: <span className="text-[var(--text)] font-medium">{it.mother || '—'}</span></div>
++                      <div className="line-clamp-2 leading-snug">{it.address}</div>
++                    </div>
++                  </div>
++                  <LockedFieldsBox lockMode={false} unlockedData={it} voter={it} />
++                </article>
++              ))}
++            </div>
++          )}
++        </main>
++      )}
++
++      {/* Search Tab */}
++      {authState === 'ok' && tab === 'search' && (
++        <main className="relative z-10 max-w-[1440px] mx-auto px-3.5 sm:px-6 pt-5 sm:pt-8 pb-28 md:pb-16 space-y-5 sm:space-y-6">
++          {/* Compact Airy Hero */}
++          <section className="text-center max-w-2xl mx-auto space-y-2">
++            <h1 className="text-[1.65rem] sm:text-4xl font-bold tracking-tight leading-tight">
++              তথ্য ও <span className="bg-gradient-to-r from-emerald-500 via-teal-400 to-amber-400 bg-clip-text text-transparent">পরিবার</span> খুঁজুন মুহূর্তেই
++            </h1>
++            {manifest && (
++              <p className="text-xs sm:text-[13px] text-[var(--muted)]">
++                {toBnDigits(districtCount)} জেলা • {formatBnNumber(manifest.total_shards)} উপজেলা/ওয়ার্ড • {formatCompactBn(manifest.total_voters)} তথ্য
++              </p>
++            )}
++          </section>
++
++          {manifestErr && (
++            <div className="glass rounded-2xl p-3.5 border-rose-500/35 bg-rose-500/10 text-rose-500 dark:text-rose-400 text-xs flex items-center gap-2">
++              <AlertCircle className="w-4 h-4 shrink-0" />
++              <span>{manifestErr}</span>
++            </div>
++          )}
++
++          {/* Responsive Search Console */}
++          <form onSubmit={runSearch} className="glass rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-3.5 sm:space-y-4 shadow-[0_20px_60px_-24px_rgba(16,185,129,0.2)]">
++            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)]">
++              <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-500" />
++              <span>এলাকা নির্বাচন করুন</span>
++            </div>
++
++            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3">
++              <select
++                value={divId}
++                onChange={(e) => { setDivId(e.target.value); setDistBn(''); selectShardAndLoad('') }}
++                className="input-ctrl"
++              >
++                <option value="" className={optCls}>সকল বিভাগ</option>
++                {(manifest?.divisions || []).map((d) => <option key={d.id} value={d.id} className={optCls}>{d.bn}</option>)}
++              </select>
++              <select
++                value={distBn}
++                onChange={(e) => { setDistBn(e.target.value); selectShardAndLoad('') }}
++                className="input-ctrl"
++              >
++                <option value="" className={optCls}>সকল জেলা ({toBnDigits(districts.length)})</option>
++                {districts.map((d) => <option key={d} value={d} className={optCls}>{d}</option>)}
++              </select>
++              <select
++                value={shardId}
++                onChange={(e) => selectShardAndLoad(e.target.value)}
++                className="input-ctrl font-medium col-span-2 sm:col-span-1"
++              >
++                <option value="" className={optCls}>
++                  {distBn ? `${distBn}-এর উপজেলা/ওয়ার্ড (${toBnDigits(upazilas.length)})` : 'উপজেলা / ওয়ার্ড নির্বাচন করুন'}
++                </option>
++                {upazilas.map((s) => (
++                  <option key={s.id} value={s.id} className={optCls}>
++                    {distBn ? s.upz_name : `${s.dist_bn} › ${s.upz_name}`} ({formatCompactBn(s.voters)})
++                  </option>
++                ))}
++              </select>
++            </div>
++
++            <div className={`grid grid-cols-2 ${lockMode ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-2 sm:gap-3`}>
++              <input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} placeholder="নাম (বাংলা/ইংরেজি)" className="input-ctrl" />
++              <input value={father} onChange={(e) => setFather(e.target.value)} placeholder="পিতা / স্বামী" className="input-ctrl" />
++              <input value={mother} onChange={(e) => setMother(e.target.value)} placeholder="মাতার নাম" className={`input-ctrl ${lockMode ? 'col-span-2 lg:col-span-1' : ''}`} />
++              {!lockMode && !serverSearch && (
++                <input value={voterNo} onChange={(e) => setVoterNo(e.target.value)} placeholder="আইডি / নিবন্ধন নম্বর" className="input-ctrl font-mono" />
++              )}
++            </div>
++
++            <div className="pt-0.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
++              <div className="grid grid-cols-3 sm:inline-flex p-1 rounded-xl bg-black/5 dark:bg-white/[0.05] border border-[var(--border)]">
++                {[{ id: '', l: 'সকল' }, { id: 'male', l: 'পুরুষ' }, { id: 'female', l: 'মহিলা' }].map((g) => (
++                  <button
++                    key={g.id}
++                    type="button"
++                    onClick={() => setGender(g.id)}
++                    className={`px-3.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
++                      gender === g.id ? 'bg-emerald-600 text-white shadow' : 'text-[var(--muted)] hover:text-[var(--text)]'
++                    }`}
++                  >
++                    {g.l}
++                  </button>
++                ))}
++              </div>
++
++              <div className="grid grid-cols-[auto_1fr] sm:flex items-center gap-2">
++                <button
++                  type="button"
++                  onClick={handleReset}
++                  className="inline-flex items-center justify-center gap-1.5 h-11 px-4 rounded-xl text-xs font-semibold glass hover:border-emerald-500/40 cursor-pointer active:scale-95"
++                >
++                  <RotateCcw className="w-3.5 h-3.5" />
++                  <span>রিসেট</span>
++                </button>
++                <button
++                  type="submit"
++                  disabled={!loadedShard || loadingShard}
++                  className="btn-shimmer inline-flex items-center justify-center gap-2 h-11 px-6 sm:px-7 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-500 shadow-[0_10px_26px_-8px_rgba(16,185,129,0.6)] disabled:opacity-50 cursor-pointer active:scale-[0.98]"
++                >
++                  {loadingShard ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
++                  <span>{loadingShard ? 'লোড হচ্ছে...' : 'খুঁজুন'}</span>
++                </button>
++              </div>
++            </div>
++          </form>
++
++          {!loadedShard && !loadingShard && (
++            <div className="glass rounded-2xl p-6 sm:p-8 text-center text-sm text-[var(--muted)]">
++              উপরের তালিকা থেকে <strong className="text-[var(--text)]">বিভাগ → জেলা → উপজেলা/ওয়ার্ড</strong> নির্বাচন করুন।
++            </div>
++          )}
++
++          {searchOut && (
++            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)] px-1">
++              <div className="flex items-center gap-2">
++                <span className="font-bold text-[var(--text)]">{formatBnNumber(searchOut.results.length)}টি ফলাফল</span>
++                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/20 font-mono">
++                  <Clock className="w-3 h-3" /> {toBnDigits(searchOut.took_ms)} ms
++                </span>
++              </div>
++              <span className="truncate max-w-full">{loadedShard?.meta.dist_bn} › {loadedShard?.meta.upz_name}</span>
++            </div>
++          )}
++
++          {/* Responsive Cards Grid: 2 col side-by-side on mobile, 3 col laptop, 4 col wide PC */}
++          {resultCards}
+
+           {searchOut && searchOut.results.length === 0 && (
+@@ -1126,12 +1152,12 @@
+         {familyCenter && (
+           <motion.div
+-            initial={reduced ? false : { opacity: 0 }}
++            initial={reduced || serverSearch ? false : { opacity: 0 }}
+             animate={{ opacity: 1 }}
+             exit={{ opacity: 0 }}
+             onClick={() => setFamilyCenter(null)}
+-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-end md:items-stretch md:justify-end"
++            className="fixed inset-0 z-50 bg-black/60 flex items-end md:items-stretch md:justify-end"
+           >
+-            <motion.aside
+-              initial={reduced ? false : { y: 80, opacity: 0 }}
++            <motion.aside data-family-panel=""
++              initial={reduced || serverSearch ? false : { y: 80, opacity: 0 }}
+               animate={{ y: 0, opacity: 1 }}
+               exit={{ y: 80, opacity: 0 }}
+@@ -1157,5 +1183,5 @@
+                       <p className="text-xs text-[var(--muted)] mt-0.5">
+                         মোট {toBnDigits(familyData.summary.total_members)} জন (পুরুষ {toBnDigits(familyData.summary.male)} • মহিলা {toBnDigits(familyData.summary.female)})
+-                        {familyTime != null && <span className="ml-2">পরিবার লোড {familyTime} ms</span>}
++                        {familyTime != null && <span className="ml-2">পরিবার লোড {familyTime} ms{familyData.reused === false ? ' · সরাসরি' : familyData.reused ? ' · প্রস্তুত' : ''}</span>}
+                       </p>
+                     )}
+--- a/src/index.css
++++ b/src/index.css
+@@ -175,2 +175,10 @@
+   body { background: #fff !important; color: #000 !important; }
+ }
++
++@media (max-width: 767px), (pointer: coarse) {
++  [data-family-panel] .glass {
++    -webkit-backdrop-filter: none;
++    backdrop-filter: none;
++  }
++  [data-family-index] { touch-action: manipulation; }
++}

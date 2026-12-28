@@ -12,7 +12,6 @@ async function family(config, token, res, warmOnly = false) {
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(warmOnly ? 1800 : 55000)]);
   const start = Date.now();
   try {
-    const { computeFamilyInShard, peer, isMeaningfulHouse } = await import('../../engines/abc-engine/family.mjs');
     const { shard: shardId, index } = engine.parseUnlockToken(token);
     async function load(family, cursor, params) {
       for (let attempt = 0; ; attempt++) {
@@ -47,6 +46,7 @@ async function family(config, token, res, warmOnly = false) {
     const { center, area, areaName, blocks, relevant, cursor: initial, peers } =
       quick || await load('center', 0, { index, token, includePeers: true });
     if (center[0] !== index || !Number.isInteger(blocks) || blocks < 1 || blocks > 512) throw Error();
+    const { computeFamilyInShard, peer, isMeaningfulHouse } = await import('../../engines/abc-engine/family.mjs');
     const origin = { ...peer(center), area_name: areaName };
     const house = isMeaningfulHouse(origin.house_key, areaName) ? origin.house_key.replace(/ /g,'') : '';
     const voters = [], locations = new Map();
@@ -122,7 +122,8 @@ async function lookup(config, token, res, session) {
   const existing = previews.get(key);
   if (existing) {
     const result = await existing.value;
-    if (result.ok || res.destroyed) return result;
+    if (result.ok) return { ...result, reused: true };
+    if (res.destroyed) return result;
   }
   const result = await family(config, token, res);
   if (result.ok) remember(key, result);

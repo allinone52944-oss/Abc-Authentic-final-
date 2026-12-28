@@ -407,14 +407,18 @@ test('search uses a signed server-only POST, follows blocks and never sends raw 
     number: 'private-number', dob: 'private-date' });
   const page = (next, results, fallback = []) => new Response(JSON.stringify({ blocks: 3, next, results, fallback }));
   fetch.mockResolvedValueOnce(page(1, [], [hit(1)])).mockResolvedValueOnce(page(2, [hit(2)]))
-    .mockResolvedValueOnce(page(null, [hit(3)]));
+    .mockResolvedValueOnce(page(null, [hit(3)]))
+    .mockResolvedValueOnce(Response.json({deferred:true}));
   const res = await request(app).post('/abc-engine/_search').set('Cookie', proof)
     .send({ shardId, name: 'নমুনা', gender: 'female' }).expect(200);
   expect(res.body.results.map(r => r.rowIndex)).toEqual([2, 3, 1]);
   expect(res.body.results[0]).toMatchObject({ name: 'নমুনা', gender: 'female', father: 'করিম' });
   expect(res.text).not.toContain('private-');
   expect(res.text).not.toContain(secret);
-  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(JSON.parse(fetch.mock.calls[3][1].body)).toMatchObject({
+    family: 'center', warmOnly: true, index: 2, token: hit(2).token,
+  });
   for (const [url, init] of fetch.mock.calls) {
     expect(url).toBe(host + '/api/search');
     const stamp = init.headers['X-ABC-Time'];
@@ -465,4 +469,24 @@ test('prebuilt indexes survive nine areas, row boundaries and failed replacement
   const result = await findRecords(area.id, { name: 'করিম', guardian: 'রহমান', mother: 'সালমা', gender: 'female' });
   expect(result.results.map(r => r.rowIndex)).toEqual([2047, 2049]);
   expect(await current(area)).toBe(true);
+});
+
+test('compact family response sends one copy and keeps the session gate', async () => {
+  const token = 'v1.abcdef123456.42.' + 'a'.repeat(64);
+  const send = cookie => request(app).post('/abc-engine/_family').set('Cookie', cookie)
+    .send({ token, compact: true });
+  await send('').expect(401);
+  const engine = require('../../../engines/abc-engine');
+  const page = jest.spyOn(engine,'signedPage').mockResolvedValue({
+    members: [{ index:42, token, relation:'self', fields:['sample','parent',0,'mother',0,32,'','','','',''] }],
+    summary:{total_members:1,male:1,female:0,area_total:1},
+  });
+  const first = await send(proof).expect(200);
+  expect(first.body).toMatchObject({ ok:true, reused:false, all_members:[{relation:'self'}] });
+  expect(first.body.groups).toBeUndefined();
+  expect(first.body.center).toBeUndefined();
+  const again = await send(proof).expect(200);
+  expect(again.body.reused).toBe(true);
+  expect(page).toHaveBeenCalledTimes(1);
+  expect(db.withTransaction).not.toHaveBeenCalled();
 });

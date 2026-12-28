@@ -84,8 +84,12 @@ module.exports = async function abcEngineProxy(req, res) {
         return res.status(204).end();
       }
       const result = await require('./abcFamily')(config, token, res, user.sid);
-      if (!res.destroyed) return res.status(result.ok ? 200 : result.status).json(result);
-      return;
+      if (res.destroyed) return;
+      if (result.ok && req.body.compact === true) {
+        const { all_members, summary, reused } = result;
+        return res.json({ ok: true, all_members, summary, reused: Boolean(reused) });
+      }
+      return res.status(result.ok ? 200 : result.status).json(result);
     }
     if (target.pathname === '/_search') {
       if (req.method !== 'POST') return res.sendStatus(405);

@@ -101,7 +101,7 @@ def build(root,out):
                 offsets=[]
                 pos=1
                 for entry in entries:
-                    offsets.append([pos,entry[6]])
+                    offsets.append([pos,entry[6],entry[0],entry[1]])
                     pos+=len(json.dumps(entry,separators=(',',':')))+1
                 assert pos==len(data)
                 index[a["id"]].extend([len(entries), entries[0], offsets])
