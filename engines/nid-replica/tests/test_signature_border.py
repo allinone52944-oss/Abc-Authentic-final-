@@ -1,10 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Signature border fix: white background / frame must not render.
-
-Synthetic signature on opaque white with a black rectangular frame (form-box
-crop). Output must keep size, keep ink strokes, and make background + frame
-fully transparent so no border rectangle appears on the card.
-"""
+"""Preserve applicant scans and keep authority ink cleanup separate."""
 import os
 import sys
 import unittest
@@ -43,6 +38,19 @@ class SignatureBorderTest(unittest.TestCase):
             col = [alpha.getpixel((x, y)) for y in range(130)]
             self.assertEqual(max(col), 0, "frame col %d still visible" % x)
         self.assertIsNotNone(alpha.getbbox())  # signature ink survives
+
+    def test_applicant_scan_preserves_background_and_strokes(self):
+        for color in ((220, 195, 145, 255), (255, 255, 255, 255), (10, 20, 30, 0)):
+            scan = Image.new("RGBA", (260, 130), color)
+            ImageDraw.Draw(scan).line((0, 10, 259, 70), fill="blue", width=3)
+            fitted = build_output._fit_signature(scan, 272 / 130)
+            self.assertEqual(fitted.crop((6, 0, 266, 130)).tobytes(), scan.tobytes())
+
+    def test_duplicate_prefix_tail(self):
+        from make_fields import clean_bn
+        for prefix in ("মোঃাঃ", "মোঃাঃ", "মোঃ"):
+            self.assertEqual(clean_bn(prefix + " করিম"), "মোঃ করিম")
+        self.assertEqual(clean_bn("মোহাম্মদ করিম"), "মোহাম্মদ করিম")
 
     def test_fit_padding_transparent_not_white(self):
         out = build_output._fit_signature(synthetic_sign(), slot_ar=4.0)

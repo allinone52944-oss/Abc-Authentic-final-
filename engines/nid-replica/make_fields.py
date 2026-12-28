@@ -63,6 +63,8 @@ def clean_bn(text):
     for bad, good in replacements.items():
         s = s.replace(bad, good)
 
+    # PDF ActualText may repeat the tail of the decomposed prefix.
+    s = re.sub(r'^ম(?:ো|ো)ঃাঃ', 'মোঃ', s)
     s = re.sub(r'মো\s+হাম্মদ', 'মোহাম্মদ', s)
     s = re.sub(r'মোঃ\s*[:ঃ]\s*', 'মোঃ ', s)
     s = re.sub(r'এষ্টে\s+ট', 'এষ্টেট', s)

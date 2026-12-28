@@ -840,11 +840,8 @@ def _signature_transparent(image):
 
 
 def _fit_signature(image, slot_ar):
-    """Transparent-ink signature contain-fitted to the slot aspect ratio.
-
-    Padding is transparent (never white), so no rectangle/border appears
-    around the signature on the card background."""
-    sg = _signature_transparent(image)
+    """Keep applicant pixels intact. Only added slot padding is transparent."""
+    sg = image.convert("RGBA")
     sw, sh = sg.size
     if slot_ar and sw and sh and abs(sw / sh - slot_ar) > 0.01:
         if sw / sh > slot_ar:
@@ -852,10 +849,7 @@ def _fit_signature(image, slot_ar):
         else:
             cw, ch = max(1, int(sh * slot_ar)), sh
         canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-        scale = min(cw / sw, ch / sh)
-        nw, nh = max(1, int(sw * scale)), max(1, int(sh * scale))
-        sg2 = sg.resize((nw, nh), Image.LANCZOS)
-        canvas.alpha_composite(sg2, ((cw - nw) // 2, (ch - nh) // 2))
+        canvas.paste(sg, ((cw - sw) // 2, (ch - sh) // 2))
         sg = canvas
     return sg
 
@@ -937,8 +931,6 @@ def replace_photos_and_signatures(page, imgmap, fields,
                 slot_ar = (srects[0].width / srects[0].height) if srects else None
             except Exception:
                 slot_ar = None
-            # CONTAIN fit, transparent ink only — white background/padding
-            # card-e signature-er charpashe border dekhay, tai transparent.
             with Image.open(sign_src) as _sg_img:
                 sg = _fit_signature(_sg_img, slot_ar)
             sign_fit = _w("temp_renders", "sign_fitted.png")
