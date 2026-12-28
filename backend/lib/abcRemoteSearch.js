@@ -1,0 +1,79 @@
+'use strict';
+
+const { createHash } = require('node:crypto');
+const engine = require('../../engines/abc-engine');
+
+// Only a bounded, session-scoped in-flight result lives in RAM. The browser
+// already polls 202 responses. No index or raw area file is written here.
+const jobs = new Map();
+const maxJobs = 12;
+
+async function collect(config, query, job) {
+  const start = Date.now();
+  const results = [], fallback = [];
+  async function page(cursor) {
+    const signal = AbortSignal.any([job.abort.signal, AbortSignal.timeout(15000)]);
+    try {
+      return await engine.remoteSearch(config, query, cursor, signal);
+    } catch (error) {
+      if (error.status !== 503 || signal.aborted) throw error;
+      const halves = await Promise.all([1, 2].map(part =>
+        engine.remoteSearch(config, { ...query, part }, cursor, signal)));
+      const [a,b] = halves;
+      if (a.blocks !== b.blocks) throw new Error('Area changed');
+      return { blocks: a.blocks, next: b.next, results: a.results.concat(b.results).slice(0, 30),
+        fallback: a.fallback.concat(b.fallback).slice(0, 30) };
+    }
+  }
+  const first = await page(0);
+  function append(data) {
+    if (data.blocks !== first.blocks) throw new Error('Area changed');
+    results.push(...data.results.slice(0, 30 - results.length));
+    fallback.push(...data.fallback.slice(0, 30 - fallback.length));
+  }
+  append(first);
+  if (first.next !== null) {
+    for (let i = 1; i < first.blocks && results.length < 30; i += 3) {
+      const batch = Array.from({ length: Math.min(3, first.blocks - i) }, (_, j) => page(i + j));
+      for (const data of await Promise.all(batch)) append(data);
+    }
+  }
+  return { state: 'ready', results: results.concat(fallback).slice(0, 30), took_ms: Date.now() - start };
+}
+
+async function findRemote(config, session, query) {
+  const key = createHash('sha256').update(JSON.stringify([session, query])).digest('hex');
+  let job = jobs.get(key);
+  if (!job) {
+    if (jobs.size >= maxJobs) return { state: 'busy' };
+    job = { abort: new AbortController() };
+    jobs.set(key, job);
+    job.result = collect(config, query, job).catch(error => {
+      job.abort.abort();
+      console.warn('[abc-search] upstream search failed', error.name);
+      return { state: 'unavailable' };
+    });
+  }
+  clearTimeout(job.expire);
+  job.expire = setTimeout(() => {
+    job.abort.abort();
+    if (jobs.get(key) === job) jobs.delete(key);
+  }, 30000);
+  job.expire.unref();
+  let timer;
+  try {
+    const wait = new Promise(resolve => {
+      timer = setTimeout(() => resolve({ state: 'preparing' }), 6000);
+    });
+    const result = await Promise.race([job.result, wait]);
+    if (result.state !== 'preparing' && jobs.get(key) === job) {
+      clearTimeout(job.expire);
+      jobs.delete(key);
+    }
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+module.exports = { findRemote };

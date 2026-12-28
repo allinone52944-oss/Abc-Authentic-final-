@@ -1,27 +1,7 @@
 (() => {
   'use strict';
   const url = '/abc-engine/_search';
-  let timer;
-  // React renders the area select after the manifest loads.
-  document.addEventListener('change', event => {
-    const select = event.target;
-    if (select.tagName !== 'SELECT') return;
-    const shardId = select.value;
-    if (!Array.from(select.options).some(option => /^[a-f0-9]{12}$/.test(option.value))) return;
-    clearTimeout(timer);
-    if (!/^[a-f0-9]{12}$/.test(shardId)) return;
-    timer = setTimeout(() => {
-      if (!select.isConnected || select.value !== shardId) return;
-      fetch(url, {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shardId, prepare: true }),
-      }).catch(() => {}); // Normal search can still start a build.
-    }, 700);
-  }, true);
-
   window.abcSearchFetch = async (_path, init) => {
-    clearTimeout(timer);
     const controller = new AbortController();
     const cancel = () => controller.abort();
     init.signal?.addEventListener('abort', cancel, { once: true });

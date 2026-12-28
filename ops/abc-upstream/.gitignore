@@ -1,0 +1,4 @@
+*.bin
+*.json
+*.gz
+__pycache__/

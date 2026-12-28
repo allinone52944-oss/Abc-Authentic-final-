@@ -2,7 +2,7 @@
 
 const engine = require('../../engines/abc-engine');
 const db = require('../db');
-const { findRecords } = require('./abcEngineSearch');
+const { findRemote } = require('./abcRemoteSearch');
 const { watchAccess } = require('./abcEngineAccess');
 const { serviceAcceptsNewWork } = require('./serviceAvailability');
 const { readEngineSession } = require('./abcEngineSession');
@@ -86,9 +86,10 @@ module.exports = async function abcEngineProxy(req, res) {
           (gender && !['male', 'female'].includes(gender))) {
         return res.status(400).json({ error: 'SEARCH_INPUT_REQUIRED' });
       }
-      const result = await findRecords(shardId, prepare ? null : { name, guardian, mother, gender },
-        signal => engine.fetchSearchShard(config, shardId, signal),
-        (row, index) => engine.searchPreview(config.secret, shardId, row, index), config.secret);
+      // Older cached clients can still send speculative prepare requests.
+      if (prepare) return res.json({ state: 'ready' });
+      const result = await findRemote(config, [user.id, user.sid],
+        { shardId, name, guardian, mother, gender });
       const status = { ready: 200, preparing: 202, busy: 429, unavailable: 503 }[result.state];
       return res.status(status).json(result);
     }

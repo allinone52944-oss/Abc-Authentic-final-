@@ -157,11 +157,11 @@ function brandText(text, config, isHtml, isScript) {
   let value = text.replaceAll(config.origin + '/', prefix).replaceAll(config.origin, prefix);
   if (isScript) value = value.replace(/\b[A-Z]+_ENGINE_CONFIG\b/g, 'ABC_ENGINE_CONFIG');
   // Scope the timeout and login recovery to the upstream search call.
-  if (isScript) value = value.replace(/\bfetch\((["'])\.\/_search\1,/g,
+  if (isScript) value = value.replaceAll('এই এলাকার দ্রুত অনুসন্ধান প্রস্তুত হচ্ছে…', 'মূল সার্ভারে অনুসন্ধান চলছে…').replace(/\bfetch\((["'])\.\/_search\1,/g,
     '(window.abcSearchFetch||fetch)("./_search",');
   if (isHtml) {
     value = value.replace(/<title[^>]*>[\s\S]*?<\/title>/i, '<title>ABC Engine</title>')
-      .replace(/<head\b[^>]*>/i, (m) => m + '<script src="/js/abc-session-guard.js?v=3"></script><script src="/js/abc-search.js?v=1"></script>' +
+      .replace(/<head\b[^>]*>/i, (m) => m + '<script src="/js/abc-session-guard.js?v=3"></script><script src="/js/abc-search.js?v=2"></script>' +
         unlockScriptTag() + '<link rel="stylesheet" href="/css/abc-engine.css?v=10">')
       .replace(/<body\b[^>]*>/i, '$&<nav class="abc-engine-return" aria-label="সাইট নেভিগেশন">' +
         '<a href="/dashboard.html"><span aria-hidden="true">←</span> ড্যাশবোর্ডে ফিরুন</a><span>নম্বর ও জন্মতারিখ গোপন রাখা হয়েছে</span>' +
@@ -202,20 +202,55 @@ async function fetchSearchShard(config, id, signal) {
   return response.body;
 }
 
-function searchPreview(secret, id, row, index) {
+function previewFields(id, row, index, token) {
   if (!Array.isArray(row) || row.length < 14 ||
       row.slice(0, 14).some(field => field !== null && typeof field === 'object')) {
     throw new Error('Invalid shard row');
   }
   return {
     id: index + 1, rowIndex: index, shardId: id, record_id: id + ':' + index,
-    unlockToken: unlockToken(secret, id, index, row),
+    unlockToken: token,
     name: String(row[1] ?? ''), father: String(row[2] ?? ''),
     father_label: row[3] ? 'স্বামী' : 'পিতা', mother: String(row[4] ?? ''),
     gender: row[5] ? 'female' : 'male', age: row[7] || null,
     occupation: String(row[8] ?? ''), address: String(row[9] ?? ''),
     area_name: String(row[11] ?? ''), union_ward: String(row[12] ?? ''), serial: String(row[13] ?? ''),
   };
+}
+
+function searchPreview(secret, id, row, index) {
+  return previewFields(id, row, index, unlockToken(secret, id, index, row));
+}
+
+async function remoteSearch(config, query, cursor, signal) {
+  const body = JSON.stringify({ ...query, cursor });
+  const time = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac('sha256', config.secret)
+    .update(['abc-search.v1', time, body].join('\n')).digest('hex');
+  const response = await fetch(config.origin + '/api/search', {
+    method: 'POST', redirect: 'error', signal,
+    headers: { 'Content-Type': 'application/json', 'X-ABC-Time': time, 'X-ABC-Signature': signature },
+    body,
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Object.assign(new Error('Search origin returned ' + response.status), { status: response.status });
+  }
+  const { results, fallback, blocks, next } = await response.json();
+  if (!Number.isInteger(blocks) || blocks <= cursor || blocks > 512 ||
+      (next !== null && next !== cursor + 1) ||
+      !Array.isArray(results) || !Array.isArray(fallback) || results.length + fallback.length > 30) {
+    throw new Error('Invalid search page');
+  }
+  const decode = ({ index, token, fields }) => {
+    const parsed = parseUnlockToken(token);
+    if (!parsed || parsed.shard !== query.shardId || parsed.index !== index ||
+        !Array.isArray(fields) || fields.length !== 11) throw new Error('Invalid preview');
+    const [name, father, spouse, mother, sex, age, occupation, address, area, ward, serial] = fields;
+    return previewFields(query.shardId, ['', name, father, spouse, mother, sex, '', age,
+      occupation, address, '', area, ward, serial], index, token);
+  };
+  return { results: results.map(decode), fallback: fallback.map(decode), blocks, next };
 }
 
 async function proxy(req, res, config, session, target) {
@@ -325,4 +360,4 @@ function setSession(res, session) {
   else res.clearCookie(cookie, cookieOptions);
 }
 
-module.exports = { configuration, targetFor, proxy, prefix, cookieOptions, unlockToken, parseUnlockToken, fetchUnlockRecord, fetchSearchManifest, fetchSearchShard, searchPreview, brandText, unlockScriptCspHash };
+module.exports = { remoteSearch, configuration, targetFor, proxy, prefix, cookieOptions, unlockToken, parseUnlockToken, fetchUnlockRecord, fetchSearchManifest, fetchSearchShard, searchPreview, brandText, unlockScriptCspHash };

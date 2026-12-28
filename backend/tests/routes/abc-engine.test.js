@@ -396,78 +396,44 @@ test('search requires login and explicit service access and does not call paymen
   expect(db.withTransaction).not.toHaveBeenCalled();
 });
 
-test('search returns at most thirty indexed previews without number or date', async () => {
+test('search uses a signed server-only POST, follows blocks and never sends raw fields', async () => {
   const shardId = 'abcdef123456';
-  const example = Array.from({ length: 45 }, (_, i) => [
-    'private-number-' + i, 'নমুনা হাসান', 'মোহাম্মদ করিম', 0, 'রহিমা বেগম', 0, '1991-12-25', null, '', 'নমুনা ঠিকানা',
-    '', '', '', '',
-  ]);
-  fetch.mockResolvedValueOnce(accepted()).mockResolvedValueOnce(new Response(JSON.stringify({ r: example })));
-  const search = () => request(app).post('/abc-engine/_search').set('Cookie', proof).send({ shardId, name: 'নমুনা' });
-  await search().expect(202);
-  let result;
-  for (let attempt = 0; attempt < 60; attempt++) {
-    result = await search();
-    if (result.status !== 202) break;
-    await new Promise(resolve => setTimeout(resolve, 80));
+  const hit = index => ({ index, token: 'v1.' + shardId + '.' + index + '.' + 'a'.repeat(64),
+    fields: ['নমুনা', 'করিম', 0, 'সালমা', 1, 30, 'test', 'address', 'ward', 'region', '1'],
+    number: 'private-number', dob: 'private-date' });
+  const page = (next, results, fallback = []) => new Response(JSON.stringify({ blocks: 3, next, results, fallback }));
+  fetch.mockResolvedValueOnce(page(1, [], [hit(1)])).mockResolvedValueOnce(page(2, [hit(2)]))
+    .mockResolvedValueOnce(page(null, [hit(3)]));
+  const res = await request(app).post('/abc-engine/_search').set('Cookie', proof)
+    .send({ shardId, name: 'নমুনা', gender: 'female' }).expect(200);
+  expect(res.body.results.map(r => r.rowIndex)).toEqual([2, 3, 1]);
+  expect(res.body.results[0]).toMatchObject({ name: 'নমুনা', gender: 'female', father: 'করিম' });
+  expect(res.text).not.toContain('private-');
+  expect(res.text).not.toContain(secret);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  for (const [url, init] of fetch.mock.calls) {
+    expect(url).toBe(host + '/api/search');
+    const stamp = init.headers['X-ABC-Time'];
+    expect(init.headers['X-ABC-Signature']).toBe(createHmac('sha256', secret)
+      .update(['abc-search.v1', stamp, init.body].join('\n')).digest('hex'));
+    expect(init.headers.Cookie).toBeUndefined();
   }
-  expect(result.status).toBe(200);
-  expect(result.body.results).toHaveLength(30);
-  expect(result.body.results[0]).toMatchObject({ name: 'নমুনা হাসান', address: 'নমুনা ঠিকানা' });
-  expect(result.text).not.toContain('private-number');
-  expect(result.text).not.toContain('1991-12-25');
-  expect(result.body.results[0]).not.toHaveProperty('dob');
-  expect(result.body.results[0]).not.toHaveProperty('number');
-  const miss = await request(app).post('/abc-engine/_search').set('Cookie', proof)
-    .send({ shardId, name: 'মেলেনি এমন নমুনা' }).expect(200);
-  expect(miss.body.results).toEqual([]);
-  const bangla = await request(app).post('/abc-engine/_search').set('Cookie', proof)
-    .send({ shardId, name: 'হাসান', guardian: 'মোহাম্মদ করিম' }).expect(200);
-  for (const name of ['Hasan', 'HASSAN', 'নমুনা Hasan']) {
-    const banglish = await request(app).post('/abc-engine/_search').set('Cookie', proof)
-      .send({ shardId, name, guardian: 'Mohammad Karim' }).expect(200);
-    expect(banglish.body.results).toEqual(bangla.body.results);
-    expect(banglish.body.results).toHaveLength(30);
-  }
-  expect(bangla.text).not.toContain('private-number');
-  expect(bangla.text).not.toContain('1991-12-25');
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(searchFs.readdirSync(searchDir)).toEqual([]);
   expect(db.withTransaction).not.toHaveBeenCalled();
-}, 12000);
-test('area preparation checks access, returns no records and reuses only identical sources', async () => {
-  const shardId = 'face00001234';
-  const prepare = cookie => request(app).post('/abc-engine/_search')
-    .set('Cookie', cookie).send({ shardId, prepare: true });
-  await prepare('').expect(401);
-  const row = ['', 'নমুনা', '', 0, '', 0, '', null, '', '', '', '', '', ''];
-  const mockSource = () => {
-    fetch.mockResolvedValueOnce(accepted()).mockResolvedValueOnce(new Response(JSON.stringify({ r: [row] })));
-  };
-  const file = require('node:path').join(searchDir, shardId + '.sqlite');
-  async function refresh() {
-    mockSource();
-    await prepare(proof).expect(202);
-    for (let i = 0; i < 70; i++) {
-      await new Promise(resolve => setTimeout(resolve, 70));
-      const res = await prepare(proof);
-      if (res.status === 202) continue;
-      expect(res.body).toEqual({ state: 'ready' });
-      return;
-    }
-    throw new Error('Index failed to become ready');
-  }
-  await refresh();
-  const first = searchFs.statSync(file).ino;
-  searchFs.utimesSync(file, 1, 1);
-  await refresh();
-  expect(searchFs.statSync(file).ino).toBe(first);
-  row[1] = 'পরিবর্তন';
-  searchFs.utimesSync(file, 1, 1);
-  await refresh();
-  const result = await request(app).post('/abc-engine/_search').set('Cookie', proof)
-    .send({ shardId, name: row[1] }).expect(200);
-  expect(result.body.results[0].name).toBe(row[1]);
-  expect(fetch).toHaveBeenCalledTimes(6);
+});
+
+test('old clients cannot start index builds and incomplete searches fail closed', async () => {
+  const shardId = 'abcdef123456';
+  const send = body => request(app).post('/abc-engine/_search').set('Cookie', proof).send({shardId, ...body});
+  await send({ prepare: true }).expect(200, {state:'ready'});
+  expect(fetch).not.toHaveBeenCalled();
+  await send({ name: '' }).expect(400);
+  fetch.mockResolvedValueOnce(new Response(JSON.stringify({blocks:2, next:1, results:[], fallback:[]})))
+    .mockResolvedValueOnce(new Response('', {status:502}));
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  await send({ name:'নমুনা' }).expect(503, {state:'unavailable'});
+  expect(warn).toHaveBeenCalled();
+  expect(db.withTransaction).not.toHaveBeenCalled();
 });
 test('all-area worker rejects incomplete releases and refreshes on source changes', () => {
   const { plan } = require('../../lib/abcPreindex');

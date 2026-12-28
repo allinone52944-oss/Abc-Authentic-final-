@@ -18,40 +18,33 @@ these settings for browser builds or log cookies or request bodies.
    scoped HttpOnly cookies. Log out and repeat the protected resource checks.
    A session predating rollout uses the local refresh page once.
 
-## Background area search
+## Server-side search
 
-Install abc-preindex.service and abc-preindex.timer from ops in /etc/systemd/system.
-Use systemctl daemon-reload and systemctl enable --now abc-preindex.timer.
-The worker uses the backend directory and its existing ABC configuration. Run
-only one timer per private search store. The worker writes compact SQLite
-files and revision markers in backend/private/abc-search by default. Keep
-that directory outside the web root and Git. No raw area download is saved.
+The All In One route checks its own session and service permission on every
+request. The main Pages project handles signed POST /api/search requests.
+Only masked previews and the existing unlock token cross this API. Queries
+requiring more than one page use a bounded in-memory job scoped to the
+account, session and search criteria. No persistent local search index is
+required. On cutover disable abc-preindex.timer and abc-index-control.service
+and stop abc-preindex.service. Retain the legacy cache for rollback until
+its removal is approved. The family and paid unlock flows remain separate.
 
-Check coverage.json for the latest completed area count, record count and
-failures in this batch. Check journalctl -u abc-preindex.service for timings.
-The oneshot unit shows activating while it works. The timer resumes after
-five minutes. The worker processes one area at a time and holds publication
-until its row count matches the manifest. Existing readers keep their
-snapshot during atomic replacement. A manifest generation or signing-key
-change causes revalidation. Older SQLite indexes remain readable during
-migration. Failed areas are deferred for one batch. Keep at least 6 GiB free
-or new work pauses. To pause between batches, stop abc-preindex.timer.
+## Publishing a matching main-engine release
 
-## Adaptive background CPU limit
-
-On Linux with cgroup v2, install ops/abc_index_control.py as root-owned
-/usr/local/libexec/abc_index_control.py (0644) and abc-index-control.service
-in /etc/systemd/system. Run systemctl daemon-reload and systemctl enable
---now abc-index-control.service. No web or worker restart is required.
-The controller only adjusts abc-preindex.service. The unit's configured
-CPUQuota remains 60%. Read /sys/fs/cgroup/system.slice/abc-preindex.service/cpu.max
-for the effective quota while a batch runs. The two numbers are budget and
-period in microseconds. See journalctl -u abc-index-control for transitions.
-
-The 5-second samples include loopback health latency, web CPU consumption
-and stalls, available memory, host idle time and I/O and memory pressure.
-Limits are percentages of one core. Steady idle allows 90%, normal load
-60%, busy 30%. Severe pressure pauses the background cgroup for up to
-three samples, then allows 5% for I/O progress. Recovery steps require
-three consecutive favorable samples. Stop and disable the controller to
-unfreeze the worker and restore the static 60% quota.
+1. From ops/abc-upstream run python build_ranges.py EXPORT PRIVATE_OUTPUT
+   with indexed_gzip 1.x and Python 3.11+. Use the exact compressed files
+   uploaded by the main exporter. Single-part R2 object ETags must match.
+   Rebuild these artifacts whenever source shards change.
+2. Upload ranges.bin to the private VOTER_BUCKET under the content-specific
+   key in ranges.json. Treat the binary as private source data. Never put
+   either generated file under dist or in Git. The Pages data handler only
+   allows the manifest and public-facing authenticated shard paths.
+3. In the existing abc-bd Pages source copy functions/api/search.js from
+   ops/abc-upstream, ranges.json as functions/api/_abcRanges.json, and
+   backend/lib/abcEngineNameAliases.json as functions/api/_abcAliases.json.
+   Keep the original auth functions, R2 binding, and encrypted SSO_SECRET.
+   Run node --test ops/abc-upstream/search.test.mjs from the repo root.
+4. Deploy the existing Pages project with Wrangler. Verify an unsigned POST
+   is rejected, and compare signed hits, empty searches and split-page results
+   before deploying the All In One adapter. A changed shard fails closed until
+   the corresponding range directory and private binary have been published.

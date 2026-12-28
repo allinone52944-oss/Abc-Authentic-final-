@@ -1,0 +1,142 @@
+import directory from './_abcRanges.json'
+import aliases from './_abcAliases.json'
+
+const encoder = new TextEncoder()
+const letters = { 'ী':'ি','ূ':'ু','ষ':'স','শ':'স','ণ':'ন','ৎ':'ত' }
+function normalize(text) {
+  return String(text ?? '').normalize('NFC').toLowerCase().replace(/য়/g,'য')
+    .replace(/[ীূষশণৎ]/g, c => letters[c]).replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
+}
+
+function reply(status, body) {
+  return Response.json(body, { status, headers: {
+    'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+  } })
+}
+
+async function authenticate(request, env, raw) {
+  const timestamp = request.headers.get('X-ABC-Time')
+  const sig = request.headers.get('X-ABC-Signature')
+  if (!env.SSO_SECRET || !/^\d{10}$/.test(timestamp) ||
+      Math.abs(Date.now()/1000 - Number(timestamp)) > 60 || !/^[a-f0-9]{64}$/.test(sig)) return null
+  const key = await crypto.subtle.importKey('raw', encoder.encode(env.SSO_SECRET),
+    { name:'HMAC', hash:'SHA-256' }, false, ['verify','sign'])
+  const bytes = Uint8Array.from(sig.match(/../g), s => parseInt(s,16))
+  const data = encoder.encode(['abc-search.v1',timestamp,raw].join('\n'))
+  return await crypto.subtle.verify('HMAC',key,bytes,data) ? key : null
+}
+
+async function preview(key, shardId, { row, index }) {
+  const data = ['unlock.v1', shardId, index, row[0], row[6], row[1]].join('\n')
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(data)))
+  const hex = Array.from(sig, n => n.toString(16).padStart(2,'0')).join('')
+  return { index, token: 'v1.' + shardId + '.' + index + '.' + hex,
+    fields: [row[1],row[2],row[3],row[4],row[5],row[7],row[8],row[9],row[11],row[12],row[13]] }
+}
+
+// Private seek hints contain a compressed dictionary and row offsets.
+// The corresponding R2 object is pinned by ETag. Never serve hints to browsers.
+function bytes(text) {
+  const binary = atob(text)
+  const out = new Uint8Array(binary.length)
+  for (let i=0; i<binary.length; i++) out[i] = binary.charCodeAt(i)
+  return out
+}
+
+async function readRows(bucket, id, entry, etag, part) {
+  const [start,end,head,tail,lo,hi,base,count] = entry
+  const object = await bucket.get('shards/' + id + '.json.gz', {
+    range: {offset:start,length:end-start}, onlyIf: {etagMatches:etag}
+  })
+  if (!object?.body || object.etag !== etag) throw new Error('Source changed')
+  const input = new Blob([bytes(head),await object.arrayBuffer(),bytes(tail)])
+  const decoded = await new Response(input.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  const text = new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array(decoded,lo,hi-lo))
+  // The export uses scalar arrays and literal UTF-8. A quoted delimiter
+  // inside a field is escaped, so it cannot be a row separator.
+  const lines = text.split('],["')
+  if (lines.length !== count) throw new Error('Invalid block')
+  const half = Math.ceil(count / 2)
+  const from = part === 2 ? half : 0
+  return {lines, base, from, to: part === 1 ? half : count}
+}
+
+// Conservative prefilter for literal runs unaffected by Bengali normalization.
+// Always run full field-specific matching on candidates.
+function anchor(word) {
+  const run = word.match(/[a-z]{2,}|[কখগঘঙচছজঝঞটঠডঢতথদধনপফবভমরলসহাুি]{2,}/g)
+  if (!run) return null
+  const text = run.sort((a,b) => b.length-a.length)[0]
+  return new RegExp(text.replace(/ি/g,'[িী]').replace(/ু/g,'[ুূ]').replace(/স/g,'[সশষ]')
+    .replace(/ন/g,'[নণ]').replace(/ত/g,'[তৎ]'), 'iu')
+}
+
+async function search(bucket, key, query) {
+  const { shardId, gender, cursor = 0 } = query
+  const info = directory.areas[shardId]
+  if (!info) return null
+  const [offset,length,,etag] = info
+  const hints = await bucket.get(directory.key,{range:{offset,length}})
+  if (!hints) throw new Error('Missing seek data')
+  const entries = await hints.json()
+  if (!Number.isInteger(cursor) || cursor < 0 || cursor >= entries.length) throw new Error('Bad cursor')
+  const terms = []
+  for (const [field, column] of [['name',1],['guardian',2],['mother',4]]) {
+    for (const token of normalize(query[field]).split(' ').filter(Boolean)) {
+      const words = Object.hasOwn(aliases,token) ? aliases[token].map(normalize) : [token]
+      terms.push({ column, token, words })
+    }
+  }
+  if (!terms.length) return {results:[],fallback:[],blocks:1,next:null}
+  const hits = [], fallback = []
+  let next = cursor
+  const hasAliases = terms.some(t => t.words.length !== 1 || t.words[0] !== t.token)
+  const filters = terms.map(t => [...new Set([t.token,...t.words])].map(anchor))
+    .filter(group => group.every(Boolean))
+  {
+    const {lines,base,from,to} = await readRows(bucket,shardId,entries[next++],etag,query.part)
+    for (let i = from; i < to; i++) {
+      const line = lines[i]
+      if (!line.includes('\\u') && filters.some(group => !group.some(re => re.test(line)))) continue
+      const index = base + i
+      const row = JSON.parse((i ? '["' : '') + line + (i + 1 === lines.length ? '' : ']'))
+      if (!Array.isArray(row) || row.length < 14) throw new Error('Invalid row')
+      if (gender && gender !== (row[5] ? 'female' : 'male')) continue
+      let field = 0, text, preferred = true, original = hasAliases && fallback.length < 30
+      for (const term of terms) {
+        if (term.column !== field) { field = term.column; text = normalize(row[field]) }
+        if (preferred && !term.words.some(word => text.includes(word))) preferred = false
+        if (original && !text.includes(term.token)) original = false
+        if (!preferred && !original) break
+      }
+      if (preferred) hits.push({row,index})
+      else if (original) fallback.push({row,index})
+      if (hits.length === 30) break
+    }
+  }
+  return {
+    results: await Promise.all(hits.map(hit => preview(key,shardId,hit))),
+    fallback: await Promise.all(fallback.slice(0,30-hits.length).map(hit => preview(key,shardId,hit))),
+    blocks: entries.length,
+    next: hits.length === 30 || next >= entries.length ? null : next,
+  }
+}
+
+export async function onRequest({request,env}) {
+  if (request.method !== 'POST') return reply(405,{error:'POST_REQUIRED'})
+  if (!request.headers.has('X-ABC-Signature')) return reply(401,{error:'UNAUTHORIZED'})
+  if (Number(request.headers.get('Content-Length') || Infinity) > 8192) return reply(413,{error:'LIMIT'})
+  const raw = await request.text()
+  const key = await authenticate(request, env, raw)
+  if (!key) return reply(401,{error:'UNAUTHORIZED'})
+  let q
+  try { q = JSON.parse(raw) } catch { return reply(400,{error:'INVALID_QUERY'}) }
+  if (typeof q?.shardId !== 'string' || !/^[a-f0-9]{12}$/.test(q.shardId) ||
+      ![q.name,q.guardian,q.mother].some(v => typeof v === 'string' && /\p{L}.*\p{L}/u.test(v)) ||
+      [q.name,q.guardian,q.mother].some(v => v != null && (typeof v !== 'string' || v.length > 100)) ||
+      (q.gender && !['male','female'].includes(q.gender))) return reply(400,{error:'INVALID_QUERY'})
+  try {
+    const results = await search(env.VOTER_BUCKET,key,q)
+    return results ? reply(200,results) : reply(404,{error:'UNKNOWN_AREA'})
+  } catch { return reply(503,{error:'SEARCH_UNAVAILABLE'}) }
+}
