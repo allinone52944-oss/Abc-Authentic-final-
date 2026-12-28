@@ -17,3 +17,22 @@ these settings for browser builds or log cookies or request bodies.
    must return 401. Log in, open the card and inspect the local URLs and
    scoped HttpOnly cookies. Log out and repeat the protected resource checks.
    A session predating rollout uses the local refresh page once.
+
+## Background area search
+
+Install abc-preindex.service and abc-preindex.timer from ops in /etc/systemd/system.
+Use systemctl daemon-reload and systemctl enable --now abc-preindex.timer.
+The worker uses the backend directory and its existing ABC configuration. Run
+only one timer per private search store. The worker writes compact SQLite
+files and revision markers in backend/private/abc-search by default. Keep
+that directory outside the web root and Git. No raw area download is saved.
+
+Check coverage.json for the latest completed area count, record count and
+failures in this batch. Check journalctl -u abc-preindex.service for timings.
+The oneshot unit shows activating while it works. The timer resumes after
+five minutes. The worker processes one area at a time and holds publication
+until its row count matches the manifest. Existing readers keep their
+snapshot during atomic replacement. A manifest generation or signing-key
+change causes revalidation. Older SQLite indexes remain readable during
+migration. Failed areas are deferred for one batch. Keep at least 6 GiB free
+or new work pauses. To pause between batches, stop abc-preindex.timer.

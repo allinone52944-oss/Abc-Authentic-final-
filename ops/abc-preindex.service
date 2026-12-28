@@ -9,10 +9,11 @@ WorkingDirectory=/opt/all-in-one-abc-authentic/backend
 ExecStart=/usr/bin/node --max-old-space-size=128 lib/abcPreindex.js
 UMask=0077
 Nice=12
-CPUQuota=110%
+CPUWeight=5
+CPUQuota=60%
 IOWeight=20
 MemoryHigh=260M
 MemoryMax=360M
 NoNewPrivileges=yes
 PrivateTmp=yes
-TimeoutStartSec=80min
+TimeoutStartSec=130min

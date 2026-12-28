@@ -82,6 +82,13 @@ async function run() {
     const { id } = area;
     const disk = await fs.statfs(cacheDir);
     if (disk.bavail * disk.bsize < 6 * 1024 ** 3) throw new Error('Disk reserve reached');
+    // Give interactive work priority during swap or scheduled OS maintenance.
+    const pressure = await fs.readFile('/proc/pressure/memory', 'utf8').catch(() => '');
+    if (Number(pressure.match(/full avg10=([0-9.]+)/)?.[1]) > 5) {
+      pending.unshift(area);
+      await sleep(15000);
+      continue;
+    }
     const begin = Date.now();
     try {
       const built = await buildIndex(id,

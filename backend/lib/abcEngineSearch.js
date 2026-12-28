@@ -71,7 +71,7 @@ async function buildIndex(id, source, preview, version = '', area = null) {
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
     const held = await fs.stat(lock).catch(() => null);
-    if (held && Date.now() - held.mtimeMs > 20 * 60 * 1000) {
+    if (held && Date.now() - held.mtimeMs > 75 * 60 * 1000) {
       const abandoned = lock + '.' + process.pid;
       await fs.rename(lock, abandoned);
       await fs.rm(path.join(abandoned, 'search.sqlite'), { force: true });
@@ -95,7 +95,8 @@ async function publish(target, source, preview, version, area) {
   const stamp = target + '.sha256';
   const previous = await fs.stat(target).then(() => fs.readFile(stamp, 'utf8')).catch(() => '');
   const revision = target + '.revision';
-  const signal = AbortSignal.timeout(420000);
+  // The low-priority prebuilder can take longer than an interactive request.
+  const signal = AbortSignal.timeout(area ? 60 * 60 * 1000 : 420000);
   const hash = createHash('sha256').update('compact-v2:' + (area?.voters ?? '') + ':' + version + ':');
   const body = await checkSource(await source(signal), previous, hash);
   if (!body) {
