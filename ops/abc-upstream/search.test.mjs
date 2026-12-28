@@ -11,8 +11,9 @@ const row = ['secret-number','নমুনা হাসান','করিম',0,
 const data = Buffer.from(JSON.stringify([row,row,row]).slice(1,-1))
 const zip = gzipSync(data)
 const tables = [[0,zip.length,'','',0,data.length,101,3]]
-const directory = { key:'private', areas:{ [id]:[0,1,zip.length,'fixture',1,tables[0]] } }
+const directory = { key:'private', areas:{ [id]:[0,1,zip.length,'fixture',1,tables[0],[[1,101]],gzipSync('[[101,0]]').toString('base64')] } }
 const source = file('./functions/api/search.js')
+  .replace("'../../family.mjs'", JSON.stringify(new URL('../../engines/abc-engine/family.mjs',import.meta.url).href))
   .replace("import directory from './_abcRanges.json'", 'const directory = '+JSON.stringify(directory))
   .replace("import aliases from './_abcAliases.json'", 'const aliases = '+file('../../backend/lib/abcEngineNameAliases.json'))
 const {onRequest} = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
@@ -52,6 +53,10 @@ test('family validates the selected token and masks all returned rows', async()=
   env.VOTER_BUCKET.get = async key => key==='private' ? {json:async()=>tables} :
     Object.assign(new Response(zip),{etag:'fixture'})
   assert.equal((await send({family:'center',index,token:'invalid'})).status,403)
+  const fast=await (await send({family:'center',index,token,fast:true})).json()
+  assert.equal(fast.members[0].token,token)
+  assert.equal(fast.summary.area_total,3)
+  assert.doesNotMatch(JSON.stringify(fast),/secret-number|secret-date|name_core/)
   const selected=await (await send({family:'center',index,token})).json()
   assert.equal(selected.center[0],index)
   const peers=await (await send({family:'peers',cursor:0,area:selected.area})).json()
@@ -80,4 +85,25 @@ test('gateway ranks family members and limits UI fields', async t=>{
   assert.equal(result.all_members.length,2)
   assert.equal(result.center.unlockToken,item(0).token)
   assert.doesNotMatch(JSON.stringify(result),/house_key|name_core|voter_no|dob/)
+})
+
+test('one signed call returns the same locked family groups', async t=>{
+  const {default:engine}=await import('../../engines/abc-engine/index.js')
+  const {default:family}=await import('../../backend/lib/abcFamily.js')
+  const {EventEmitter}=await import('node:events')
+  const original=engine.signedPage
+  t.after(()=>{engine.signedPage=original})
+  const item=i=>({index:i,token:'v1.'+id+'.'+i+'.'+'a'.repeat(64),
+    fields:['Test','Father',0,'Mother',0,28,'','','area','ward','']})
+  let calls=0
+  engine.signedPage=async(_,q)=>{
+    calls++
+    assert.equal(q.fast,true)
+    return {members:[{...item(0),relation:'self'},{...item(1),relation:'sibling'}],
+      summary:{total_members:2,male:2,female:0,area_total:40}}
+  }
+  const result=await family({},item(0).token,new EventEmitter())
+  assert.equal(calls,1)
+  assert.equal(result.groups.siblings[0].unlockToken,item(1).token)
+  assert.equal(result.summary.total_members,2)
 })

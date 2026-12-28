@@ -1,3 +1,4 @@
+import * as ranking from '../../family.mjs'
 import directory from './_abcRanges.json'
 import aliases from './_abcAliases.json'
 
@@ -170,20 +171,75 @@ async function family(bucket,key,q) {
     : entries.findIndex(e => index >= e[6] && index < e[6]+e[7])
   const cursor = q.family === 'center' ? locate(q.index) : q.cursor
   if (!Number.isInteger(cursor) || cursor < 0 || cursor >= blocks) return reply(400,{})
-  let entry = entries ? entries[cursor] : first
-  if (positions && cursor) {
-    const start = positions[cursor][0]
-    const end = positions[cursor+1]?.[0] ?? length
-    entry = await (await bucket.get(directory.key,{range:{offset:offset+start,length:end-start-1}})).json()
+  async function page(cursor) {
+    let entry = entries ? entries[cursor] : first
+    if (positions && cursor) {
+      const start = positions[cursor][0]
+      const end = positions[cursor+1]?.[0] ?? length
+      entry = await (await bucket.get(directory.key,{range:{offset:offset+start,length:end-start-1}})).json()
+    }
+    return readRows(bucket,q.shardId,entry,etag,q.part)
   }
-  const {lines,base,from,to} = await readRows(bucket,q.shardId,entry,etag,q.part)
+  let relevant
+  if (q.family === 'center' && info[7]) {
+    const stream = new Blob([bytes(info[7])]).stream().pipeThrough(new DecompressionStream('gzip'))
+    const runs = await new Response(stream).json()
+    const group = runs.findLast(pair => pair[0] <= q.index)?.[1]
+    const selected = new Set()
+    for (let i = 0; i < runs.length; i++) {
+      if (runs[i][1] !== group) continue
+      const last = runs[i+1] ? locate(runs[i+1][0]-1) : blocks-1
+      for (let b = locate(runs[i][0]); b <= last; b++) selected.add(b)
+    }
+    relevant = [...selected]
+  }
+  if (q.fast && relevant?.length && relevant.length <= 4) {
+    const pages = await Promise.all(relevant.map(page))
+    const at = (p,i) => JSON.parse((i ? '["' : '') + p.lines[i] + (i+1 === p.lines.length ? '' : ']'))
+    const origin = pages[relevant.indexOf(cursor)]
+    const row = at(origin,q.index-origin.base)
+    if ((await preview(key,q.shardId,{row,index:q.index})).token !== q.token) return reply(403,{})
+    const compact = (r,index) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],true]
+    const center = {...ranking.peer(compact(row,q.index)),area_name:row[11]}
+    if (!ranking.isMeaningfulHouse(center.house_key,row[11])) {
+      const candidates = [], source = new Map()
+      const area = JSON.stringify(row[10])
+      for (const p of pages) {
+        for (let i=0;i<p.lines.length;i++) {
+          if (!p.lines[i].includes(area) && !p.lines[i].includes('\\u')) continue
+          const r = at(p,i)
+          if (r[10] !== row[10]) continue
+          source.set(p.base+i,r)
+          candidates.push(ranking.peer(compact(r,p.base+i)))
+        }
+      }
+      const match = ranking.computeFamilyInShard(candidates,center)
+      const members = await Promise.all(match.all_members.map(async m => ({
+        ...await preview(key,q.shardId,{index:m.rowIndex,row:source.get(m.rowIndex)}),
+        relation:m.relation,relation_bn:m.relation_bn,score:m.score,reason:m.reason
+      })))
+      return reply(200,{members,summary:match.summary})
+    }
+  }
+  const {lines,base,from,to} = await page(cursor)
   const rowAt = i => JSON.parse((i ? '["' : '') + lines[i] + (i+1 === lines.length ? '' : ']'))
   const peer = (r,index,local) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],local]
   if (q.family === 'center') {
     const row = rowAt(q.index-base)
     const item = await preview(key,q.shardId,{row,index:q.index})
     if (item.token !== q.token) return reply(403,{})
-    return reply(200,{blocks,area:row[10],areaName:row[11],center:peer(row,q.index,true)})
+    const result = {blocks,relevant,area:row[10],areaName:row[11],center:peer(row,q.index,true)}
+    if (relevant && q.includePeers) {
+      result.cursor = cursor
+      result.peers = []
+      const area = JSON.stringify(row[10])
+      for (let i = from; i < to; i++) {
+        if (!lines[i].includes(area) && !lines[i].includes('\\u')) continue
+        const candidate = rowAt(i)
+        if (candidate[10] === row[10]) result.peers.push(peer(candidate,base+i,true))
+      }
+    }
+    return reply(200,result)
   }
   if (q.family === 'members' && Array.isArray(q.ids) && q.ids.length <= 54) {
     const members = await Promise.all(q.ids.map(index => {

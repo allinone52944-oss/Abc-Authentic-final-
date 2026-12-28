@@ -1,0 +1,50 @@
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -198,4 +198,6 @@
+   const [page, setPage] = useState(1)
+   const [searchOut, setSearchOut] = useState(null)
++  const familyStart = useRef(null)
++  const [familyTime, setFamilyTime] = useState(null)
+   const [familyCenter, setFamilyCenter] = useState(null)
+   const [familyHist, setFamilyHist] = useState([])
+@@ -522,4 +524,15 @@
+   }, [lockMode, serverSearch, familyCenter, serverFamilyData, loadedShard])
+
++  useEffect(() => {
++    const start = familyStart.current
++    if (start == null || !familyData || familyData.center.record_id !== familyCenter?.record_id) return
++    let frame = requestAnimationFrame(() => {
++      frame = requestAnimationFrame(() => {
++        if (!document.hidden) setFamilyTime(Math.round(performance.now() - start))
++      })
++    })
++    return () => cancelAnimationFrame(frame)
++  }, [familyData, familyCenter])
++
+   const perPage = serverSearch ? 30 : 18
+   const pageItems = searchOut ? searchOut.results.slice((page - 1) * perPage, page * perPage) : []
+@@ -528,5 +541,5 @@
+
+   const openUnlock = (rec) => { setUnlockError(''); setConfirmVoter(rec) }
+-  const pivotFamily = (x) => { setFamilyHist((h) => [...h, familyCenter]); setFamilyCenter(x) }
++  const pivotFamily = (x) => { familyStart.current = null; setFamilyTime(null); setFamilyHist((h) => [...h, familyCenter]); setFamilyCenter(x) }
+
+   return (
+@@ -928,5 +941,10 @@
+                       <span className="hidden sm:inline text-[11px] text-[var(--muted)] truncate">{v.union_ward || v.area_name || ''}</span>
+                       <button
+-                        onClick={() => { setFamilyHist([]); setFamilyCenter(v) }}
++                        onClick={event => {
++                          familyStart.current = serverSearch ? event.timeStamp : null
++                          setFamilyTime(null)
++                          setFamilyHist([])
++                          setFamilyCenter(v)
++                        }}
+                         className="btn-shimmer w-full sm:w-auto inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-semibold text-white bg-gradient-to-r from-emerald-600 to-teal-600 shadow cursor-pointer shrink-0 active:scale-95"
+                       >
+@@ -1095,4 +1113,5 @@
+                       <p className="text-xs text-[var(--muted)] mt-0.5">
+                         মোট {toBnDigits(familyData.summary.total_members)} জন (পুরুষ {toBnDigits(familyData.summary.male)} • মহিলা {toBnDigits(familyData.summary.female)})
++                        {familyTime != null && <span className="ml-2">পরিবার লোড {familyTime} ms</span>}
+                       </p>
+                     )}

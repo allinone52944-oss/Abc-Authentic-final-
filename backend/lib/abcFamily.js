@@ -24,12 +24,34 @@ module.exports = async function family(config, token, res) {
         }
       }
     }
-    const { center, area, areaName, blocks } = await load('center', 0, { index, token });
+    let quick;
+    try {
+      quick = await engine.signedPage(config, { family: 'center', shardId, index, token, fast: true, includePeers: true }, 0, signal);
+    } catch (error) {
+      if (signal.aborted || error.status !== 503) throw error;
+    }
+    if (quick?.members) {
+      if (quick.members.length > 54 || quick.members[0]?.token !== token) throw Error();
+      const all = quick.members.map(({ relation, relation_bn, score, reason, ...item }) =>
+        ({ ...engine.decodePreview({ shardId }, item), relation, relation_bn, score, reason }));
+      const groups = { parents: [], spouse: [], siblings: [], children: [], same_house: [] };
+      const keys = { father: 'parents', mother: 'parents', spouse: 'spouse',
+        sibling: 'siblings', child: 'children', household: 'same_house' };
+      for (const member of all.slice(1)) groups[keys[member.relation]].push(member);
+      const { total_members, male, female, area_total } = quick.summary;
+      return { ok: true, center: all[0], all_members: all, groups,
+        summary: { total_members, male, female, area_total, took_ms: Date.now() - start } };
+    }
+    const { center, area, areaName, blocks, relevant, cursor: initial, peers } =
+      quick || await load('center', 0, { index, token, includePeers: true });
     if (center[0] !== index || !Number.isInteger(blocks) || blocks < 1 || blocks > 512) throw Error();
     const origin = { ...peer(center), area_name: areaName };
     const house = isMeaningfulHouse(origin.house_key, areaName) ? origin.house_key.replace(/ /g,'') : '';
     const voters = [], locations = new Map();
+    const selected = !house && relevant?.includes(initial)
+      ? relevant : Array.from({ length: blocks }, (_, i) => i);
     async function scan(cursor) {
+      if (!house && cursor === initial && peers) return peers;
       try {
         return (await load('peers', cursor, { area, house })).peers;
       } catch (error) {
@@ -39,12 +61,12 @@ module.exports = async function family(config, token, res) {
         return a.peers.concat(b.peers);
       }
     }
-    for (let i = 0; i < blocks; i += 3) {
-      const pages = await Promise.all(Array.from({ length: Math.min(3, blocks - i) }, (_, j) => scan(i+j)));
+    for (let i = 0; i < selected.length; i += 3) {
+      const pages = await Promise.all(selected.slice(i, i+3).map(scan));
       for (const [j, rows] of pages.entries()) {
         if (voters.length + rows.length > 40000) throw Error('Too many candidates');
         for (const row of rows) {
-          locations.set(row[0], i+j);
+          locations.set(row[0], selected[i+j]);
           voters.push(peer(row));
         }
       }
@@ -57,10 +79,10 @@ module.exports = async function family(config, token, res) {
       if (!byBlock.has(block)) byBlock.set(block, []);
       byBlock.get(block).push(item.rowIndex);
     }
-    for (const [block, ids] of byBlock) {
+    await Promise.all([...byBlock].map(async ([block, ids]) => {
       const { members } = await load('members', block, { ids });
       for (const item of members) previews.set(item.index, engine.decodePreview({ shardId }, item));
-    }
+    }));
     const convert = ({ rowIndex, relation, relation_bn, score, reason }) => {
       const item = previews.get(rowIndex);
       if (!item) throw Error();
