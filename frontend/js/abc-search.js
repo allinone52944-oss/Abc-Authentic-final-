@@ -12,7 +12,7 @@
     }, true);
   }
 
-  function measureResult(start, id, full) {
+  function measureResult(start, id, full, headers, parsed) {
     // Allow React to commit, then give the browser a frame to paint the cards.
     function check() {
       if (id !== generation || document.hidden || performance.now() - start > 60000) return;
@@ -24,6 +24,12 @@
         const badge = document.createElement('span');
         badge.id = full ? 'abc-full-result' : 'abc-first-result';
         badge.textContent = (full ? '৩০টি ফল ' : 'প্রথম ফল ') + elapsed + ' ms';
+        if (full) {
+          const wait = Math.round(headers - start);
+          const read = Math.round(parsed - start) - wait;
+          badge.textContent += ' (হেডার ' + wait + ' + ডেটা ' + read + ' + ভিউ ' + (elapsed - wait - read) + ')';
+          badge.style.whiteSpace = 'normal';
+        }
         card.parentElement.previousElementSibling?.append(badge);
       });
     }
@@ -45,10 +51,11 @@
       }
       if (response.status === 403) throw new Error('এই সেবার অনুমতি নেই।');
       if (response.status === 429) return { status: 429, json: async () => ({}) };
+      const headers = submitted == null ? null : performance.now();
       const data = await response.json();
       if (id === generation && submitted != null && data?.results?.length) {
         const full = response.ok && response.status !== 202 && data.results.length === 30;
-        if (full || !firstScheduled) measureResult(submitted, id, full);
+        if (full || !firstScheduled) measureResult(submitted, id, full, headers, performance.now());
         firstScheduled = true;
         if (full) submitted = null;
       }

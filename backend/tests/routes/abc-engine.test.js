@@ -411,6 +411,8 @@ test('search uses a signed server-only POST, follows blocks and never sends raw 
     .mockResolvedValueOnce(Response.json({deferred:true}));
   const res = await request(app).post('/abc-engine/_search').set('Cookie', proof)
     .send({ shardId, name: 'নমুনা', gender: 'female' }).expect(200);
+  expect(res.headers['content-encoding']).toBe('gzip');
+  expect(res.headers['cache-control']).toContain('no-store');
   expect(res.body.results.map(r => r.rowIndex)).toEqual([2, 3, 1]);
   expect(res.body.results[0]).toMatchObject({ name: 'নমুনা', gender: 'female', father: 'করিম' });
   expect(res.text).not.toContain('private-');

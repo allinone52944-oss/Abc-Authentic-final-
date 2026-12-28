@@ -1,5 +1,6 @@
 'use strict';
 
+const gzip = require('node:util').promisify(require('node:zlib').gzip);
 const engine = require('../../engines/abc-engine');
 const db = require('../db');
 const { findRemote } = require('./abcRemoteSearch');
@@ -109,7 +110,13 @@ module.exports = async function abcEngineProxy(req, res) {
       const result = await findRemote(config, [user.id, user.sid],
         { shardId, name, guardian, mother, gender }, req.body.progressive === true);
       const status = { ready: 200, partial: 202, preparing: 202, busy: 429, unavailable: 503 }[result.state];
-      res.status(status).json(result);
+      res.vary('Accept-Encoding');
+      if (result.results?.length && req.acceptsEncodings('gzip', 'identity') === 'gzip') {
+        const body = await gzip(JSON.stringify(result), {level: 1});
+        res.status(status).type('application/json').set('Content-Encoding', 'gzip').send(body);
+      } else {
+        res.status(status).json(result);
+      }
       if (result.state === 'ready' && result.results?.length) {
         require('./abcFamily').warm(config, result.results[0].unlockToken, user.sid);
       }
