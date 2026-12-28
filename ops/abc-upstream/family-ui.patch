@@ -1,0 +1,44 @@
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -297,17 +297,18 @@
+   useEffect(() => {
+-    if (!serverSearch || lockMode || !familyCenter || !manifest) return
+-    let active = true
+-    const meta = manifest.shards.find(area => area.id === familyCenter.shardId)
+-    if (!meta) return
++    if (!serverSearch || lockMode || !familyCenter) return
++    const controller = new AbortController()
+     setServerFamilyData(null)
+     setServerFamilyLoading(true)
+-    const cached = shardCacheRef.current.get(meta.id)
+-    Promise.resolve(cached || loadShard(baseUrl, meta)).then((loaded) => {
+-      if (!active) return
+-      shardCacheRef.current.clear()
+-      shardCacheRef.current.set(meta.id, loaded)
+-      const record = loaded.voters.find(item => item.rowIndex === familyCenter.rowIndex)
+-      if (!record) throw new Error('রেকর্ডটি পাওয়া যায়নি।')
+-      setServerFamilyData(computeFamilyInShard(loaded.voters, record))
++    setManifestErr('')
++    fetch('./_family', {
++      method: 'POST', credentials: 'same-origin', cache: 'no-store',
++      headers: { 'Content-Type': 'application/json' },
++      body: JSON.stringify({ token: familyCenter.unlockToken }),
++      signal: controller.signal,
++    }).then(async response => {
++      if (!response.ok) throw new Error('Family unavailable')
++      const result = await response.json()
++      if (!result.ok || result.center?.record_id !== familyCenter.record_id) throw new Error('Invalid family')
++      if (!controller.signal.aborted) setServerFamilyData(result)
+     }).catch(() => {
+-      if (!active) return
++      if (controller.signal.aborted) return
+       setFamilyCenter(null)
+@@ -316,6 +317,6 @@
+     }).finally(() => {
+-      if (active) setServerFamilyLoading(false)
++      if (!controller.signal.aborted) setServerFamilyLoading(false)
+     })
+-    return () => { active = false }
+-  }, [serverSearch, lockMode, familyCenter, manifest, baseUrl])
++    return () => controller.abort()
++  }, [serverSearch, lockMode, familyCenter])

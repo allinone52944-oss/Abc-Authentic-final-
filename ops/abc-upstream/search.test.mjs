@@ -45,3 +45,39 @@ test('returns only signed previews with stable indexes for split and full reads'
   assert.deepEqual(halves.flat(),results)
   assert.deepEqual((await (await send({...query,gender:'male'})).json()).results,[])
 })
+
+test('family validates the selected token and masks all returned rows', async()=>{
+  const original = await (await send({name:'Hasan'})).json()
+  const {token,index} = original.results[0]
+  env.VOTER_BUCKET.get = async key => key==='private' ? {json:async()=>tables} :
+    Object.assign(new Response(zip),{etag:'fixture'})
+  assert.equal((await send({family:'center',index,token:'invalid'})).status,403)
+  const selected=await (await send({family:'center',index,token})).json()
+  assert.equal(selected.center[0],index)
+  const peers=await (await send({family:'peers',cursor:0,area:selected.area})).json()
+  assert.equal(peers.peers.length,3)
+  const page=await (await send({family:'members',cursor:0,ids:[index]})).json()
+  assert.equal(page.members[0].token,token)
+  assert.doesNotMatch(JSON.stringify([selected,peers,page]),/secret-number|secret-date/)
+})
+
+test('gateway ranks family members and limits UI fields', async t=>{
+  const {default:engine}=await import('../../engines/abc-engine/index.js')
+  const {default:family}=await import('../../backend/lib/abcFamily.js')
+  const {EventEmitter}=await import('node:events')
+  const original=engine.signedPage
+  t.after(()=>{engine.signedPage=original})
+  const item=i=>({index:i,token:'v1.'+id+'.'+i+'.'+'a'.repeat(64),
+    fields:['Test','Father',0,'Mother',0,28,'','','area','ward','']})
+  const center=[0,'Test','Father',0,'Mother',0,28,'',true]
+  engine.signedPage=async(_,q,cursor)=>{
+    if(q.family==='center')return {center,area:'test',blocks:2}
+    if(q.family==='peers')return {peers:cursor?[[1,'Sibling','Father',0,'Mother',1,25,'',true]]:[center]}
+    return {members:q.ids.map(item)}
+  }
+  const result=await family({},item(0).token,new EventEmitter())
+  assert.equal(result.groups.siblings.length,1)
+  assert.equal(result.all_members.length,2)
+  assert.equal(result.center.unlockToken,item(0).token)
+  assert.doesNotMatch(JSON.stringify(result),/house_key|name_core|voter_no|dob/)
+})

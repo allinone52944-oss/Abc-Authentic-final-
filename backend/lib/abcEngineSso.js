@@ -52,7 +52,7 @@ module.exports = async function abcEngineProxy(req, res) {
   if (!['GET', 'HEAD'].includes(req.method) &&
       !(target.pathname === '/_unlock' && req.method === 'POST') &&
       !(target.pathname === '/_diag' && req.method === 'POST') &&
-      !(target.pathname === '/_search' && req.method === 'POST') &&
+      !(['/_family', '/_search'].includes(target.pathname) && req.method === 'POST') &&
       !(target.pathname === '/api/auth' && ['POST', 'DELETE'].includes(req.method))) {
     return res.sendStatus(405);
   }
@@ -74,6 +74,14 @@ module.exports = async function abcEngineProxy(req, res) {
     }
     if (rows.length !== 1 || rows[0].access_enabled !== true || !serviceAcceptsNewWork(rows[0])) {
       return res.status(403).json({ error: 'SERVICE_UNAVAILABLE' });
+    }
+    if (target.pathname === '/_family') {
+      if (req.method !== 'POST') return res.sendStatus(405);
+      const token = req.body?.token;
+      if (typeof token !== 'string' || !engine.parseUnlockToken(token)) return res.sendStatus(400);
+      const result = await require('./abcFamily')(config, token, res);
+      if (!res.destroyed) return res.status(result.ok ? 200 : result.status).json(result);
+      return;
     }
     if (target.pathname === '/_search') {
       if (req.method !== 'POST') return res.sendStatus(405);

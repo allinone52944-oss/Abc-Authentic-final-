@@ -128,6 +128,75 @@ async function search(bucket, key, query) {
   }
 }
 
+const BN_TO_EN = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' }
+export const bnToEnDigits = (s) => (s || '').replace(/[০-৯]/g, (c) => BN_TO_EN[c] || c)
+
+const PREFIX_RE = /^(?:মোসা[ঃ:.]?|মোসাম্মৎ|মোছা[ঃ:.]?|মোহাম্মদ|মুহাম্মদ|মোহা[ঃ:.]?|মো[ঃ:.]?|মিসেস|শ্রীমতি|শ্রীমতী|শ্রী|মৃত|আলহাজ্ব|আলহাজ্জ|আলহাজ|হাফেজ|মাওলানা|ডা[ঃ:.]?|ইঞ্জি[ঃ:.]?|অ্যাডভোকেট|মরহুম)\s+/u
+
+function normalizeBn(text) {
+  if (!text) return ''
+  let s = String(text)
+    .normalize('NFC')
+    .replace(/\u09af\u09bc/g, 'য়')
+    .replace(/\u09a1\u09bc/g, 'ড়')
+    .replace(/\u09a2\u09bc/g, 'ঢ়')
+    .toLowerCase()
+    .replace(/[০-৯]/g, (c) => BN_TO_EN[c] || c)
+    .replace(/[,.;:।|/\\()\[\]{}\-_"'`~!?@#$%^&*+=]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return s
+    .replace(/ী/g, 'ি').replace(/ূ/g, 'ু')
+    .replace(/[ষশ]/g, 'স').replace(/ণ/g, 'ন')
+    .replace(/ঢ়/g, 'ড়').replace(/য়/g, 'য')
+    .replace(/ৎ/g, 'ত').replace(/[ঁঃ]/g, '')
+    .replace(/আব্দু/g, 'আবদু').replace(/খাতূন/g, 'খাতুন')
+    .replace(/আকতার/g, 'আক্তার').replace(/উদ্দীন/g, 'উদ্দিন')
+    .replace(/হোসাইন/g, 'হোসেন').replace(/আহম্মদ|আহাম্মদ|আহমেদ/g, 'আহমদ')
+    .replace(/মহাম্মদ|মোহাম্মাদ/g, 'মোহাম্মদ')
+    .trim()
+}
+
+// Only the signed gateway can request family pages. Never return voter numbers or dates.
+async function family(bucket,key,q) {
+  const info = directory.areas[q.shardId]
+  if (!info) return reply(404,{})
+  const [offset,length,,etag] = info
+  const entries = await (await bucket.get(directory.key,{range:{offset,length}})).json()
+  const locate = index => entries.findIndex(e => index >= e[6] && index < e[6]+e[7])
+  const cursor = q.family === 'center' ? locate(q.index) : q.cursor
+  if (!Number.isInteger(cursor) || !entries[cursor]) return reply(400,{})
+  const {lines,base,from,to} = await readRows(bucket,q.shardId,entries[cursor],etag,q.part)
+  const rowAt = i => JSON.parse((i ? '["' : '') + lines[i] + (i+1 === lines.length ? '' : ']'))
+  const peer = (r,index,local) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],local]
+  if (q.family === 'center') {
+    const row = rowAt(q.index-base)
+    const item = await preview(key,q.shardId,{row,index:q.index})
+    if (item.token !== q.token) return reply(403,{})
+    return reply(200,{blocks:entries.length,area:row[10],areaName:row[11],center:peer(row,q.index,true)})
+  }
+  if (q.family === 'members' && Array.isArray(q.ids) && q.ids.length <= 54) {
+    const members = await Promise.all(q.ids.map(index => {
+      if (!Number.isInteger(index) || locate(index)!==cursor) throw new Error('Wrong block')
+      return preview(key,q.shardId,{index,row:rowAt(index-base)})
+    }))
+    return reply(200,{members})
+  }
+  if (q.family !== 'peers') return reply(400,{})
+  const peers = []
+  const area = JSON.stringify(q.area)
+  const house = q.house && anchor(q.house.replace(/[াহমদবকতর]/g,' '))
+  for (let i=from;i<to;i++) {
+    const line = lines[i]
+    if (!line.includes(area) && (!q.house || (house && !house.test(line))) && !line.includes('\\u')) continue
+    const row = rowAt(i)
+    const local = row[10] === q.area
+    if (!local && (!q.house || normalizeBn(String(row[9]||'').split(',')[0]).replace(/ /g,'') !== q.house)) continue
+    peers.push(peer(row,base+i,local))
+  }
+  return reply(200,{peers})
+}
+
 export async function onRequest({request,env}) {
   if (request.method !== 'POST') return reply(405,{error:'POST_REQUIRED'})
   if (!request.headers.has('X-ABC-Signature')) return reply(401,{error:'UNAUTHORIZED'})
@@ -137,6 +206,10 @@ export async function onRequest({request,env}) {
   if (!key) return reply(401,{error:'UNAUTHORIZED'})
   let q
   try { q = JSON.parse(raw) } catch { return reply(400,{error:'INVALID_QUERY'}) }
+  if (q?.family && /^[a-f0-9]{12}$/.test(q.shardId)) {
+    try { return await family(env.VOTER_BUCKET,key,q) }
+    catch { return reply(503,{error:'FAMILY_UNAVAILABLE'}) }
+  }
   if (typeof q?.shardId !== 'string' || !/^[a-f0-9]{12}$/.test(q.shardId) ||
       ![q.name,q.guardian,q.mother].some(v => typeof v === 'string' && /\p{L}.*\p{L}/u.test(v)) ||
       [q.name,q.guardian,q.mother].some(v => v != null && (typeof v !== 'string' || v.length > 100)) ||
