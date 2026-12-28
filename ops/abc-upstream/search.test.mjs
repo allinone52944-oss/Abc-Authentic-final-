@@ -12,10 +12,13 @@ const data = Buffer.from(JSON.stringify([row,row,row]).slice(1,-1))
 const zip = gzipSync(data)
 const tables = [[0,zip.length,'','',0,data.length,101,3]]
 const directory = { key:'private', areas:{ [id]:[0,1,zip.length,'fixture',1,tables[0],[[1,101]],gzipSync('[[101,0]]').toString('base64')] } }
+directory.areas['111111111111']=directory.areas[id]
 const source = file('./functions/api/search.js')
   .replace("'../../family.mjs'", JSON.stringify(new URL('../../engines/abc-engine/family.mjs',import.meta.url).href))
   .replace("import fullIndex from './_abcFull.json'", "const fullIndex={version:1,keys:['packed'],areas:{abcdef012345:[0,0,5,'fixture',[123]]}}")
-  .replace("import firstPages from './_abcFirst.json'", "const firstPages={key:'small',areas:{abcdef012345:[0,1,3,5,'fixture']}}")
+  .replace("import familyPages from './_abcFamily.json'", "const familyPages={key:'packedFamily',areas:{'111111111111':['fixture',3075,Array(25).fill([0,1])]}}")
+  .replace("import nextPages from './_abcNext.json'", "const nextPages={key:'more',areas:{'111111111111':[0,1,3,3075,'fixture']}}")
+  .replace("import firstPages from './_abcFirst.json'", "const firstPages={key:'small',areas:{'111111111111':[0,1,3072,3075,'fixture'],abcdef012345:[0,1,3,5,'fixture']}}")
   .replace("import directory from './_abcRanges.json'", 'const directory = '+JSON.stringify(directory))
   .replace("import aliases from './_abcAliases.json'", 'const aliases = '+file('../../backend/lib/abcEngineNameAliases.json'))
 const {onRequest} = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
@@ -169,4 +172,28 @@ test('one delayed foreground read can recover without waiting for a stalled orig
   assert.equal(result.ok,true)
   assert.equal(calls,2)
   assert.equal(cancelled,true)
+})
+
+test('signed continuation keeps absolute positions and masks fields',async()=>{
+  const res=await send({shardId:'111111111111',name:'Hasan',smallPage:true,cursor:0,operation:'continuation'})
+  const body=await res.json()
+  assert.deepEqual(body.results.map(x=>x.index),[3072,3073,3074])
+  assert.ok(!JSON.stringify(body).includes('secret-number'))
+})
+
+test('packed family authenticates center and returns only signed fields',async t=>{
+  const shardId='111111111111'
+  const {results}=await (await send({shardId,name:'Hasan',smallPage:true,cursor:0,operation:'continuation'})).json()
+  const {index,token}=results[0]
+  const saved=env.VOTER_BUCKET.get
+  t.after(()=>env.VOTER_BUCKET.get=saved)
+  env.VOTER_BUCKET.get=async key=>key==='packedFamily'?new Response(gzipSync(JSON.stringify({
+    entries:[{members:[{index,relation:'self'}],summary:{total_members:1}}],source:{[index]:row}
+  }))):saved(key)
+  const q={shardId,index,token,fast:true,family:'center'}
+  assert.equal((await send({...q,token:'wrong'})).status,403)
+  const body=await (await send(q)).json()
+  assert.equal(body.members[0].token,token)
+  assert.equal(body.members[0].relation,'self')
+  assert.ok(!JSON.stringify(body).includes('secret-number'))
 })

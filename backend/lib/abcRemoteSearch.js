@@ -37,9 +37,38 @@ async function collect(config, query, job) {
         fallback: a.fallback.concat(b.fallback).slice(0, 30) };
     }
   }
+  let timer, tailPromise, publishTimer;
+  const stop = new AbortController();
+  const continuation = () => {
+    if (!tailPromise) {
+      const signal = AbortSignal.any([job.abort.signal,stop.signal,AbortSignal.timeout(900)]);
+      tailPromise = engine.remoteSearch(config, {...query,smallPage:true,operation:'continuation'},
+        0,signal).catch(()=>null);
+    }
+    return tailPromise;
+  };
   try {
+    // Overlap at most one additional read on slow, single-term requests.
+    if (jobs.size <= 2 && !query.guardian && !query.mother && !query.gender &&
+        /^\p{Script=Bengali}{2,7}$/u.test(query.name || '')) timer=setTimeout(continuation,120);
     const first = await page(0);
-    if (first.partial?.length) job.publish({state:'partial',results:first.partial,took_ms:Date.now()-start});
+    clearTimeout(timer);
+    const publish = () => job.publish({state:'partial',results:first.partial,took_ms:Date.now()-start});
+    if (first.partial?.length && !first.canContinue) publish();
+    if (first.canContinue && first.partial?.length) {
+      // Only a complete ordered prefix can finish early. Literal matches
+      // remain deferred until the full index has settled their priority.
+      publishTimer=setTimeout(publish,120);
+      const tail = await continuation();
+      clearTimeout(publishTimer);
+      if (tail?.results?.length && first.partial.length + tail.results.length >= 30) {
+        const ordered = (items,lo,hi) => items.every(({rowIndex:n},i) =>
+          Number.isSafeInteger(n) && n>=lo && n<hi && (!i || items[i-1].rowIndex<n));
+        if (ordered(first.partial,0,3072) && ordered(tail.results,3072,8192))
+          return {state:'ready',results:first.partial.concat(tail.results).slice(0,30),took_ms:Date.now()-start};
+      }
+    }
+    if (first.partial?.length && first.canContinue) publish();
     if (first.needsStream || first.indexPlan) return fullSearch(first.indexPlan, first.partial);
     function append(data) {
       if (data.blocks !== first.blocks) throw new Error('Area changed');
@@ -58,6 +87,10 @@ async function collect(config, query, job) {
     remote.abort();
     if (!error.limited || job.abort.signal.aborted) throw error;
     return fullSearch();
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(publishTimer);
+    stop.abort();
   }
 }
 

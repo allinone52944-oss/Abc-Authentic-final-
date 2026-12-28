@@ -1,5 +1,7 @@
 import fullIndex from './_abcFull.json'
 import * as ranking from '../../family.mjs'
+import familyPages from './_abcFamily.json'
+import nextPages from './_abcNext.json'
 import firstPages from './_abcFirst.json'
 import directory from './_abcRanges.json'
 import aliases from './_abcAliases.json'
@@ -220,6 +222,23 @@ async function indexPreviews(bucket,key,q) {
   }))}
 }
 
+async function compactRows(bucket,id,etag,more) {
+  const pages = more ? nextPages : firstPages
+  const segment = pages.areas[id]
+  if (!segment || segment[4] !== etag) throw new Error('Compact version mismatch')
+  const [offset,length,count,rows] = segment
+  const base = more ? 3072 : 0
+  if (count <= 0 || count > (more ? 5120 : 3072) || base + count > rows ||
+      (more && (firstPages.areas[id]?.[2] !== base || firstPages.areas[id][3] !== rows)))
+    throw new Error('Invalid compact bounds')
+  const obj = await bucket.get(pages.key,{range:{offset,length}})
+  if (!obj?.body) throw new Error('Missing compact rows')
+  const data = await new Response(obj.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  const lines = new TextDecoder('utf-8',{fatal:true}).decode(data).split('],["')
+  if (lines.length !== count) throw new Error('Incomplete compact rows')
+  return {lines,base,from:0,to:count,rows}
+}
+
 async function search(bucket, key, query) {
   const { shardId, gender, cursor = 0 } = query
   const info = directory.areas[shardId]
@@ -231,17 +250,10 @@ async function search(bucket, key, query) {
   const compact = query.smallPage === true && cursor === 0 && !query.part
   let incomplete = false
   if (compact) {
-    const page = firstPages.areas[shardId]
-    if (!page || page[4] !== etag) throw new Error('First page version mismatch')
-    const [start,size,count,rows] = page
-    const obj = await bucket.get(firstPages.key,{range:{offset:start,length:size}})
-    if (!obj?.body) throw new Error('First page missing')
-    const data = await new Response(obj.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-    const lines = new TextDecoder('utf-8',{fatal:true}).decode(data).split('],["')
-    if (lines.length !== count || count > 3072 || count > rows) throw new Error('Bad first page')
-    entry = {lines,base:0,from:0,to:count}
+    const more = query.operation === 'continuation'
+    entry = await compactRows(bucket,shardId,etag,more)
     blocks = 1
-    incomplete = count < rows
+    incomplete = !more && entry.to < entry.rows
   } else if (cursor !== 0 || !entry) {
     const hints = await bucket.get(directory.key,{range:{offset,length}})
     if (!hints) throw new Error('Missing seek data')
@@ -326,6 +338,24 @@ async function family(bucket,key,q) {
   const info = directory.areas[q.shardId]
   if (!info) return reply(404,{})
   const [offset,length,,etag,total,first,positions] = info
+  const packed = familyPages.areas[q.shardId]
+  if (q.fast && q.family === 'center' && packed?.[0] === etag &&
+      Number.isSafeInteger(q.index) && q.index >= 0 && q.index < packed[1]) {
+    try {
+      const [offset,length] = packed[2][Math.floor(q.index/128)]
+      const obj = await bucket.get(familyPages.key,{range:{offset,length}})
+      const {entries,source} = await new Response(obj.body.pipeThrough(new DecompressionStream('gzip'))).json()
+      const entry = entries[q.index%128]
+      if (entry && entry.members[0].index === q.index) {
+        const center = await preview(key,q.shardId,{row:source[q.index],index:q.index})
+        if (center.token !== q.token) return reply(403,{})
+        const members = await Promise.all(entry.members.map(async m => ({
+          ...m,...(m.index===q.index ? center : await preview(key,q.shardId,{index:m.index,row:source[m.index]}))
+        })))
+        return reply(200,{members,summary:entry.summary})
+      }
+    } catch { /* Missing or unreadable optional page: run the original lookup. */ }
+  }
   // Seek directly to the selected dictionary instead of re-reading every block.
   const entries = positions ? null : await (await bucket.get(directory.key,{range:{offset,length}})).json()
   const blocks = positions ? total : entries.length
@@ -384,9 +414,16 @@ async function family(bucket,key,q) {
     return btoa(String.fromCharCode(...new Uint8Array(tag,0,16)))
   }
   if (q.fast && relevant?.length && relevant.length <= 4) {
-    const pages = await Promise.all(relevant.map(page))
+    // Use smaller reads only if the entire locality is covered.
+    const a = firstPages.areas[q.shardId], b = nextPages.areas[q.shardId]
+    const limit = a?.[2] === 3072 && b ? 3072 + b[2] : a?.[2]
+    const covered = intervals.length && intervals.every(([lo,hi]) => lo >= 0 && hi <= limit)
+    const parts = covered ? [false,true].filter(more => intervals.some(([lo,hi]) =>
+      more ? hi > 3072 : lo < 3072)) : []
+    const pages = covered ? await Promise.all(parts.map(more => compactRows(bucket,q.shardId,etag,more)))
+      : await Promise.all(relevant.map(page))
     const at = (p,i) => JSON.parse((i ? '["' : '') + p.lines[i] + (i+1 === p.lines.length ? '' : ']'))
-    const origin = pages[relevant.indexOf(cursor)]
+    const origin = pages.find(p => q.index >= p.base && q.index < p.base+p.lines.length)
     const row = at(origin,q.index-origin.base)
     if ((await preview(key,q.shardId,{row,index:q.index})).token !== q.token) return reply(403,{})
     const compact = (r,index) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],true,identity(r)]
@@ -497,7 +534,8 @@ export async function onRequest({request,env}) {
       ])
       if(!page) return reply(404,{error:'UNKNOWN_AREA'})
       if(!page.needsStream) return reply(200,page)
-      if(page.partial) return reply(200,{partial:page.partial,needsStream:true,indexPlan:plan})
+      if(page.partial) return reply(200,{partial:page.partial,needsStream:true,indexPlan:plan,
+        canContinue:!selective && !!nextPages.areas[q.shardId]})
       return reply(200,{indexPlan:plan || await indexPlan(env.VOTER_BUCKET,q)})
     }
     const results = await search(env.VOTER_BUCKET,key,q)

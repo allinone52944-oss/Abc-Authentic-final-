@@ -238,7 +238,7 @@ async function remoteSearch(config, query, cursor, signal) {
   const page = await signedPage(config, query, cursor, signal);
   if (query.indexed && page.partial) {
     if (!Array.isArray(page.partial) || page.partial.length>=30) throw new Error('Invalid partial page');
-    return {needsStream:true,indexPlan:page.indexPlan,partial:page.partial.map(item=>decodePreview(query,item))};
+    return {needsStream:true,canContinue:page.canContinue === true,indexPlan:page.indexPlan,partial:page.partial.map(item=>decodePreview(query,item))};
   }
   if (query.indexed && page.indexPlan) return {indexPlan:page.indexPlan};
   if (query.smallPage && page.needsStream === true) return {needsStream:true};

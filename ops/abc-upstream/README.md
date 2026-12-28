@@ -74,3 +74,21 @@ Build with npm run build. With Chrome and playwright-core installed, run
 uses a fresh browser context with intercepted requests and a synthetic
 450 ms response. The timer includes two animation frames and requires
 all 30 cards at full opacity. This measures UI behavior, not backend latency.
+
+## Private continuation and family pages
+
+Run `python build_first.py EXPORT_DIR NEXT_DIR RANGES_JSON --continuation`.
+Upload NEXT_DIR/first.bin under the private key inside NEXT_DIR/_abcFirst.json
+and install this directory file as functions/api/_abcNext.json. Keep the
+original _abcFirst.json for the initial 3,072 rows. The second segment ends
+at row 8,192. Only ordered preferred matches can terminate the query early.
+
+Run `node pack_family.mjs EXPORT_DIR FAMILY_DIR SHARD_ID ...` to prepare
+the first 8,192 centers per selected shard. The first rollout covers
+Muradnagar (2a62f5c8743a). All rows of the shard participate in the house
+and locality lookup. Rebuild when the ranking module or export changes.
+Upload FAMILY_DIR/family.bin under the key in FAMILY_DIR/_abcFamily.json
+and install that file as functions/api/_abcFamily.json. These private
+artifacts contain source data. Never put them under dist or in Git.
+Install the upstream function before rolling out the gateway. Missing
+coverage falls back to the existing authenticated search and ranking paths.

@@ -74,3 +74,14 @@ test('dense partial fills page zero without requesting later segments',async()=>
   expect(result.map(item=>item.rowIndex)).toEqual(hits);
   expect(calls).toEqual([['match',0,undefined],['previews',0,hits.slice(20)]]);
 });
+
+test('continuation takes only preferred hits from disjoint compact ranges',async()=>{
+  const {findRemote}=require('../../lib/abcRemoteSearch');
+  const rows=(start,n)=>Array.from({length:n},(_,i)=>({rowIndex:start+i}));
+  const mock=jest.spyOn(engine,'remoteSearch')
+    .mockResolvedValueOnce({partial:rows(0,3),canContinue:true,needsStream:true})
+    .mockResolvedValueOnce({results:rows(3072,29),fallback:rows(4000,1)});
+  const result=await findRemote({},['compact'],query);
+  expect(result.results).toEqual([...rows(0,3),...rows(3072,27)]);
+  expect(mock.mock.calls[1][1].operation).toBe('continuation');
+});
