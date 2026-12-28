@@ -1,13 +1,46 @@
 'use strict';
 const { Worker, parentPort, workerData, isMainThread } = require('node:worker_threads');
 const engine = require('../../engines/abc-engine');
-const { redactShardStream } = require('./abcEngineShardStream');
+const { decode } = require('./abcEngineShardStream');
 const aliases = require('./abcEngineNameAliases.json');
 const letters = { 'ী':'ি','ূ':'ু','ষ':'স','শ':'স','ণ':'ন','ৎ':'ত' };
 function normalize(value) {
   return String(value ?? '').normalize('NFC').toLowerCase().replace(/য়/g,'য')
     .replace(/[ীূষশণৎ]/g, c => letters[c]).replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 }
+// The trusted exporter emits scalar rows with a quoted first field.
+// An embedded quote is escaped, so it cannot form the separator below.
+async function* batches(body, shardId) {
+  const decoder = new TextDecoder('utf-8',{fatal:true});
+  let buffer = '', size = 0, started = false, count = 0;
+  for await (const chunk of decode(body)) {
+    size += chunk.length;
+    if (size > 384*1024*1024) throw new Error('Shard too large');
+    buffer += decoder.decode(chunk,{stream:true});
+    if (buffer.length > 1024*1024) throw new Error('Oversized record');
+    if (!started) {
+      const start = buffer.indexOf('"r":[');
+      if (start < 0) continue;
+      const meta = JSON.parse(buffer.slice(0,start)+'"r":[]}');
+      if (meta.id != null && meta.id !== shardId) throw new Error('Wrong shard');
+      started = true;
+      buffer = buffer.slice(start+5);
+    }
+    const end = buffer.lastIndexOf('],["');
+    if (end < 0) continue;
+    const rows = JSON.parse('['+buffer.slice(0,end+1)+']');
+    count += rows.length;
+    buffer = buffer.slice(end+2);
+    yield rows;
+  }
+  buffer += decoder.decode();
+  if (!started) throw new Error('Invalid shard');
+  const last = JSON.parse('{"r":['+buffer);
+  if (!Array.isArray(last.r) || last.cnt != null && count+last.r.length !== last.cnt)
+    throw new Error('Invalid row count');
+  yield last.r;
+}
+
 async function scan(body, query, secret) {
   const terms = [];
   for (const [field, column] of [['name',1],['guardian',2],['mother',4]]) {
@@ -31,8 +64,12 @@ async function scan(body, query, secret) {
     (preferred ? hits : fallback).push(engine.searchPreview(secret, query.shardId, row, index));
     return null;
   }
-  for await (const _ of redactShardStream(body, visit, {rowsOnly:true})) {
-    if (hits.length === 30) break;
+  let index = 0;
+  outer: for await (const rows of batches(body,query.shardId)) {
+    for (const row of rows) {
+      visit(row,index++);
+      if (hits.length === 30) break outer;
+    }
   }
   return hits.concat(fallback).slice(0,30);
 }

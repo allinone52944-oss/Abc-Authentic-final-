@@ -15,3 +15,11 @@ test('stream stops at 30 matches and respects all filters',async()=>{
  expect(await scan(body([row]),{...query,mother:'অন্য'},'test')).toEqual([]);
  await expect(scan(body([[]]),query,'test')).rejects.toThrow();
 });
+test('UTF-8 boundaries and escaped separators preserve late matches and fail closed',async()=>{
+ const other=[...row]; other[1]='other ],[" text';
+ const raw=Buffer.from(JSON.stringify({id:query.shardId,r:[other,row],cnt:2}));
+ const split=()=>Readable.from(Array.from(raw,n=>Buffer.from([n])));
+ expect((await scan(split(),query,'test')).map(x=>x.rowIndex)).toEqual([1]);
+ await expect(scan(split(),{...query,shardId:'000000000000'},'test')).rejects.toThrow();
+ await expect(scan(Readable.from([raw.subarray(0,-5)]),query,'test')).rejects.toThrow();
+});

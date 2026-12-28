@@ -22,8 +22,9 @@ async function collect(config, query, job) {
   async function page(cursor) {
     const signal = AbortSignal.any([job.abort.signal, remote.signal, AbortSignal.timeout(15000)]);
     try {
-      return await engine.remoteSearch(config, query, cursor, signal);
+      return await engine.remoteSearch(config, cursor === 0 ? {...query, smallPage:true} : query, cursor, signal);
     } catch (error) {
+      if (cursor === 0 && error.status === 503) return {needsStream:true};
       if (error.limited || error.status !== 503 || signal.aborted) throw error;
       const halves = await Promise.all([1, 2].map(part =>
         engine.remoteSearch(config, { ...query, part }, cursor, signal)));
@@ -35,6 +36,7 @@ async function collect(config, query, job) {
   }
   try {
     const first = await page(0);
+    if (first.needsStream) return recover();
     function append(data) {
       if (data.blocks !== first.blocks) throw new Error('Area changed');
       results.push(...data.results.slice(0, 30 - results.length));

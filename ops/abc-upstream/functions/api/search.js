@@ -1,4 +1,5 @@
 import * as ranking from '../../family.mjs'
+import firstPages from './_abcFirst.json'
 import directory from './_abcRanges.json'
 import aliases from './_abcAliases.json'
 
@@ -84,7 +85,22 @@ async function search(bucket, key, query) {
   // The first block has no preceding dictionary. Avoid fetching the entire seek table.
   const [offset,length,,etag,total,first] = info
   let entry = first, blocks = total
-  if (cursor !== 0 || !entry) {
+  // Opt-in: never inflate a full seek block on a CPU-limited worker.
+  const compact = query.smallPage === true && cursor === 0 && !query.part
+  let incomplete = false
+  if (compact) {
+    const page = firstPages.areas[shardId]
+    if (!page || page[4] !== etag) throw new Error('First page version mismatch')
+    const [start,size,count,rows] = page
+    const obj = await bucket.get(firstPages.key,{range:{offset:start,length:size}})
+    if (!obj?.body) throw new Error('First page missing')
+    const data = await new Response(obj.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+    const lines = new TextDecoder('utf-8',{fatal:true}).decode(data).split('],["')
+    if (lines.length !== count || count > 3072 || count > rows) throw new Error('Bad first page')
+    entry = {lines,base:0,from:0,to:count}
+    blocks = 1
+    incomplete = count < rows
+  } else if (cursor !== 0 || !entry) {
     const hints = await bucket.get(directory.key,{range:{offset,length}})
     if (!hints) throw new Error('Missing seek data')
     const entries = await hints.json()
@@ -106,7 +122,7 @@ async function search(bucket, key, query) {
   const filters = terms.map(t => [...new Set([t.token,...t.words])].map(anchor))
     .filter(group => group.every(Boolean))
   {
-    const {lines,base,from,to} = await readRows(bucket,shardId,entry,etag,query.part)
+    const {lines,base,from,to} = compact ? entry : await readRows(bucket,shardId,entry,etag,query.part)
     for (let i = from; i < to; i++) {
       const line = lines[i]
       if (!line.includes('\\u') && filters.some(group => !group.some(re => re.test(line)))) continue
@@ -126,6 +142,8 @@ async function search(bucket, key, query) {
       if (hits.length === 30) break
     }
   }
+  // A short page must never be confused with a complete search.
+  if (incomplete && hits.length < 30) return {needsStream:true}
   return {
     results: await Promise.all(hits.map(hit => preview(key,shardId,hit))),
     fallback: await Promise.all(fallback.slice(0,30-hits.length).map(hit => preview(key,shardId,hit))),

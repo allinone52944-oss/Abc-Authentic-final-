@@ -235,7 +235,9 @@ async function signedPage(config, query, cursor, signal) {
 }
 
 async function remoteSearch(config, query, cursor, signal) {
-  const { results, fallback, blocks, next } = await signedPage(config, query, cursor, signal);
+  const page = await signedPage(config, query, cursor, signal);
+  if (query.smallPage && page.needsStream === true) return {needsStream:true};
+  const { results, fallback, blocks, next } = page;
   if (!Number.isInteger(blocks) || blocks <= cursor || blocks > 512 ||
       (next !== null && next !== cursor + 1) ||
       !Array.isArray(results) || !Array.isArray(fallback) || results.length + fallback.length > 30) {

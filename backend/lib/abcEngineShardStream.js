@@ -81,4 +81,4 @@ async function* redactShardStream(body, redactRow, { rowsOnly = false } = {}) {
   if (!rowsOnly) yield '],' + JSON.stringify(metadata).slice(1);
 }
 
-module.exports = { redactShardStream };
+module.exports = { redactShardStream, decode };

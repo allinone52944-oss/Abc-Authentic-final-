@@ -14,6 +14,7 @@ const tables = [[0,zip.length,'','',0,data.length,101,3]]
 const directory = { key:'private', areas:{ [id]:[0,1,zip.length,'fixture',1,tables[0],[[1,101]],gzipSync('[[101,0]]').toString('base64')] } }
 const source = file('./functions/api/search.js')
   .replace("'../../family.mjs'", JSON.stringify(new URL('../../engines/abc-engine/family.mjs',import.meta.url).href))
+  .replace("import firstPages from './_abcFirst.json'", "const firstPages={key:'small',areas:{abcdef012345:[0,1,3,5,'fixture']}}")
   .replace("import directory from './_abcRanges.json'", 'const directory = '+JSON.stringify(directory))
   .replace("import aliases from './_abcAliases.json'", 'const aliases = '+file('../../backend/lib/abcEngineNameAliases.json'))
 const {onRequest} = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
@@ -45,6 +46,11 @@ test('returns only signed previews with stable indexes for split and full reads'
   const halves=await Promise.all([1,2].map(async part=>(await (await send({...query,part})).json()).results))
   assert.deepEqual(halves.flat(),results)
   assert.deepEqual((await (await send({...query,gender:'male'})).json()).results,[])
+})
+
+test('small pages require continuation instead of returning partial matches', async()=>{
+  const response = await send({name:'Hasan',smallPage:true})
+  assert.deepEqual(await response.json(),{needsStream:true})
 })
 
 test('family validates the selected token and masks all returned rows', async()=>{
