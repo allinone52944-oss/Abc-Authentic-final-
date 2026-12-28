@@ -143,7 +143,7 @@ function brandText(text, config, isHtml, isScript) {
     '(window.abcSearchFetch||fetch)("./_search",');
   if (isHtml) {
     value = value.replace(/<title[^>]*>[\s\S]*?<\/title>/i, '<title>ABC Engine</title>')
-      .replace(/<head\b[^>]*>/i, (m) => m + '<script src="/js/abc-session-guard.js?v=3"></script><script src="/js/abc-search.js?v=3"></script>' +
+      .replace(/<head\b[^>]*>/i, (m) => m + '<script src="/js/abc-session-guard.js?v=3"></script><script src="/js/abc-search.js?v=4"></script>' +
         unlockScriptTag() + '<link rel="stylesheet" href="/css/abc-engine.css?v=11">')
       .replace(/<body\b[^>]*>/i, '$&<nav class="abc-engine-return" aria-label="সাইট নেভিগেশন">' +
         '<a href="/dashboard.html"><span aria-hidden="true">←</span> ড্যাশবোর্ডে ফিরুন</a><span>নম্বর ও জন্মতারিখ গোপন রাখা হয়েছে</span>' +
@@ -236,6 +236,11 @@ async function signedPage(config, query, cursor, signal) {
 
 async function remoteSearch(config, query, cursor, signal) {
   const page = await signedPage(config, query, cursor, signal);
+  if (query.indexed && page.partial) {
+    if (!Array.isArray(page.partial) || page.partial.length>=30) throw new Error('Invalid partial page');
+    return {needsStream:true,indexPlan:page.indexPlan,partial:page.partial.map(item=>decodePreview(query,item))};
+  }
+  if (query.indexed && page.indexPlan) return {indexPlan:page.indexPlan};
   if (query.smallPage && page.needsStream === true) return {needsStream:true};
   const { results, fallback, blocks, next } = page;
   if (!Number.isInteger(blocks) || blocks <= cursor || blocks > 512 ||

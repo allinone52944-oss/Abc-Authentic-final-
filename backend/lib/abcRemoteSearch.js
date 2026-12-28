@@ -7,22 +7,25 @@ const engine = require('../../engines/abc-engine');
 // already polls 202 responses. No index or raw area file is written here.
 const jobs = new Map();
 const maxJobs = 12;
-const { stream } = require('./abcStreamSearch');
-let limitedUntil = 0;
+const { indexed } = require('./abcIndexedSearch');
 
 async function collect(config, query, job) {
   const start = Date.now();
-  async function recover() {
-    const results = await stream(config,query,AbortSignal.any([job.abort.signal,AbortSignal.timeout(95000)]));
-    return results ? {state:'ready',results,took_ms:Date.now()-start} : {state:'busy'};
+  async function fullSearch(plan) {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([job.abort.signal,AbortSignal.timeout(95000),controller.signal]);
+    const publish = results => job.publish({state:'partial',results,took_ms:Date.now()-start});
+    let results;
+    try { results = await indexed(config,query,signal,plan,publish); }
+    finally { controller.abort(); }
+    return {state:'ready',results,took_ms:Date.now()-start};
   }
-  if (Date.now() < limitedUntil) return recover();
   const remote = new AbortController();
   const results = [], fallback = [];
   async function page(cursor) {
     const signal = AbortSignal.any([job.abort.signal, remote.signal, AbortSignal.timeout(15000)]);
     try {
-      return await engine.remoteSearch(config, cursor === 0 ? {...query, smallPage:true} : query, cursor, signal);
+      return await engine.remoteSearch(config, cursor === 0 ? {...query, indexed:true, smallPage:true} : query, cursor, signal);
     } catch (error) {
       if (cursor === 0 && error.status === 503) return {needsStream:true};
       if (error.limited || error.status !== 503 || signal.aborted) throw error;
@@ -36,7 +39,8 @@ async function collect(config, query, job) {
   }
   try {
     const first = await page(0);
-    if (first.needsStream) return recover();
+    if (first.partial?.length) job.publish({state:'partial',results:first.partial,took_ms:Date.now()-start});
+    if (first.needsStream || first.indexPlan) return fullSearch(first.indexPlan);
     function append(data) {
       if (data.blocks !== first.blocks) throw new Error('Area changed');
       results.push(...data.results.slice(0, 30 - results.length));
@@ -53,18 +57,17 @@ async function collect(config, query, job) {
   } catch (error) {
     remote.abort();
     if (!error.limited || job.abort.signal.aborted) throw error;
-    // Avoid spending more requests on an exhausted upstream. Never cache records.
-    limitedUntil = Date.now() + 60000;
-    return recover();
+    return fullSearch();
   }
 }
 
-async function findRemote(config, session, query) {
+async function findRemote(config, session, query, progressive=false) {
   const key = createHash('sha256').update(JSON.stringify([session, query])).digest('hex');
   let job = jobs.get(key);
   if (!job) {
     if (jobs.size >= maxJobs) return { state: 'busy' };
     job = { abort: new AbortController() };
+    job.partial = new Promise(resolve=>{job.publish=resolve;});
     jobs.set(key, job);
     job.result = collect(config, query, job).catch(error => {
       job.abort.abort();
@@ -83,8 +86,8 @@ async function findRemote(config, session, query) {
     const wait = new Promise(resolve => {
       timer = setTimeout(() => resolve({ state: 'preparing' }), 6000);
     });
-    const result = await Promise.race([job.result, wait]);
-    if (result.state !== 'preparing' && jobs.get(key) === job) {
+    const result = await Promise.race(progressive ? [job.result,job.partial,wait] : [job.result,wait]);
+    if (result.state !== 'partial' && result.state !== 'preparing' && jobs.get(key) === job) {
       clearTimeout(job.expire);
       jobs.delete(key);
     }

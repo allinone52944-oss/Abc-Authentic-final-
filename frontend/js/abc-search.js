@@ -44,7 +44,10 @@
       if (response.status === 403) throw new Error('এই সেবার অনুমতি নেই।');
       if (response.status === 429) return { status: 429, json: async () => ({}) };
       const data = await response.json();
-      if (submitted != null && data?.results?.length) measureFirstResult(submitted, id);
+      if (id === generation && submitted != null && data?.results?.length) {
+        measureFirstResult(submitted, id);
+        submitted = null;
+      }
       return { status: response.status, ok: response.ok, json: async () => data };
     } catch (error) {
       if (controller.signal.aborted && !init.signal?.aborted) {

@@ -14,6 +14,7 @@ const tables = [[0,zip.length,'','',0,data.length,101,3]]
 const directory = { key:'private', areas:{ [id]:[0,1,zip.length,'fixture',1,tables[0],[[1,101]],gzipSync('[[101,0]]').toString('base64')] } }
 const source = file('./functions/api/search.js')
   .replace("'../../family.mjs'", JSON.stringify(new URL('../../engines/abc-engine/family.mjs',import.meta.url).href))
+  .replace("import fullIndex from './_abcFull.json'", "const fullIndex={version:1,keys:['packed'],areas:{abcdef012345:[0,0,5,'fixture',[123]]}}")
   .replace("import firstPages from './_abcFirst.json'", "const firstPages={key:'small',areas:{abcdef012345:[0,1,3,5,'fixture']}}")
   .replace("import directory from './_abcRanges.json'", 'const directory = '+JSON.stringify(directory))
   .replace("import aliases from './_abcAliases.json'", 'const aliases = '+file('../../backend/lib/abcEngineNameAliases.json'))
@@ -51,6 +52,23 @@ test('returns only signed previews with stable indexes for split and full reads'
 test('small pages require continuation instead of returning partial matches', async()=>{
   const response = await send({name:'Hasan',smallPage:true})
   assert.deepEqual(await response.json(),{needsStream:true})
+})
+
+test('full index checks section boundaries, aliases, gender and multi-field conditions',async()=>{
+  const original=env.VOTER_BUCKET.get
+  const data=gzipSync(JSON.stringify([['নমুনা হাসান\nঅন্য\nনমুনা হাসান\nহাসান\nহাসান\n','করিম\nকরিম\nকরিম\nঅন্য\nকরিম\n','সালমা\nসালমা\nসালমা\nসালমা\nঅন্য\n'],[[0],[0],[0]],'11011']))
+  env.VOTER_BUCKET.get=async key=>key==='packed'?new Response(data):original(key)
+  try {
+    const q={name:'Hasan',guardian:'Karim',mother:'সালমা',gender:'female',cursor:0}
+    const plan=await (await send({...q,operation:'plan'})).json()
+    assert.deepEqual(plan.pages,[0])
+    const matches=await (await send({...q,operation:'match'})).json()
+    assert.deepEqual(matches.hits,[0])
+    assert.deepEqual((await (await send({...q,operation:'match',gender:'male'})).json()).hits,[2])
+    assert.equal((await send({...q,operation:'match',cursor:1})).status,503)
+    assert.equal((await send({...q,operation:'previews',indices:[-1]})).status,503)
+    assert.equal((await send({...q,operation:'plan'},0,'other')).status,401)
+  } finally { env.VOTER_BUCKET.get=original }
 })
 
 test('family validates the selected token and masks all returned rows', async()=>{

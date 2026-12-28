@@ -26,5 +26,44 @@ using the key in PRIVATE_DIR/_abcFirst.json. Copy _abcFirst.json next to
 functions/api/search.js outside dist. Deploy Pages before the gateway.
 Do not publish generated files or remove objects used by older deployments.
 The signed smallPage request reads at most 3072 rows. If fewer than 30
-preferred results match and the area continues, needsStream requests an
-authoritative scan from row zero. No search response is cached.
+preferred results match and the area continues, the gateway searches
+the complete column index. No search response is cached.
+
+## Full index v1
+
+Use Node 20+ in this directory. Keep PRIVATE_DIR outside Git, dist, public
+and the Pages routing tree. Use a fresh directory for a changed format or
+normalization. Use the same immutable export for all three builders.
+
+    node build_full.cjs EXPORT_DIR PRIVATE_DIR PATH_TO_RANGES_JSON
+    node pack_full.cjs EXPORT_DIR PRIVATE_DIR PATH_TO_RANGES_JSON
+    node verify_full.cjs PRIVATE_DIR EXPORT_DIR/manifest.json
+    node --test search.test.mjs
+
+The builder checks source digests and row counts. The packer checks all
+segment boundaries, row counts and the sparse UTF-16 line offsets. It writes
+a bit-sliced gram filter and independent gzip columns for 8192-row segments.
+The verifier reads a deterministic sample from every area, checks the
+candidate masks against stored terms, compares the first 30 matches with a
+linear reference, and validates pack hashes, offsets and total counts.
+Filters may produce extra candidates. The Worker checks exact normalized
+field values for every candidate. Keep normalization and the gram hash
+identical between builder, packer and Worker. Rebuild when they change.
+
+Check bucket usage and billing headroom before publishing. The 3.9 GB
+build guard is a secondary safeguard for this export. Account-wide Standard
+storage, operation counts, daily Worker use and overlapping versions matter
+for free-tier eligibility. A selective lookup can use multiple Worker and R2
+requests. Upload each numbered .pack to the private bucket at the exact
+SHA-256 object key given by the corresponding .meta file. Confirm uploads
+and copy only _abcFull.json into functions/api alongside the other private
+directories. Keep the /data allowlist limited to the original manifest and
+shards. Apply full-ui.patch after family-latency.patch. Build the UI, deploy
+Pages with its functions, verify signed calls and then release the gateway.
+Keep prior objects for rollback. Revert the gateway before reverting Pages.
+
+The gateway forwards signed operations with a validated search query.
+Short results can display confirmed preferred hits before the final response.
+Only the final set includes lower-priority literal matches. The gateway
+retains the running job between polls, and never downloads or indexes an
+entire shard for search. Incomplete reads fail closed.

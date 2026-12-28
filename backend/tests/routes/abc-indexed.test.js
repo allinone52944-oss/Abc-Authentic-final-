@@ -1,0 +1,58 @@
+'use strict';
+const engine=require('../../../engines/abc-engine');
+const {indexed}=require('../../lib/abcIndexedSearch');
+const query={name:'Example',shardId:'123456abcdef'};
+const plan={pages:[0,2],rows:21111,starts:[0,9000,18000]};
+afterEach(()=>jest.restoreAllMocks());
+test('indexed search prioritizes aliases, ignores noncandidate segments and groups masked previews',async()=>{
+  const request=jest.spyOn(engine,'signedPage').mockImplementation(async (_,q,b)=>{
+    if(q.operation==='match') return b===0?{hits:[2],other:[0,3]}:{hits:[19000],other:[17000]};
+    if(q.operation==='previews')return {items:q.indices.map(index=>({
+      index,token:'v1.'+query.shardId+'.'+index+'.'+'a'.repeat(64),
+      fields:['Example','F',0,'M',1,34,'work','address','area','ward','serial']
+    }))};
+    throw Error('Unexpected request');
+  });
+  const partial=[];
+  const results=await indexed({},query,new AbortController().signal,plan,items=>partial.push(items.map(x=>x.rowIndex)));
+  expect(partial).toEqual([[2]]);
+  expect(results.map(r=>r.rowIndex)).toEqual([2,19000,0,3,17000]);
+  expect(request.mock.calls.filter(c=>c[1].operation==='match').map(c=>c[2])).toEqual([0,2]);
+  expect(request.mock.calls.filter(c=>c[1].operation==='previews')).toHaveLength(4);
+});
+test('no candidate pages means no data access',async()=>{
+  const request=jest.spyOn(engine,'signedPage');
+  expect(await indexed({},query,new AbortController().signal,{...plan,pages:[]})).toEqual([]);
+  expect(request).not.toHaveBeenCalled();
+});
+test('incomplete and wrong index replies fail closed',async()=>{
+  const request=jest.spyOn(engine,'signedPage').mockResolvedValue({hits:[21111],other:[]});
+  const signal=new AbortController().signal;
+  await expect(indexed({},query,signal,plan)).rejects.toThrow('Invalid index result');
+  request.mockImplementation(async (_,q,b)=>q.operation==='match'?{hits:[8192*b],other:[]}:{items:[]});
+  await expect(indexed({},query,signal,plan)).rejects.toThrow('Incomplete previews');
+  await expect(indexed({},query,signal,{...plan,pages:[0,0]})).rejects.toThrow('Invalid index directory');
+});
+test('partial results are followed by the same complete job without a second quick read',async()=>{
+  const {findRemote}=require('../../lib/abcRemoteSearch');
+  const first=jest.spyOn(engine,'remoteSearch').mockResolvedValue({
+    needsStream:true,indexPlan:{...plan,pages:[0]},partial:[{rowIndex:5}]
+  });
+  let release;
+  const gate=new Promise(resolve=>{ release=resolve; });
+  jest.spyOn(engine,'signedPage').mockImplementation(async (_,q)=>{
+    if(q.operation==='match') { await gate;return {hits:[5,10],other:[]}; }
+    if(q.operation==='previews')return {items:q.indices.map(index=>({
+      index,token:'v1.'+query.shardId+'.'+index+'.'+'a'.repeat(64),
+      fields:['Example','F',0,'M',1,34,'work','address','area','ward','serial']
+    }))};
+    throw Error('Unexpected request');
+  });
+  const partial=await findRemote({},['user','session'],query,true);
+  expect(partial.state).toBe('partial');
+  release();
+  const complete=await findRemote({},['user','session'],query,false);
+  expect(complete.state).toBe('ready');
+  expect(complete.results.map(r=>r.rowIndex)).toEqual([5,10]);
+  expect(first).toHaveBeenCalledTimes(1);
+});

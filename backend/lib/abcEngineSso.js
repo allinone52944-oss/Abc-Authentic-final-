@@ -107,8 +107,8 @@ module.exports = async function abcEngineProxy(req, res) {
       // Older cached clients can still send speculative prepare requests.
       if (prepare) return res.json({ state: 'ready' });
       const result = await findRemote(config, [user.id, user.sid],
-        { shardId, name, guardian, mother, gender });
-      const status = { ready: 200, preparing: 202, busy: 429, unavailable: 503 }[result.state];
+        { shardId, name, guardian, mother, gender }, req.body.progressive === true);
+      const status = { ready: 200, partial: 202, preparing: 202, busy: 429, unavailable: 503 }[result.state];
       res.status(status).json(result);
       if (result.state === 'ready' && result.results?.length) {
         require('./abcFamily').warm(config, result.results[0].unlockToken, user.sid);

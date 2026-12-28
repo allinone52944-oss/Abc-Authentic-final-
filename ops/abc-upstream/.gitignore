@@ -2,3 +2,6 @@
 *.json
 *.gz
 __pycache__/
+*.pack
+*.meta
+*.ok

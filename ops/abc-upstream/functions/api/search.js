@@ -1,3 +1,4 @@
+import fullIndex from './_abcFull.json'
 import * as ranking from '../../family.mjs'
 import firstPages from './_abcFirst.json'
 import directory from './_abcRanges.json'
@@ -78,6 +79,147 @@ function anchor(word) {
     .replace(/ন/g,'[নণ]').replace(/ত/g,'[তৎ]'), 'iu')
 }
 
+// Full column index. The signed gateway can request a plan, row positions,
+// or at most 30 redacted previews. No raw index bytes leave the Worker.
+function fullInfo(id) {
+  const page = fullIndex.areas[id]
+  if (fullIndex.version !== 1 || !page || page[3] !== directory.areas[id]?.[3] ||
+      page[2] !== firstPages.areas[id]?.[3]) throw new Error('Index source changed')
+  return page
+}
+function termsFor(q) {
+  const terms = []
+  for (const [field,column] of [['name',1],['guardian',2],['mother',4]]) {
+    for (const token of normalize(q[field]).split(' ').filter(Boolean)) {
+      const words = Object.hasOwn(aliases,token) ? aliases[token].map(normalize) : [token]
+      terms.push({column,field:column===4?2:column-1,token,words})
+    }
+  }
+  return terms
+}
+async function range(bucket,pack,offset,length) {
+  const object = await bucket.get(fullIndex.keys[pack],{range:{offset,length}})
+  if (!object?.body || (object.range && object.range.length !== length)) throw new Error('Index range')
+  return object.body
+}
+function slotsFor(terms) {
+  const slots = new Set()
+  for (const {field,token,words} of terms) {
+    if (words.length !== 1 || token !== words[0]) continue
+    const span = Math.min(4,token.length)
+    if (span < 3) continue
+    for (let j=span-1;j<token.length;j++) {
+      let h = field+1
+      for (let k=0;k<span;k++) h = Math.imul(h,16777619)^token.charCodeAt(j-k)
+      const x = (h^(h>>>16))>>>0
+      slots.add(span===3 ? x&65535 : 65536+x%196608)
+    }
+  }
+  const keys = [...slots]
+  return keys.length<=4 ? keys : [0,1,2,3].map(i=>keys[Math.floor(i*(keys.length-1)/3)])
+}
+async function indexPlan(bucket,q) {
+  const [pack,start,rows,,ends] = fullInfo(q.shardId)
+  const terms = termsFor(q)
+  const width = Math.ceil(ends.length/8)
+  const slots = ends.length>2 ? slotsFor(terms) : []
+  const masks = await Promise.all(slots.map(async slot=>{
+    const body = await range(bucket,pack,start+ends.at(-1)+slot*width,width)
+    const mask = new Uint8Array(await new Response(body).arrayBuffer())
+    if (mask.length!==width) throw new Error('Truncated mask')
+    return mask
+  }))
+  const pages = []
+  for (let b=0;b<ends.length;b++)
+    if (terms.length && masks.every(m=>m[b>>3]&(1<<(b%8)))) pages.push(b)
+  return {pages,rows,starts:directory.areas[q.shardId][6].map(x=>x[1])}
+}
+function rowFor(text,ranks,pos) {
+  let lo=0,hi=ranks.length
+  while(lo+1<hi) {
+    const mid=(lo+hi)>>1
+    if (ranks[mid]<=pos) lo=mid
+    else hi=mid
+  }
+  let row=lo*64,at=ranks[lo],end
+  while ((end=text.indexOf('\n',at))>=0 && end<pos) {at=end+1;row++}
+  if(end<0) throw new Error('Rank mismatch')
+  return row
+}
+function fieldValue(text,ranks,row) {
+  let at=ranks[row>>6]
+  for(let i=0;i<(row&63);i++) at=text.indexOf('\n',at)+1
+  return text.slice(at,text.indexOf('\n',at))
+}
+function findRows(cols,ranks,sex,terms,q,base) {
+  if (!terms.length) return {hits:[],other:[]}
+  // Search the longest required fragment. Verify remaining terms against
+  // the same row, including aliases and the secondary literal match.
+  const anchor = terms.reduce((a,b)=>a.token.length>=b.token.length?a:b)
+  const text = cols[anchor.field], rank = ranks[anchor.field]
+  const words = [...new Set([...anchor.words,anchor.token])].filter(Boolean)
+  const positions = words.map(word=>text.indexOf(word))
+  const hits=[],other=[]
+  let prev=-1
+  while (hits.length<30) {
+    let i=-1
+    for(let w=0;w<words.length;w++)
+      if(positions[w]>=0 && (i<0 || positions[w]<positions[i])) i=w
+    if(i<0) break
+    const pos=positions[i],end=text.indexOf('\n',pos)
+    if(end<0) throw new Error('Invalid line')
+    positions[i]=text.indexOf(words[i],end+1)
+    if(pos<prev) continue
+    prev=end+1
+    const row=rowFor(text,rank,pos)
+    if (row>=sex.length) throw new Error('Invalid index')
+    if (q.gender && q.gender!==(sex[row]==='1'?'female':'male')) continue
+    let exact=true,preferred=true,last=-1,value
+    for(const t of terms) {
+      if(last!==t.field) {
+        last=t.field
+        value=last===anchor.field ? text.slice(text.lastIndexOf('\n',pos)+1,end)
+          :fieldValue(cols[last],ranks[last],row)
+      }
+      if(preferred && !t.words.some(w=>value.includes(w))) preferred=false
+      if(exact && !value.includes(t.token)) exact=false
+      if(!preferred&&!exact)break
+    }
+    if(preferred) hits.push(base+row)
+    else if(exact && other.length<30) other.push(base+row)
+  }
+  return {hits,other}
+}
+async function indexMatch(bucket,q) {
+  const [pack,start,rows,,ends] = fullInfo(q.shardId)
+  const b=q.cursor
+  if (!Number.isInteger(b)||b<0||b>=ends.length) throw new Error('Invalid segment')
+  const lo=ends[b-1]||0
+  const body=await range(bucket,pack,start+lo,ends[b]-lo)
+  const [cols,ranks,sex]=await new Response(body.pipeThrough(new DecompressionStream('gzip'))).json()
+  if(sex.length!==Math.min(8192,rows-b*8192)) throw new Error('Incomplete segment')
+  return findRows(cols,ranks,sex,termsFor(q),q,b*8192)
+}
+async function indexPreviews(bucket,key,q) {
+  const id=q.shardId, indices=q.indices, b=q.cursor
+  const [offset,length,,etag,total,first,positions]=directory.areas[id]
+  if (!Number.isInteger(b)||b<0||b>=total||!Array.isArray(indices)||!indices.length||
+      indices.length>30||indices.some(i=>!Number.isSafeInteger(i)||i<positions[b][1]||
+        i>=(positions[b+1]?.[1]??fullInfo(id)[2]))) throw new Error('Wrong block')
+  const [start,,lo,hi]=positions[b]
+  const end=positions[b+1]?.[0]??length
+  const [entry,data]=await Promise.all([
+    b===0 ? first : bucket.get(directory.key,{range:{offset:offset+start,length:end-start-1}}).then(o=>o.json()),
+    readBlock(bucket,id,lo,hi,etag)])
+  if(entry[0]!==lo||entry[1]!==hi)throw new Error('Seek mismatch')
+  const {lines,base}=await readRows(bucket,id,entry,etag,undefined,data)
+  return {items:await Promise.all(indices.map(index=>{
+    const i=index-base
+    const row=JSON.parse((i?'["':'')+lines[i]+(i+1===lines.length?'':']'))
+    return preview(key,id,{row,index})
+  }))}
+}
+
 async function search(bucket, key, query) {
   const { shardId, gender, cursor = 0 } = query
   const info = directory.areas[shardId]
@@ -108,13 +250,7 @@ async function search(bucket, key, query) {
     entry = entries[cursor]
   }
   if (!Number.isInteger(cursor) || cursor < 0 || cursor >= blocks || !entry) throw new Error('Bad cursor')
-  const terms = []
-  for (const [field, column] of [['name',1],['guardian',2],['mother',4]]) {
-    for (const token of normalize(query[field]).split(' ').filter(Boolean)) {
-      const words = Object.hasOwn(aliases,token) ? aliases[token].map(normalize) : [token]
-      terms.push({ column, token, words })
-    }
-  }
+  const terms = termsFor(query)
   if (!terms.length) return {results:[],fallback:[],blocks:1,next:null}
   const hits = [], fallback = []
   const next = cursor + 1
@@ -143,7 +279,11 @@ async function search(bucket, key, query) {
     }
   }
   // A short page must never be confused with a complete search.
-  if (incomplete && hits.length < 30) return {needsStream:true}
+  if (incomplete && hits.length < 30) {
+    if (query.indexed && hits.length) return {needsStream:true,
+      partial:await Promise.all(hits.map(hit=>preview(key,shardId,hit)))}
+    return {needsStream:true}
+  }
   return {
     results: await Promise.all(hits.map(hit => preview(key,shardId,hit))),
     fallback: await Promise.all(fallback.slice(0,30-hits.length).map(hit => preview(key,shardId,hit))),
@@ -345,6 +485,21 @@ export async function onRequest({request,env}) {
       [q.name,q.guardian,q.mother].some(v => v != null && (typeof v !== 'string' || v.length > 100)) ||
       (q.gender && !['male','female'].includes(q.gender))) return reply(400,{error:'INVALID_QUERY'})
   try {
+    if(q.operation==='plan') return reply(200,await indexPlan(env.VOTER_BUCKET,q))
+    if(q.operation==='match') return reply(200,await indexMatch(env.VOTER_BUCKET,q))
+    if(q.operation==='previews') return reply(200,await indexPreviews(env.VOTER_BUCKET,key,q))
+    if(q.indexed===true && q.smallPage===true && q.cursor===0 && !q.part) {
+      // Overlap the filter lookup with the first read for selective queries.
+      const selective = termsFor(q).length>1 || [q.name,q.guardian,q.mother].some(x=>x?.length>=8)
+      const [page,plan] = await Promise.all([
+        search(env.VOTER_BUCKET,key,q),
+        selective ? indexPlan(env.VOTER_BUCKET,q) : null
+      ])
+      if(!page) return reply(404,{error:'UNKNOWN_AREA'})
+      if(!page.needsStream) return reply(200,page)
+      if(page.partial) return reply(200,{partial:page.partial,needsStream:true,indexPlan:plan})
+      return reply(200,{indexPlan:plan || await indexPlan(env.VOTER_BUCKET,q)})
+    }
     const results = await search(env.VOTER_BUCKET,key,q)
     return results ? reply(200,results) : reply(404,{error:'UNKNOWN_AREA'})
   } catch { return reply(503,{error:'SEARCH_UNAVAILABLE'}) }
