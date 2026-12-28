@@ -38,10 +38,12 @@ test('partial results are followed by the same complete job without a second qui
   const first=jest.spyOn(engine,'remoteSearch').mockResolvedValue({
     needsStream:true,indexPlan:{...plan,pages:[0]},partial:[{rowIndex:5}]
   });
+  const reads=[];
   let release;
   const gate=new Promise(resolve=>{ release=resolve; });
   jest.spyOn(engine,'signedPage').mockImplementation(async (_,q)=>{
     if(q.operation==='match') { await gate;return {hits:[5,10],other:[]}; }
+    if(q.operation==='previews') reads.push(...q.indices);
     if(q.operation==='previews')return {items:q.indices.map(index=>({
       index,token:'v1.'+query.shardId+'.'+index+'.'+'a'.repeat(64),
       fields:['Example','F',0,'M',1,34,'work','address','area','ward','serial']
@@ -54,5 +56,21 @@ test('partial results are followed by the same complete job without a second qui
   const complete=await findRemote({},['user','session'],query,false);
   expect(complete.state).toBe('ready');
   expect(complete.results.map(r=>r.rowIndex)).toEqual([5,10]);
+  expect(reads).toEqual([10]);
   expect(first).toHaveBeenCalledTimes(1);
+});
+
+test('dense partial fills page zero without requesting later segments',async()=>{
+  const hits=Array.from({length:30},(_,i)=>i);
+  const partial=hits.slice(0,20).map(rowIndex=>({rowIndex}));
+  const calls=[];
+  jest.spyOn(engine,'decodePreview').mockImplementation((q,item)=>({rowIndex:item.index}));
+  jest.spyOn(engine,'signedPage').mockImplementation(async (_,q,cursor)=>{
+    calls.push([q.operation,cursor,q.indices]);
+    if(q.operation==='match') return {hits,other:[]};
+    return {items:q.indices.map(index=>({index}))};
+  });
+  const result=await indexed({},query,new AbortController().signal,plan,null,partial);
+  expect(result.map(item=>item.rowIndex)).toEqual(hits);
+  expect(calls).toEqual([['match',0,undefined],['previews',0,hits.slice(20)]]);
 });

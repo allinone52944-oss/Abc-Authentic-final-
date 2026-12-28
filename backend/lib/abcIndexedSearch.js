@@ -8,7 +8,7 @@ function ordered(values, max) {
 
 // All filtering and row decoding happen at the signed origin. The gateway
 // holds ordered row positions and masked previews, never a shard or index.
-async function indexed(config, query, signal, plan, notify) {
+async function indexed(config, query, signal, plan, notify, partial = []) {
   async function call(operation, cursor, extra = {}) {
     for (let attempt = 0; ;attempt++) {
       signal.throwIfAborted();
@@ -25,10 +25,12 @@ async function indexed(config, query, signal, plan, notify) {
       !ordered(pages,Math.ceil(rows/8192)) || !ordered(starts,rows) || starts[0]!==0)
     throw new Error('Invalid index directory');
   const hits=[],other=[],result=new Map();
+  // Only reuse previews confirmed again by the ordered index for this job.
+  const confirmed = new Map(partial.map(item => [item.rowIndex, item]));
   const scheduled=new Set();
   // Fetch masked rows while remaining segments are searched. Only preferred
   // hits have a stable position before all literal fallback hits are known.
-  let firstBatch=false,failed;
+  let firstBatch=partial.length>0,failed;
   const lanes=[Promise.resolve(),Promise.resolve()];
   let lane=0;
   function enqueue(chosen,show=false) {
@@ -36,6 +38,10 @@ async function indexed(config, query, signal, plan, notify) {
     for (const index of chosen) {
       if (scheduled.has(index)) continue;
       scheduled.add(index);
+      if (confirmed.has(index)) {
+        result.set(index, confirmed.get(index));
+        continue;
+      }
       const cursor=starts.findLastIndex(x=>x<=index);
       if(!groups.has(cursor)) groups.set(cursor,[]);
       groups.get(cursor).push(index);
@@ -56,8 +62,11 @@ async function indexed(config, query, signal, plan, notify) {
       }).catch(error=>{failed=error;});
     }
   }
-  for (let i=0; i<pages.length && hits.length<30; i+=4) {
-    const group=pages.slice(i,i+4);
+  // A dense prefix usually fills the grid in page zero. Avoid competing
+  // reads for three more segments until we know they are needed.
+  for (let i=0; i<pages.length && hits.length<30;) {
+    const width = i===0 && pages[0]===0 && confirmed.size>=15 ? 1 : 4;
+    const group=pages.slice(i,i+width);
     const matches=group.map(cursor=>call('match',cursor));
     // Always observe later failures, even when an earlier read fails.
     for(const pending of matches) pending.catch(()=>{});
@@ -73,7 +82,8 @@ async function indexed(config, query, signal, plan, notify) {
       if(hits.length===30) break;
       if(hits.length && !firstBatch && i+j+1<pages.length) enqueue(hits,true);
     }
-    if(hits.length<30 && i+4<pages.length) enqueue(hits);
+    i+=group.length;
+    if(hits.length<30 && i<pages.length) enqueue(hits);
   }
   const chosen=hits.concat(other).slice(0,30);
   enqueue(chosen);

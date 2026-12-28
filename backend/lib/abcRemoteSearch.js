@@ -11,12 +11,12 @@ const { indexed } = require('./abcIndexedSearch');
 
 async function collect(config, query, job) {
   const start = Date.now();
-  async function fullSearch(plan) {
+  async function fullSearch(plan, partial) {
     const controller = new AbortController();
     const signal = AbortSignal.any([job.abort.signal,AbortSignal.timeout(95000),controller.signal]);
     const publish = results => job.publish({state:'partial',results,took_ms:Date.now()-start});
     let results;
-    try { results = await indexed(config,query,signal,plan,publish); }
+    try { results = await indexed(config,query,signal,plan,publish,partial); }
     finally { controller.abort(); }
     return {state:'ready',results,took_ms:Date.now()-start};
   }
@@ -40,7 +40,7 @@ async function collect(config, query, job) {
   try {
     const first = await page(0);
     if (first.partial?.length) job.publish({state:'partial',results:first.partial,took_ms:Date.now()-start});
-    if (first.needsStream || first.indexPlan) return fullSearch(first.indexPlan);
+    if (first.needsStream || first.indexPlan) return fullSearch(first.indexPlan, first.partial);
     function append(data) {
       if (data.blocks !== first.blocks) throw new Error('Area changed');
       results.push(...data.results.slice(0, 30 - results.length));
