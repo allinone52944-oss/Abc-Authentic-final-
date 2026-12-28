@@ -75,11 +75,17 @@ async function search(bucket, key, query) {
   const { shardId, gender, cursor = 0 } = query
   const info = directory.areas[shardId]
   if (!info) return null
-  const [offset,length,,etag] = info
-  const hints = await bucket.get(directory.key,{range:{offset,length}})
-  if (!hints) throw new Error('Missing seek data')
-  const entries = await hints.json()
-  if (!Number.isInteger(cursor) || cursor < 0 || cursor >= entries.length) throw new Error('Bad cursor')
+  // The first block has no preceding dictionary. Avoid fetching the entire seek table.
+  const [offset,length,,etag,total,first] = info
+  let entry = first, blocks = total
+  if (cursor !== 0 || !entry) {
+    const hints = await bucket.get(directory.key,{range:{offset,length}})
+    if (!hints) throw new Error('Missing seek data')
+    const entries = await hints.json()
+    blocks = entries.length
+    entry = entries[cursor]
+  }
+  if (!Number.isInteger(cursor) || cursor < 0 || cursor >= blocks || !entry) throw new Error('Bad cursor')
   const terms = []
   for (const [field, column] of [['name',1],['guardian',2],['mother',4]]) {
     for (const token of normalize(query[field]).split(' ').filter(Boolean)) {
@@ -89,12 +95,12 @@ async function search(bucket, key, query) {
   }
   if (!terms.length) return {results:[],fallback:[],blocks:1,next:null}
   const hits = [], fallback = []
-  let next = cursor
+  const next = cursor + 1
   const hasAliases = terms.some(t => t.words.length !== 1 || t.words[0] !== t.token)
   const filters = terms.map(t => [...new Set([t.token,...t.words])].map(anchor))
     .filter(group => group.every(Boolean))
   {
-    const {lines,base,from,to} = await readRows(bucket,shardId,entries[next++],etag,query.part)
+    const {lines,base,from,to} = await readRows(bucket,shardId,entry,etag,query.part)
     for (let i = from; i < to; i++) {
       const line = lines[i]
       if (!line.includes('\\u') && filters.some(group => !group.some(re => re.test(line)))) continue
@@ -117,8 +123,8 @@ async function search(bucket, key, query) {
   return {
     results: await Promise.all(hits.map(hit => preview(key,shardId,hit))),
     fallback: await Promise.all(fallback.slice(0,30-hits.length).map(hit => preview(key,shardId,hit))),
-    blocks: entries.length,
-    next: hits.length === 30 || next >= entries.length ? null : next,
+    blocks,
+    next: hits.length === 30 || next >= blocks ? null : next,
   }
 }
 

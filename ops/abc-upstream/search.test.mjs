@@ -11,13 +11,13 @@ const row = ['secret-number','নমুনা হাসান','করিম',0,
 const data = Buffer.from(JSON.stringify([row,row,row]).slice(1,-1))
 const zip = gzipSync(data)
 const tables = [[0,zip.length,'','',0,data.length,101,3]]
-const directory = { key:'private', areas:{ [id]:[0,1,zip.length,'fixture'] } }
+const directory = { key:'private', areas:{ [id]:[0,1,zip.length,'fixture',1,tables[0]] } }
 const source = file('./functions/api/search.js')
   .replace("import directory from './_abcRanges.json'", 'const directory = '+JSON.stringify(directory))
   .replace("import aliases from './_abcAliases.json'", 'const aliases = '+file('../../backend/lib/abcEngineNameAliases.json'))
 const {onRequest} = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
 const env = {SSO_SECRET:secret,VOTER_BUCKET:{async get(key) {
-  if (key==='private') return {json:async()=>tables}
+  if (key==='private') throw new Error('Unnecessary seek table read')
   return Object.assign(new Response(zip),{etag:'fixture'})
 }}}
 function send(query, age=0, signingKey=secret) {

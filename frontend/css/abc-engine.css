@@ -474,3 +474,12 @@ body .abc-unlock-guide {
   .abc-launching .abc-unlock-arrow, .abc-lock-open .abc-lock-glyph::before,
   .abc-copied .abc-copy-all::after, .abc-detail, .abc-copied .abc-detail { animation: none !important; }
 }
+
+/* Show the first cards immediately and defer layout of distant rows. */
+article.glass {
+  opacity: 1 !important;
+  transform: none !important;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+#abc-first-result { font-variant-numeric: tabular-nums; white-space: nowrap; }

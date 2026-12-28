@@ -1,7 +1,35 @@
 (() => {
   'use strict';
   const url = '/abc-engine/_search';
+  let submitted, generation = 0;
+  if (typeof document !== 'undefined') {
+    document.addEventListener('submit', event => {
+      submitted = event.timeStamp;
+      generation++;
+      document.getElementById('abc-first-result')?.remove();
+    }, true);
+  }
+
+  function measureFirstResult(start, id) {
+    // Allow React to commit, then give the browser a frame to paint the cards.
+    function check() {
+      if (id !== generation || document.hidden || performance.now() - start > 60000) return;
+      const card = document.querySelector('article.glass');
+      if (!card) return requestAnimationFrame(check);
+      requestAnimationFrame(() => {
+        if (id !== generation || !card.isConnected || document.hidden) return;
+        const elapsed = Math.round(performance.now() - start);
+        const badge = document.createElement('span');
+        badge.id = 'abc-first-result';
+        badge.textContent = 'প্রথম ফল ' + elapsed + ' ms';
+        card.parentElement.previousElementSibling?.append(badge);
+      });
+    }
+    requestAnimationFrame(check);
+  }
+
   window.abcSearchFetch = async (_path, init) => {
+    const id = generation;
     const controller = new AbortController();
     const cancel = () => controller.abort();
     init.signal?.addEventListener('abort', cancel, { once: true });
@@ -16,6 +44,7 @@
       if (response.status === 403) throw new Error('এই সেবার অনুমতি নেই।');
       if (response.status === 429) return { status: 429, json: async () => ({}) };
       const data = await response.json();
+      if (submitted != null && data?.results?.length) measureFirstResult(submitted, id);
       return { status: response.status, ok: response.ok, json: async () => data };
     } catch (error) {
       if (controller.signal.aborted && !init.signal?.aborted) {
