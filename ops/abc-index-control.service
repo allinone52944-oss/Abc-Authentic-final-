@@ -1,0 +1,27 @@
+[Unit]
+Description=Adapt ABC background indexing to web and host load
+After=abc-authentic.service
+ConditionPathExists=/sys/fs/cgroup/cgroup.controllers
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/abc_index_control.py
+ExecStopPost=/usr/bin/python3 -I /usr/local/libexec/abc_index_control.py --reset
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ReadWritePaths=/sys/fs/cgroup/system.slice
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=48M
+
+[Install]
+WantedBy=multi-user.target

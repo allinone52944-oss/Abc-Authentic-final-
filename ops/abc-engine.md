@@ -36,3 +36,22 @@ snapshot during atomic replacement. A manifest generation or signing-key
 change causes revalidation. Older SQLite indexes remain readable during
 migration. Failed areas are deferred for one batch. Keep at least 6 GiB free
 or new work pauses. To pause between batches, stop abc-preindex.timer.
+
+## Adaptive background CPU limit
+
+On Linux with cgroup v2, install ops/abc_index_control.py as root-owned
+/usr/local/libexec/abc_index_control.py (0644) and abc-index-control.service
+in /etc/systemd/system. Run systemctl daemon-reload and systemctl enable
+--now abc-index-control.service. No web or worker restart is required.
+The controller only adjusts abc-preindex.service. The unit's configured
+CPUQuota remains 60%. Read /sys/fs/cgroup/system.slice/abc-preindex.service/cpu.max
+for the effective quota while a batch runs. The two numbers are budget and
+period in microseconds. See journalctl -u abc-index-control for transitions.
+
+The 5-second samples include loopback health latency, web CPU consumption
+and stalls, available memory, host idle time and I/O and memory pressure.
+Limits are percentages of one core. Steady idle allows 90%, normal load
+60%, busy 30%. Severe pressure pauses the background cgroup for up to
+three samples, then allows 5% for I/O progress. Recovery steps require
+three consecutive favorable samples. Stop and disable the controller to
+unfreeze the worker and restore the static 60% quota.
