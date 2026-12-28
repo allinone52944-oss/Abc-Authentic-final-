@@ -20,8 +20,8 @@ function shardFile(id) {
   return path.join(cacheDir, id + '.sqlite');
 }
 
-function startWorker(mode, filename, signal) {
-  const child = spawn(process.platform === 'win32' ? 'python' : 'python3', [worker, mode, filename], {
+function startWorker(mode, filename, signal, expected) {
+  const child = spawn(process.platform === 'win32' ? 'python' : 'python3', [worker, mode, filename, ...(expected == null ? [] : [String(expected)])], {
     stdio: ['pipe', 'pipe', 'ignore'], signal,
   });
   const finished = new Promise((resolve, reject) => {
@@ -61,22 +61,52 @@ async function checkSource(body, previous, hash) {
   return remaining();
 }
 
-async function buildIndex(id, source, preview, version = '') {
+async function buildIndex(id, source, preview, version = '', area = null) {
   await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
   const target = shardFile(id);
+  const lock = target + '.lock';
+  // One producer for this area across the web process and background worker.
+  try {
+    await fs.mkdir(lock, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    const held = await fs.stat(lock).catch(() => null);
+    if (held && Date.now() - held.mtimeMs > 20 * 60 * 1000) {
+      const abandoned = lock + '.' + process.pid;
+      await fs.rename(lock, abandoned);
+      await fs.rm(path.join(abandoned, 'search.sqlite'), { force: true });
+      await fs.rmdir(abandoned);
+    }
+    return false;
+  }
+  try {
+    const disk = await fs.statfs(cacheDir);
+    if (process.platform !== 'win32' && disk.bavail * disk.bsize < 6 * 1024 ** 3) {
+      throw new Error('Disk reserve reached');
+    }
+    await publish(target, source, preview, version, area);
+    return true;
+  } finally {
+    await fs.rmdir(lock);
+  }
+}
+
+async function publish(target, source, preview, version, area) {
   const stamp = target + '.sha256';
-  const previous = await fs.readFile(stamp, 'utf8').catch(() => '');
+  const previous = await fs.stat(target).then(() => fs.readFile(stamp, 'utf8')).catch(() => '');
+  const revision = target + '.revision';
   const signal = AbortSignal.timeout(420000);
-  const hash = createHash('sha256').update('preview-v1:' + version + ':');
+  const hash = createHash('sha256').update('compact-v2:' + (area?.voters ?? '') + ':' + version + ':');
   const body = await checkSource(await source(signal), previous, hash);
   if (!body) {
     const now = new Date();
     await fs.utimes(target, now, now);
+    if (area) await fs.writeFile(revision, area.revision, { mode: 0o600 });
     return;
   }
-  const temp = await fs.mkdtemp(path.join(cacheDir, 'index-'));
+  const temp = target + '.lock';
   const filename = path.join(temp, 'search.sqlite');
-  const { process, finished } = startWorker('build', filename, signal);
+  const { process, finished } = startWorker('build', filename, signal, area?.voters);
   process.stdout.resume();
   try {
     await Promise.all([
@@ -84,25 +114,15 @@ async function buildIndex(id, source, preview, version = '') {
       finished,
     ]);
     await fs.chmod(filename, 0o600);
+    await fs.rm(revision, { force: true });
     await fs.rm(stamp, { force: true });
     await fs.rename(filename, target);
     await fs.writeFile(stamp, hash.digest('hex'), { mode: 0o600 });
-    const indexes = await Promise.all((await fs.readdir(cacheDir))
-      .filter(name => /^[a-f0-9]{12}\.sqlite$/.test(name))
-      .map(async name => {
-        const file = path.join(cacheDir, name);
-        return { file, mtime: (await fs.stat(file)).mtimeMs };
-      }));
-    indexes.sort((a, b) => b.mtime - a.mtime);
-    for (const entry of indexes.slice(8)) {
-      await fs.rm(entry.file + '.sha256', { force: true });
-      await fs.unlink(entry.file);
-    }
+    if (area) await fs.writeFile(revision, area.revision, { mode: 0o600 });
   } finally {
     process.kill();
     await finished.catch(() => {});
     await fs.unlink(filename).catch(() => {});
-    await fs.rmdir(temp);
   }
 }
 
@@ -140,4 +160,4 @@ async function findRecords(id, query, source, preview, version = '') {
   }
 }
 
-module.exports = { findRecords, buildIndex };
+module.exports = { findRecords, buildIndex, shardFile, cacheDir };

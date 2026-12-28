@@ -469,3 +469,30 @@ test('area preparation checks access, returns no records and reuses only identic
   expect(result.body.results[0].name).toBe(row[1]);
   expect(fetch).toHaveBeenCalledTimes(6);
 });
+test('all-area worker rejects incomplete releases and refreshes on source changes', () => {
+  const { plan } = require('../../lib/abcPreindex');
+  const area = { id: '000000000001', voters: 10, raw_bytes: 500, gz_bytes: 40 };
+  const release = { generated_at: 'one', total_shards: 1, total_voters: 10, shards: [area] };
+  expect(plan(release, secret)[0].revision).not.toBe(plan({ ...release, generated_at: 'two' }, secret)[0].revision);
+  expect(() => plan({ ...release, total_voters: 11 }, secret)).toThrow();
+  expect(() => plan({ ...release, total_shards: 2, shards: [area, area] }, secret)).toThrow();
+});
+
+test('prebuilt indexes survive nine areas, row boundaries and failed replacements', async () => {
+  const { buildIndex, findRecords, shardFile } = require('../../lib/abcEngineSearch');
+  const { current } = require('../../lib/abcPreindex');
+  const area = { id: 'bbbbbbbbbbbb', revision: 'test1', voters: 2050 };
+  const preview = (_, rowIndex) => ({ rowIndex, name: rowIndex >= 2047 ? 'করিম' : 'হাসান',
+    father: 'রহমান', mother: 'সালমা', gender: rowIndex % 2 ? 'female' : 'male' });
+  const source = async () => new Response(JSON.stringify({ r: Array(area.voters).fill([]) })).body;
+  await buildIndex(area.id, source, preview, secret, area);
+  expect(await current(area)).toBe(true);
+  for (let n = 0; n < 9; n++) {
+    await buildIndex(String(n).padStart(12, '0'), async () => new Response('{"r":[[]]}').body, preview);
+  }
+  expect(searchFs.existsSync(shardFile(area.id))).toBe(true);
+  await expect(buildIndex(area.id, source, preview, secret, { ...area, voters: 2051 })).rejects.toThrow();
+  const result = await findRecords(area.id, { name: 'করিম', guardian: 'রহমান', mother: 'সালমা', gender: 'female' });
+  expect(result.results.map(r => r.rowIndex)).toEqual([2047, 2049]);
+  expect(await current(area)).toBe(true);
+});

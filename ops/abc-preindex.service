@@ -1,0 +1,18 @@
+[Unit]
+Description=Prepare All In One ABC area search indexes
+After=network-online.target abc-authentic.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/opt/all-in-one-abc-authentic/backend
+ExecStart=/usr/bin/node --max-old-space-size=128 lib/abcPreindex.js
+UMask=0077
+Nice=12
+CPUQuota=110%
+IOWeight=20
+MemoryHigh=260M
+MemoryMax=360M
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=80min

@@ -1,0 +1,11 @@
+[Unit]
+Description=Resume ABC search indexing and check for new data releases
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+AccuracySec=10s
+Unit=abc-preindex.service
+
+[Install]
+WantedBy=timers.target

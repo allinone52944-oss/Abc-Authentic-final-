@@ -181,6 +181,15 @@ function brandText(text, config, isHtml, isScript) {
   return value;
 }
 
+async function fetchSearchManifest(config, signal) {
+  const sess = await exchange(config, signal);
+  const response = await fetch(config.origin + '/data/manifest.json', {
+    signal, redirect: 'error', headers: { Cookie: cookie + '=' + sess.value },
+  });
+  if (response.status !== 200) throw new Error('Area manifest unavailable');
+  return response.json();
+}
+
 async function fetchSearchShard(config, id, signal) {
   const sess = await exchange(config, signal);
   const response = await fetch(config.origin + '/data/shards/' + id + '.json.gz', {
@@ -316,4 +325,4 @@ function setSession(res, session) {
   else res.clearCookie(cookie, cookieOptions);
 }
 
-module.exports = { configuration, targetFor, proxy, prefix, cookieOptions, unlockToken, parseUnlockToken, fetchUnlockRecord, fetchSearchShard, searchPreview, brandText, unlockScriptCspHash };
+module.exports = { configuration, targetFor, proxy, prefix, cookieOptions, unlockToken, parseUnlockToken, fetchUnlockRecord, fetchSearchManifest, fetchSearchShard, searchPreview, brandText, unlockScriptCspHash };
