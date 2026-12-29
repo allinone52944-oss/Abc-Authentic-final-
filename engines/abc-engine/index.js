@@ -219,6 +219,7 @@ async function signedPage(config, query, cursor, signal) {
   const signature = createHmac('sha256', config.secret)
     .update(['abc-search.v1', time, body].join('\n')).digest('hex');
   const response = await fetch(config.origin + '/api/search', {
+    dispatcher: require('../../backend/lib/abcTransport'),
     method: 'POST', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json', 'X-ABC-Time': time, 'X-ABC-Signature': signature },
     body,

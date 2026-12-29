@@ -17,6 +17,7 @@
     "pg": "^8.12.0",
     "puppeteer": "^25.12.0",
     "qrcode": "^1.5.4",
+    "undici": "6.29.2",
     "web-push": "^3.6.7"
   },
   "description": "All In One (Abc Authentic) - backend API",

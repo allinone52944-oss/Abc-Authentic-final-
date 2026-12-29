@@ -499,4 +499,5 @@ test('connection hints are authenticated, rate limited and never forward user in
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0][0]).toMatch(/\/config\.js$/);
   expect(fetch.mock.calls[0][1].body).toBeUndefined();
+  expect(fetch.mock.calls[0][1].dispatcher).toBe(require('../../lib/abcTransport'));
 });

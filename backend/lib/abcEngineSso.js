@@ -8,8 +8,8 @@ const db = require('../db');
 let nextConnect = 0;
 function connectOrigin(origin) {
   if (Date.now() < nextConnect) return;
-  nextConnect = Date.now() + 3000;
-  fetch(origin + '/config.js', {redirect:'error', signal:AbortSignal.timeout(1500)})
+  nextConnect = Date.now() + 15000;
+  fetch(origin + '/config.js', {dispatcher: require('./abcTransport'), redirect:'error', signal:AbortSignal.timeout(1500)})
     .then(response => response.arrayBuffer()).catch(()=>{});
 }
 const { findRemote } = require('./abcRemoteSearch');
