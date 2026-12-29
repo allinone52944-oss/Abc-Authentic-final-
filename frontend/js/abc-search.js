@@ -3,6 +3,17 @@
   const url = '/abc-engine/_search';
   let submitted, firstScheduled, generation = 0;
   if (typeof document !== 'undefined') {
+    // Establish transport only. No search terms or area leave the form.
+    let nextConnect = 0;
+    function connect(event) {
+      if (!event.isTrusted || !event.target.matches?.('input[type=text],input:not([type]),input[type=search]') ||
+          performance.now() < nextConnect) return;
+      nextConnect = performance.now() + 3000;
+      fetch(url, {method:'POST', credentials:'same-origin', cache:'no-store', priority:'low',
+        headers:{'Content-Type':'application/json'}, body:'{"connect":true}' }).catch(()=>{});
+    }
+    document.addEventListener('focusin', connect);
+    document.addEventListener('input', connect);
     document.addEventListener('submit', event => {
       submitted = event.timeStamp;
       generation++;

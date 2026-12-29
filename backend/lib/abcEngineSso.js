@@ -3,6 +3,15 @@
 const gzip = require('node:util').promisify(require('node:zlib').gzip);
 const engine = require('../../engines/abc-engine');
 const db = require('../db');
+// Share the same fetch pool as signedPage. Drain a tiny static asset so
+// the next request can reuse TLS, even after the previous socket expired.
+let nextConnect = 0;
+function connectOrigin(origin) {
+  if (Date.now() < nextConnect) return;
+  nextConnect = Date.now() + 3000;
+  fetch(origin + '/config.js', {redirect:'error', signal:AbortSignal.timeout(1500)})
+    .then(response => response.arrayBuffer()).catch(()=>{});
+}
 const { findRemote } = require('./abcRemoteSearch');
 const { watchAccess } = require('./abcEngineAccess');
 const { serviceAcceptsNewWork } = require('./serviceAvailability');
@@ -102,6 +111,10 @@ module.exports = async function abcEngineProxy(req, res) {
     }
     if (target.pathname === '/_search') {
       if (req.method !== 'POST') return res.sendStatus(405);
+      if (req.body?.connect === true) {
+        connectOrigin(config.origin);
+        return res.status(204).end();
+      }
       const prepare = req.body?.prepare === true;
       const { shardId, name, guardian, mother, gender } = req.body || {};
       const textFields = [name, guardian, mother];

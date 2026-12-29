@@ -490,3 +490,13 @@ test('compact family response sends one copy and keeps the session gate', async 
   expect(page).toHaveBeenCalledTimes(1);
   expect(db.withTransaction).not.toHaveBeenCalled();
 });
+
+test('connection hints are authenticated, rate limited and never forward user input', async()=>{
+  const hint=()=>request(app).post('/abc-engine/_search').set('Cookie',proof).send({connect:true,name:'example'});
+  fetch.mockResolvedValueOnce(new Response(''));
+  await hint().expect(204);
+  await hint().expect(204);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toMatch(/\/config\.js$/);
+  expect(fetch.mock.calls[0][1].body).toBeUndefined();
+});
