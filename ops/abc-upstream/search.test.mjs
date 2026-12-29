@@ -197,3 +197,25 @@ test('packed family authenticates center and returns only signed fields',async t
   assert.equal(body.members[0].relation,'self')
   assert.ok(!JSON.stringify(body).includes('secret-number'))
 })
+
+test('guardian roles, adjacent households and ambiguous parents cannot create family labels',async t=>{
+  const {default:engine}=await import('../../engines/abc-engine/index.js')
+  const {default:family}=await import('../../backend/lib/abcFamily.js')
+  const {EventEmitter}=await import('node:events')
+  const original=engine.signedPage
+  t.after(()=>{engine.signedPage=original})
+  const member=(index,relation,name,guardian='A',husband=0)=>({index,relation,
+    token:'v1.'+id+'.'+index+'.'+'a'.repeat(64),
+    fields:[name,guardian,husband,'M',index===0?1:0,32,'','House 3','area','ward','']})
+  const members=[member(0,'self','X','A',1),member(1,'father','A'),
+    member(2,'sibling','Y'),member(3,'spouse','B'),member(4,'household','Z'),
+    member(5,'mother','M'),member(6,'mother','M')]
+  engine.signedPage=async()=>({members,summary:{area_total:7}})
+  const result=await family({},members[0].token,new EventEmitter())
+  assert.equal(result.summary.total_members,1)
+  assert.deepEqual(result.all_members.map(x=>x.relation),['self'])
+  members[3]=member(3,'spouse','A')
+  const confirmed=await family({},members[0].token,new EventEmitter())
+  assert.equal(confirmed.groups.spouse.length,1)
+  assert.equal(confirmed.summary.total_members,2)
+})

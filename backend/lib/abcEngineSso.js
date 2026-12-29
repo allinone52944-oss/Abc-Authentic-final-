@@ -82,15 +82,21 @@ module.exports = async function abcEngineProxy(req, res) {
       const token = req.body?.token;
       if (typeof token !== 'string' || !engine.parseUnlockToken(token)) return res.sendStatus(400);
       if (req.body?.prepare === true) {
-        await require('./abcFamily').warm(config, token, user.sid);
+        // Legacy clients may send prepare requests. Never start a speculative lookup.
         return res.status(204).end();
       }
       const result = await require('./abcFamily')(config, token, res, user.sid);
       if (res.destroyed) return;
       if (result.ok && req.body.compact === true) {
         const { all_members, summary, reused } = result;
-        return res.json({ ok: true, all_members, summary, reused: Boolean(reused),
-          serverMs: Math.round(performance.now() - startedAt) });
+        const payload = { ok: true, all_members, summary, reused: Boolean(reused),
+          serverMs: Math.round(performance.now() - startedAt) };
+        res.vary('Accept-Encoding');
+        if (req.acceptsEncodings('gzip', 'identity') === 'gzip') {
+          const body = await gzip(JSON.stringify(payload), {level: 1});
+          return res.type('application/json').set('Content-Encoding', 'gzip').send(body);
+        }
+        return res.json(payload);
       }
       return res.status(result.ok ? 200 : result.status).json(result);
     }
@@ -116,9 +122,6 @@ module.exports = async function abcEngineProxy(req, res) {
         res.status(status).type('application/json').set('Content-Encoding', 'gzip').send(body);
       } else {
         res.status(status).json(result);
-      }
-      if (result.state === 'ready' && result.results?.length) {
-        require('./abcFamily').warm(config, result.results[0].unlockToken, user.sid);
       }
       return;
     }

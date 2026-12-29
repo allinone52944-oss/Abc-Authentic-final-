@@ -486,3 +486,13 @@ article.glass {
   contain-intrinsic-size: auto 320px;
 }
 #abc-first-result, #abc-full-result { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Keep family panel layout and paint independent of the result grid. */
+@media screen {
+  [data-family-panel] { contain: layout paint; }
+  [data-family-panel] .glass {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    transition-property: color, background-color, border-color !important;
+  }
+}

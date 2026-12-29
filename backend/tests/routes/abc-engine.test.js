@@ -407,8 +407,7 @@ test('search uses a signed server-only POST, follows blocks and never sends raw 
     number: 'private-number', dob: 'private-date' });
   const page = (next, results, fallback = []) => new Response(JSON.stringify({ blocks: 3, next, results, fallback }));
   fetch.mockResolvedValueOnce(page(1, [], [hit(1)])).mockResolvedValueOnce(page(2, [hit(2)]))
-    .mockResolvedValueOnce(page(null, [hit(3)]))
-    .mockResolvedValueOnce(Response.json({deferred:true}));
+    .mockResolvedValueOnce(page(null, [hit(3)]));
   const res = await request(app).post('/abc-engine/_search').set('Cookie', proof)
     .send({ shardId, name: 'নমুনা', gender: 'female' }).expect(200);
   expect(res.headers['content-encoding']).toBe('gzip');
@@ -417,10 +416,7 @@ test('search uses a signed server-only POST, follows blocks and never sends raw 
   expect(res.body.results[0]).toMatchObject({ name: 'নমুনা', gender: 'female', father: 'করিম' });
   expect(res.text).not.toContain('private-');
   expect(res.text).not.toContain(secret);
-  expect(fetch).toHaveBeenCalledTimes(4);
-  expect(JSON.parse(fetch.mock.calls[3][1].body)).toMatchObject({
-    family: 'center', warmOnly: true, index: 2, token: hit(2).token,
-  });
+  expect(fetch).toHaveBeenCalledTimes(3); // no background family request
   for (const [url, init] of fetch.mock.calls) {
     expect(url).toBe(host + '/api/search');
     const stamp = init.headers['X-ABC-Time'];
@@ -485,6 +481,8 @@ test('compact family response sends one copy and keeps the session gate', async 
   });
   const first = await send(proof).expect(200);
   expect(first.body).toMatchObject({ ok:true, reused:false, all_members:[{relation:'self'}] });
+  expect(first.headers['content-encoding']).toBe('gzip');
+  expect(first.headers['cache-control']).toContain('no-store');
   expect(first.body.groups).toBeUndefined();
   expect(first.body.center).toBeUndefined();
   const again = await send(proof).expect(200);

@@ -15,7 +15,7 @@ async function firstPage(config, query, signal) {
   const primary = read(child);
   try {
     const delayed = new Promise(resolve => {
-      timer = setTimeout(() => resolve(null), 320);
+      timer = setTimeout(() => resolve(null), 600);
     });
     const result = await Promise.race([primary, delayed]);
     if (result || signal.aborted || backupActive || active > 1) return await primary;
@@ -31,6 +31,43 @@ async function firstPage(config, query, signal) {
     clearTimeout(timer);
     stop.abort();
   }
+}
+
+// Apply the same conservative display rules to every upstream response.
+// A guardian labelled husband is never evidence of paternity.
+function present(all, summary, start) {
+  const [center, ...others] = all;
+  if (center?.relation !== 'self') throw Error('Invalid family center');
+  const clean = value => String(value || '').normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase();
+  const same = (a,b) => Boolean(clean(a)) && clean(a) === clean(b);
+  const father = p => p.father_label === 'পিতা' ? p.father : '';
+  const husband = p => p.father_label === 'স্বামী' ? p.father : '';
+  const plausible = p => {
+    switch (p.relation) {
+      case 'father': return same(father(center),p.name);
+      case 'mother': return same(center.mother,p.name);
+      case 'sibling': return same(father(center),father(p)) && same(center.mother,p.mother);
+      case 'spouse': return same(husband(center),p.name) || same(husband(p),center.name);
+      case 'child': return same(center.gender === 'male' ? father(p) : p.mother,center.name);
+      default: return false;
+    }
+  };
+  const candidates = others.filter(plausible);
+  const keys = {father:'parents',mother:'parents',spouse:'spouse',sibling:'siblings',child:'children'};
+  const groups = {parents:[],spouse:[],siblings:[],children:[],same_house:[]};
+  const members = [center];
+  for (const p of candidates) {
+    if (['father','mother','spouse'].includes(p.relation) &&
+        candidates.some(x=>x!==p && x.relation===p.relation)) continue;
+    const member = {...p,relation_bn:(p.relation_bn || '').replace(/ \(সম্ভাব্য\)$/u,'')+' (সম্ভাব্য)'};
+    groups[keys[p.relation]].push(member);
+    members.push(member);
+  }
+  const male = members.filter(m=>m.gender==='male').length;
+  return {ok:true,center,all_members:members,groups,summary:{
+    total_members:members.length,male,female:members.length-male,
+    area_total:summary.area_total,took_ms:Date.now()-start
+  }};
 }
 
 async function family(config, token, res, warmOnly = false) {
@@ -65,13 +102,7 @@ async function family(config, token, res, warmOnly = false) {
       if (quick.members.length > 54 || quick.members[0]?.token !== token) throw Error();
       const all = quick.members.map(({ relation, relation_bn, score, reason, ...item }) =>
         ({ ...engine.decodePreview({ shardId }, item), relation, relation_bn, score, reason }));
-      const groups = { parents: [], spouse: [], siblings: [], children: [], same_house: [] };
-      const keys = { father: 'parents', mother: 'parents', spouse: 'spouse',
-        sibling: 'siblings', child: 'children', household: 'same_house' };
-      for (const member of all.slice(1)) groups[keys[member.relation]].push(member);
-      const { total_members, male, female, area_total } = quick.summary;
-      return { ok: true, center: all[0], all_members: all, groups,
-        summary: { total_members, male, female, area_total, took_ms: Date.now() - start } };
+      return present(all, quick.summary, start);
     }
     const { center, area, areaName, blocks, relevant, cursor: initial, peers } =
       quick || await load('center', 0, { index, token, includePeers: true });
@@ -120,9 +151,7 @@ async function family(config, token, res, warmOnly = false) {
       if (!item) throw Error();
       return { ...item, relation, relation_bn, score, reason };
     };
-    return { ok: true, center: convert(origin), all_members: match.all_members.map(convert),
-      groups: Object.fromEntries(Object.entries(match.groups).map(([k, items]) => [k, items.map(convert)])),
-      summary: { ...match.summary, took_ms: Date.now() - start } };
+    return present(match.all_members.map(convert), match.summary, start);
   } catch (error) {
     if (!warmOnly) console.warn('[abc-family] lookup failed', error.name, error.status);
     return { ok: false, status: error.status === 403 ? 403 : 503 };
