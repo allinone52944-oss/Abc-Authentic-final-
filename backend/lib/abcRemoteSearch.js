@@ -18,7 +18,7 @@ async function compactRead(config, query, signal) {
   const primary = read();
   let timer;
   try {
-    const slow = new Promise(resolve => {timer=setTimeout(()=>resolve(null),360);});
+    const slow = new Promise(resolve => {timer=setTimeout(()=>resolve(null),query.operation ? 360 : 210);});
     const first = await Promise.race([primary,slow]);
     if (first || signal.aborted || backupActive || jobs.size>1) return await primary;
     backupActive=true;
@@ -73,7 +73,11 @@ async function collect(config, query, job) {
   try {
     // Overlap at most one additional read on slow, single-term requests.
     if (jobs.size <= 2 && !query.guardian && !query.mother && !query.gender &&
-        /^\p{Script=Bengali}{2,7}$/u.test(query.name || '')) timer=setTimeout(continuation,80);
+        /^\p{Script=Bengali}{2,7}$/u.test(query.name || '')) timer=setTimeout(()=>{
+      // Prioritize the first 30 rows. Never speculate on a second range
+      // while a spare read is recovering the first one.
+      if (!backupActive && jobs.size <= 2) continuation();
+    },240);
     const first = await page(0);
     clearTimeout(timer);
     const publish = () => job.publish({state:'partial',results:first.partial,took_ms:Date.now()-start});

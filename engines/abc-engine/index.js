@@ -144,7 +144,7 @@ function brandText(text, config, isHtml, isScript) {
   if (isHtml) {
     value = value.replace(/<title[^>]*>[\s\S]*?<\/title>/i, '<title>ABC Engine</title>')
       .replace(/<head\b[^>]*>/i, (m) => m + '<script src="/js/abc-session-guard.js?v=3"></script><script src="/js/abc-search.js?v=6"></script>' +
-        unlockScriptTag() + '<link rel="stylesheet" href="/css/abc-engine.css?v=13">')
+        unlockScriptTag() + '<link rel="stylesheet" href="/css/abc-engine.css?v=14">')
       .replace(/<body\b[^>]*>/i, '$&<nav class="abc-engine-return" aria-label="সাইট নেভিগেশন">' +
         '<a href="/dashboard.html"><span aria-hidden="true">←</span> ড্যাশবোর্ডে ফিরুন</a><span>নম্বর ও জন্মতারিখ গোপন রাখা হয়েছে</span>' +
         '<button class="abc-unlock-trigger abc-unlock-guide" type="button" data-abc-unlock-guide aria-haspopup="dialog">' +

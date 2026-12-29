@@ -116,6 +116,7 @@ module.exports = async function abcEngineProxy(req, res) {
       const result = await findRemote(config, [user.id, user.sid],
         { shardId, name, guardian, mother, gender }, req.body.progressive === true);
       const status = { ready: 200, partial: 202, preparing: 202, busy: 429, unavailable: 503 }[result.state];
+      if (Number.isFinite(result.took_ms)) res.set('Server-Timing', 'search;dur=' + result.took_ms);
       res.vary('Accept-Encoding');
       if (result.results?.length && req.acceptsEncodings('gzip', 'identity') === 'gzip') {
         const body = await gzip(JSON.stringify(result), {level: 1});

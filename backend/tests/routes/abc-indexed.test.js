@@ -99,3 +99,20 @@ test('stalled compact read is cancelled when the bounded retry wins',async()=>{
   expect(mock).toHaveBeenCalledTimes(2);
   expect(cancelled).toBe(true);
 });
+
+test('a delayed primary and its spare do not also launch a speculative range', async()=>{
+  jest.useFakeTimers();
+  try {
+    const {findRemote}=require('../../lib/abcRemoteSearch');
+    const mock=jest.spyOn(engine,'remoteSearch').mockImplementation((c,q,i,signal)=>
+      new Promise((resolve,reject)=>{
+        signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+        setTimeout(()=>resolve({blocks:1,results:Array.from({length:30},(_,rowIndex)=>({rowIndex})),fallback:[],next:null}),310);
+      }));
+    const pending=findRemote({},['dense'],{...query,name:'পরীক্ষা'});
+    await jest.advanceTimersByTimeAsync(250);
+    expect(mock.mock.calls.map(call=>call[1].operation)).toEqual([undefined,undefined]);
+    await jest.advanceTimersByTimeAsync(60);
+    expect((await pending).results).toHaveLength(30);
+  } finally { jest.useRealTimers(); }
+});
