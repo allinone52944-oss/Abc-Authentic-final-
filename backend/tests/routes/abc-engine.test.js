@@ -83,6 +83,7 @@ test('server exchanges a 120-second HMAC, scopes the cookie and hides the upstre
   expect(endpoint).toBe(host + '/api/auth');
   expect(login.method).toBe('POST');
   expect(JSON.parse(login.body)).toEqual({ sso: exp + '.' + sig });
+  expect(fetch.mock.calls[1][1].dispatcher).toBe(require('../../lib/abcTransport'));
   expect(fetch.mock.calls[1][0].href).toBe(host + '/');
   expect(fetch.mock.calls[1][1].headers.Cookie).toBe('bdv_sess=opaque==');
   expect(res.headers['cache-control']).toContain('no-store');

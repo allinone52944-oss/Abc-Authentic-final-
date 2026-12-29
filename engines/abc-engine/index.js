@@ -143,7 +143,7 @@ function brandText(text, config, isHtml, isScript) {
     '(window.abcSearchFetch||fetch)("./_search",');
   if (isHtml) {
     value = value.replace(/<title[^>]*>[\s\S]*?<\/title>/i, '<title>ABC Engine</title>')
-      .replace(/<head\b[^>]*>/i, (m) => m + '<script src="/js/abc-session-guard.js?v=3"></script><script src="/js/abc-search.js?v=7"></script>' +
+      .replace(/<head\b[^>]*>/i, (m) => m + '<script src="/js/abc-session-guard.js?v=3"></script><script src="/js/abc-search.js?v=8"></script>' +
         unlockScriptTag() + '<link rel="stylesheet" href="/css/abc-engine.css?v=14">')
       .replace(/<body\b[^>]*>/i, '$&<nav class="abc-engine-return" aria-label="সাইট নেভিগেশন">' +
         '<a href="/dashboard.html"><span aria-hidden="true">←</span> ড্যাশবোর্ডে ফিরুন</a><span>নম্বর ও জন্মতারিখ গোপন রাখা হয়েছে</span>' +
@@ -279,6 +279,9 @@ async function proxy(req, res, config, session, target) {
     session = issued.value;
   }
   if (session) headers.Cookie = cookie + '=' + session;
+  // Reuse the authenticated document connection for the first signed search.
+  if (req.method === 'GET' && target.pathname === '/' && target.origin === config.origin)
+    init.dispatcher = require('../../backend/lib/abcTransport');
   const upstream = await fetch(target, init);
   let rotated = sessionCookie(upstream);
   if (auth && req.method === 'GET' && (upstream.ok || upstream.status === 401)) {

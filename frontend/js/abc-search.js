@@ -23,7 +23,7 @@
     }, true);
   }
 
-  function measureResult(start, id, full, headers, parsed) {
+  function measureResult(start, id, full, headers, parsed, serverMs) {
     // Allow React to commit, then give the browser a frame to paint the cards.
     function check() {
       if (id !== generation || document.hidden || performance.now() - start > 60000) return;
@@ -39,6 +39,7 @@
           const wait = Math.round(headers - start);
           const read = Math.round(parsed - start) - wait;
           badge.textContent += ' (হেডার ' + wait + ' + ডেটা ' + read + ' + ভিউ ' + (elapsed - wait - read) + ')';
+          if (Number.isFinite(serverMs)) badge.textContent += ' · সার্ভার ' + Math.round(serverMs) + ' ms';
           badge.style.whiteSpace = 'normal';
         }
         card.parentElement.previousElementSibling?.append(badge);
@@ -66,7 +67,7 @@
       const data = await response.json();
       if (id === generation && submitted != null && data?.results?.length) {
         const full = response.ok && response.status !== 202 && data.results.length === 30;
-        if (full || !firstScheduled) measureResult(submitted, id, full, headers, performance.now());
+        if (full || !firstScheduled) measureResult(submitted, id, full, headers, performance.now(), data.took_ms);
         firstScheduled = true;
         if (full) submitted = null;
       }
