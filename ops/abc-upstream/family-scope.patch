@@ -1,0 +1,10 @@
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -1153,6 +1153,7 @@
+                     <h2 className="text-lg sm:text-2xl font-bold truncate">{familyCenter.name}-এর পরিবার</h2>
+                     {familyData && (
+                       <p className="text-xs text-[var(--muted)] mt-0.5">
++                        {familyData.summary.scope === 'area' && <span className="block">একই ভোটার এলাকার সম্ভাব্য মিল। অন্য এলাকার সদস্য এখানে দেখানো হয় না।</span>}
+                         মোট {toBnDigits(familyData.summary.total_members)} জন (পুরুষ {toBnDigits(familyData.summary.male)} • মহিলা {toBnDigits(familyData.summary.female)})
+                         {familyTime != null && <span className="ml-2">পরিবার লোড {familyTime} ms{familyData.reused === false ? ' · সরাসরি' : familyData.reused ? ' · প্রস্তুত' : ''}{Number.isFinite(familyData.serverMs) && <span> · সার্ভার {familyData.serverMs} ms</span>}</span>}
+                       </p>

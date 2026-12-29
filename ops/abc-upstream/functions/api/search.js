@@ -339,7 +339,7 @@ async function family(bucket,key,q) {
   if (!info) return reply(404,{})
   const [offset,length,,etag,total,first,positions] = info
   const packed = familyPages.areas[q.shardId]
-  if (q.fast && q.family === 'center' && packed?.[0] === etag &&
+  if (!q.localOnly && q.fast && q.family === 'center' && packed?.[0] === etag &&
       Number.isSafeInteger(q.index) && q.index >= 0 && q.index < packed[1]) {
     try {
       const [offset,length] = packed[2][Math.floor(q.index/128)]
@@ -428,7 +428,20 @@ async function family(bucket,key,q) {
     if ((await preview(key,q.shardId,{row,index:q.index})).token !== q.token) return reply(403,{})
     const compact = (r,index) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],true,identity(r)]
     const center = {...ranking.peer(compact(row,q.index)),area_name:row[11]}
-    if (!ranking.isMeaningfulHouse(center.house_key,row[11])) {
+    if (q.localOnly || !ranking.isMeaningfulHouse(center.house_key,row[11])) {
+      // The gateway only displays relationships backed by exact name fields.
+      // A candidate must share a name with the selected row. Use a literal
+      // prefilter only for safe, NFC-stable fragments, never on escaped JSON.
+      const clean = v => String(v || '').normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase()
+      const names = new Set([row[1],row[2],row[4]].map(clean).filter(Boolean))
+      // Compare complete quoted fields. Accept both canonical spellings
+      // of Bengali composite letters and vowel signs, plus repeated spaces.
+      const narrow = q.localOnly && names.size && [...names].every(n=>/^[\u0980-\u09ff a-z0-9]+$/u.test(n))
+      const literal = n => n.normalize('NFD')
+        .replace(/য়/g,'(?:য়|\\u09df)').replace(/ড়/g,'(?:ড়|\\u09dc)').replace(/ঢ়/g,'(?:ঢ়|\\u09dd)')
+        .replace(/\u09c7\u09be/g,'(?:ো|ো)').replace(/\u09c7\u09d7/g,'(?:ৌ|ৌ)').replace(/ /g,'\\s+')
+      const needed = narrow && new RegExp('"\\s*(?:'+[...names].map(literal).join('|')+')\\s*"','iu')
+      const same = r => names.has(clean(r[1])) || names.has(clean(r[2])) || names.has(clean(r[4]))
       // Parse only the indexed runs. Drop duplicate copies before the expensive
       // name normalization, always retaining the exact selected row.
       const candidates = [], source = new Map(), seen = new Set([center.identity])
@@ -436,7 +449,11 @@ async function family(bucket,key,q) {
         for (const [start,end] of intervals) {
           const stop = Math.min(end, p.base + p.lines.length)
           for (let index = Math.max(start,p.base); index < stop; index++) {
+            const line = p.lines[index-p.base]
+            if (narrow && index !== q.index && !line.includes('\\') &&
+                !needed.test(line)) continue
             const r = at(p,index-p.base)
+            if (q.localOnly && index !== q.index && !same(r)) continue
             if (r[10] !== row[10]) continue
             const id = identity(r)
             if (id && index !== q.index && seen.has(id)) continue
@@ -446,7 +463,10 @@ async function family(bucket,key,q) {
           }
         }
       }
+      if (!source.has(q.index)) throw new Error('Missing selected row')
       const match = ranking.computeFamilyInShard(candidates,center)
+      if (q.localOnly) match.summary.area_total = intervals.reduce((n,[lo,hi]) =>
+        n + Math.min(hi,firstPages.areas[q.shardId][3]) - lo,0)
       const members = await Promise.all(match.all_members.map(async m => ({
         ...await preview(key,q.shardId,{index:m.rowIndex,row:source.get(m.rowIndex)}),
         relation:m.relation,relation_bn:m.relation_bn,score:m.score,reason:m.reason
@@ -455,6 +475,18 @@ async function family(bucket,key,q) {
     }
   }
   if (q.warmOnly) return reply(200,{deferred:true})
+  if (q.family === 'members' && Array.isArray(q.ids) && q.ids.length && q.ids.length<=54 &&
+      q.ids.every(i=>Number.isSafeInteger(i) && i>=0 && i<Math.min(8192,firstPages.areas[q.shardId]?.[3]) && locate(i)===cursor)) {
+    const slices=await Promise.all([false,true].filter(more=>q.ids.some(i=>(i>=3072)===more))
+      .map(more=>compactRows(bucket,q.shardId,etag,more)))
+    const members=await Promise.all(q.ids.map(index=>{
+      const p=slices.find(p=>index>=p.base && index<p.base+p.to)
+      const i=index-p.base
+      const row=JSON.parse((i?'["':'')+p.lines[i]+(i+1===p.to?'':']'))
+      return preview(key,q.shardId,{index,row})
+    }))
+    return reply(200,{members})
+  }
   const {lines,base,from,to} = await page(cursor)
   const rowAt = i => JSON.parse((i ? '["' : '') + lines[i] + (i+1 === lines.length ? '' : ']'))
   const peer = async (r,index,local) => [index,r[1],r[2],r[3],r[4],r[5],r[7],String(r[9]||'').split(',')[0],local,await opaque(r)]

@@ -13,12 +13,13 @@ const zip = gzipSync(data)
 const tables = [[0,zip.length,'','',0,data.length,101,3]]
 const directory = { key:'private', areas:{ [id]:[0,1,zip.length,'fixture',1,tables[0],[[1,101]],gzipSync('[[101,0]]').toString('base64')] } }
 directory.areas['111111111111']=directory.areas[id]
+directory.areas['222222222222']=[0,1,zip.length,'fixture',1,[...tables[0].slice(0,6),0,3],[[0,0]],gzipSync('[[0,0],[2,1]]').toString('base64')]
 const source = file('./functions/api/search.js')
   .replace("'../../family.mjs'", JSON.stringify(new URL('../../engines/abc-engine/family.mjs',import.meta.url).href))
   .replace("import fullIndex from './_abcFull.json'", "const fullIndex={version:1,keys:['packed'],areas:{abcdef012345:[0,0,5,'fixture',[123]]}}")
   .replace("import familyPages from './_abcFamily.json'", "const familyPages={key:'packedFamily',areas:{'111111111111':['fixture',3075,Array(25).fill([0,1])]}}")
   .replace("import nextPages from './_abcNext.json'", "const nextPages={key:'more',areas:{'111111111111':[0,1,3,3075,'fixture']}}")
-  .replace("import firstPages from './_abcFirst.json'", "const firstPages={key:'small',areas:{'111111111111':[0,1,3072,3075,'fixture'],abcdef012345:[0,1,3,5,'fixture']}}")
+  .replace("import firstPages from './_abcFirst.json'", "const firstPages={key:'small',areas:{'222222222222':[0,1,3,3,'fixture'],'111111111111':[0,1,3072,3075,'fixture'],abcdef012345:[0,1,3,5,'fixture']}}")
   .replace("import directory from './_abcRanges.json'", 'const directory = '+JSON.stringify(directory))
   .replace("import aliases from './_abcAliases.json'", 'const aliases = '+file('../../backend/lib/abcEngineNameAliases.json'))
 const {onRequest} = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
@@ -218,4 +219,29 @@ test('guardian roles, adjacent households and ambiguous parents cannot create fa
   const confirmed=await family({},members[0].token,new EventEmitter())
   assert.equal(confirmed.groups.spouse.length,1)
   assert.equal(confirmed.summary.total_members,2)
+})
+
+test('direct area lookup authenticates the center and excludes a different locality with identical house text',async t=>{
+  const saved=env.VOTER_BUCKET.get
+  t.after(()=>env.VOTER_BUCKET.get=saved)
+  const shardId='222222222222'
+  const rows=[0,1,2].map(i=>{
+    const r=[...row]
+    r[0]='secret-number'+i
+    r[9]='House 72'
+    r[10]=i===2?'B':'A'
+    r[2]=i?'করিম  আলী':'করিম আলী'
+    r[1]=i?'অন্য':'নমুনা হাসান'
+    return r
+  })
+  const content=gzipSync(JSON.stringify(rows).slice(1,-1))
+  env.VOTER_BUCKET.get=async k=>{assert.equal(k,'small');return new Response(content)}
+  const initial=await (await send({shardId,name:'Hasan',smallPage:true})).json()
+  const {index,token}=initial.results[0]
+  const q={shardId,index,token,fast:true,localOnly:true,family:'center'}
+  assert.equal((await send({...q,token:'invalid'})).status,403)
+  const body=await (await send(q)).json()
+  assert.deepEqual(body.members.map(m=>m.index),[0,1])
+  assert.equal(body.summary.area_total,2)
+  assert.doesNotMatch(JSON.stringify(body),/secret-number|secret-date/)
 })

@@ -92,3 +92,8 @@ and install that file as functions/api/_abcFamily.json. These private
 artifacts contain source data. Never put them under dist or in Git.
 Install the upstream function before rolling out the gateway. Missing
 coverage falls back to the existing authenticated search and ranking paths.
+
+Apply family-scope.patch after render-ui.patch. Deploy Pages before the
+gateway. The gateway requests same-electoral-area matches with localOnly,
+skipping precomputed family pages. Identical house strings outside the area
+are excluded. The panel labels the scope and all relationships are estimates.

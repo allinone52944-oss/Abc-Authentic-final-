@@ -66,7 +66,7 @@ function present(all, summary, start) {
   const male = members.filter(m=>m.gender==='male').length;
   return {ok:true,center,all_members:members,groups,summary:{
     total_members:members.length,male,female:members.length-male,
-    area_total:summary.area_total,took_ms:Date.now()-start
+    scope:'area',area_total:summary.area_total,took_ms:Date.now()-start
   }};
 }
 
@@ -92,8 +92,13 @@ async function family(config, token, res, warmOnly = false) {
     }
     let quick;
     try {
-      const params = { index, token, fast: true, includePeers: !warmOnly, warmOnly };
-      quick = await firstPage(config, { family: 'center', shardId, ...params }, signal);
+      const params = { index, token, localOnly: true, fast: true, includePeers: !warmOnly, warmOnly };
+      try {
+        quick = await firstPage(config, { family: 'center', shardId, ...params }, signal);
+      } catch (error) {
+        if (!error.limited || warmOnly || signal.aborted) throw error;
+        quick = await engine.signedPage(config, {family:'center',shardId,...params},0,signal);
+      }
     } catch (error) {
       if (signal.aborted || error.status !== 503) throw error;
     }
@@ -107,14 +112,15 @@ async function family(config, token, res, warmOnly = false) {
     const { center, area, areaName, blocks, relevant, cursor: initial, peers } =
       quick || await load('center', 0, { index, token, includePeers: true });
     if (center[0] !== index || !Number.isInteger(blocks) || blocks < 1 || blocks > 512) throw Error();
-    const { computeFamilyInShard, peer, isMeaningfulHouse } = await import('../../engines/abc-engine/family.mjs');
+    const { computeFamilyInShard, peer } = await import('../../engines/abc-engine/family.mjs');
     const origin = { ...peer(center), area_name: areaName };
-    const house = isMeaningfulHouse(origin.house_key, areaName) ? origin.house_key.replace(/ /g,'') : '';
+    // A street or house label can recur in unrelated electoral areas.
+    const house = '';
     const voters = [], locations = new Map();
-    const selected = !house && relevant?.includes(initial)
+    const selected = relevant?.includes(initial)
       ? relevant : Array.from({ length: blocks }, (_, i) => i);
     async function scan(cursor) {
-      if (!house && cursor === initial && peers) return peers;
+      if (cursor === initial && peers) return peers;
       try {
         return (await load('peers', cursor, { area, house })).peers;
       } catch (error) {
