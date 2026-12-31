@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="bn">
 <head>
+  <script src="/js/engine-wait.js?v=1"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="manifest" href="/manifest.json">
@@ -1143,7 +1144,7 @@
     btn.disabled = true;
     btn.innerHTML = '<span class="spin"></span> সরকারি রেকর্ডে খোঁজা হচ্ছে…';
     try {
-      const { resp, data: r } = await apiJson(API + '/' + MODE, { method: 'POST', body, timeout: 120000 });
+      const { resp, data: r } = await apiJson(API + '/' + MODE, { method: 'POST', body, timeout: 610000 });
       if (resp.ok && r.ok) {
         showOk(MODE === 'mouza'
           ? 'মৌজা মূল্য রিপোর্ট তৈরি — ৳' + bn(r.charged) + ' চার্জ হয়েছে। রিপোর্টটি ইতিহাসেও সংরক্ষিত আছে।'

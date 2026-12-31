@@ -55,6 +55,14 @@ app.use(cors({
     cb(new Error('CORS_BLOCKED'));
   },
 }));
+// Before body parsers so multipart and JSON reach the original route unchanged.
+app.use(require('./lib/engineWait')({
+  authorize: requireAuth,
+  abcSession(req) {
+    const proof = /(?:^|;\s*)__Secure-abc_engine=([^;]+)/.exec(req.headers.cookie || '')?.[1];
+    return proof && require('./lib/abcEngineSession').readEngineSession({'__Secure-abc_engine':proof}) ? proof : null;
+  }
+}));
 app.post(['/api/bdris-apply/draft-save', '/api/bdris-apply/http-chain'],
   requireAuth, express.json({ limit: '20mb' }));
 // The engine's auth requests have their own small body limit.

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="bn">
 <head>
+  <script src="/js/engine-wait.js?v=1"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="manifest" href="/manifest.json">
@@ -612,7 +613,7 @@
   async function loadProfile() {
     if (!JOB) return false;
     try {
-      const r = await ABC.api(API + '/profile', { method: 'POST', body: { jobId: JOB }, timeout: 180000 });
+      const r = await ABC.api(API + '/profile', { method: 'POST', body: { jobId: JOB }, timeout: 610000 });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) {
         if (d.error === 'JOB_EXPIRED') expireJob();
@@ -661,7 +662,7 @@
     $('resumeCaptchaBtn').disabled = true;
     btn.innerHTML = '<span class="spin"></span> লগইন হচ্ছে… তথ্য সংগ্রহ করা হচ্ছে';
     try {
-      const r = await ABC.api(API + '/captcha', { method: 'POST', body: { sessionId: SESSION, captcha }, timeout: 180000 });
+      const r = await ABC.api(API + '/captcha', { method: 'POST', body: { sessionId: SESSION, captcha }, timeout: 610000 });
       const d = await r.json().catch(() => ({}));
       if (r.ok && d.ok && d.jobId) {
         JOB = d.jobId;
@@ -714,7 +715,7 @@
       if (PHOTO_STATE === 'changed') body.photo = PHOTO_DATA;
       else if (PHOTO_STATE === 'removed') body.photo = null;
       if (kind === 'card' && SIGN_STATE === 'changed') body.signature = SIGN_DATA;
-      const r = await ABC.api(API + '/deliver', { method: 'POST', body, timeout: 180000, retryNetwork: false });
+      const r = await ABC.api(API + '/deliver', { method: 'POST', body, timeout: 610000, retryNetwork: false });
       const ct = (r.headers.get('content-type') || '').toLowerCase();
       if (r.ok && ct.includes('application/pdf')) {
         const blob = await r.blob();

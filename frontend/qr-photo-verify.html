@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="bn">
 <head>
+  <script src="/js/engine-wait.js?v=1"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="manifest" href="/manifest.json">
@@ -321,7 +322,7 @@
     }
 
     try {
-      const r = await ABC.api(API + '/verify', { method: 'POST', body: fd, timeout: 150000, skip503Retry: true });
+      const r = await ABC.api(API + '/verify', { method: 'POST', body: fd, timeout: 610000, skip503Retry: true });
       const d = await r.json().catch(() => ({}));
       if (r.status >= 500 && !d.error) throw new Error('Unconfirmed response');
       currentIdem = null;
