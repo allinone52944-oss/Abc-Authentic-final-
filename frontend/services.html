@@ -133,6 +133,36 @@
   }
   .directory-section > summary span { float: right; color: #f6d186; }
   .directory-section > summary:focus-visible { outline: 3px solid #d4a53f; }
+  @media (max-width:1023px) {
+    #svcView .mobile-category { margin: 10px 0; overflow-anchor: none; }
+    #svcView .category-toggle {
+      width:100%; display:flex; align-items:center; gap:12px; text-align:left;
+      border:1px solid #d7e4dd; border-radius:16px; padding:12px 14px;
+      background:linear-gradient(115deg,#fff,#f4faf6); color:#113e32;
+      box-shadow:0 3px 10px #073e3010; font:inherit; font-size:17px; font-weight:700;
+      cursor:pointer; min-height:68px; line-height:1.4;
+    }
+    #svcView .category-toggle[aria-expanded=true] {
+      background:linear-gradient(115deg,#06392c,#11614b); color:white; border-color:#0a513d;
+    }
+    .category-toggle svg { flex:none; width:40px; height:40px; padding:9px; box-sizing:border-box;
+      border-radius:12px; color:#ffe2a0; background:#0a493a; }
+    .category-toggle[aria-expanded=true] svg { background:#ffffff18; }
+    .category-toggle small { margin-left:auto; background:#fff4d8; color:#704809; border-radius:20px;
+      padding:4px 10px; font-size:13px; white-space:nowrap; }
+    .category-toggle::after { content:''; width:8px; height:8px; flex:none; margin:0 4px 4px 0;
+      border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg); }
+    .category-toggle[aria-expanded=true]::after { transform:rotate(225deg); margin-bottom:0; }
+    .category-toggle:focus-visible { outline:3px solid #cc9d36; outline-offset:2px; }
+    .category-panel { display:grid; grid-template-rows:0fr; opacity:0; }
+    .category-panel > div { min-height:0; overflow:hidden; }
+    .category-panel .svc-grid { padding:10px 2px 4px; }
+    .category-toggle[aria-expanded=true] + .category-panel { grid-template-rows:1fr; opacity:1; }
+    @media (prefers-reduced-motion:no-preference) {
+      .category-panel { transition:grid-template-rows 280ms cubic-bezier(.25,.7,.3,1), opacity 200ms ease; }
+      .category-toggle::after { transition:transform 240ms ease; }
+    }
+  }
 </style>
 <link rel="stylesheet" href="/css/emerald-gold.css?v=20261110-1">
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
@@ -329,18 +359,46 @@ function restoreDirectory(){
   onSearchInput(q);
 }
 
+function categorySymbol(name){
+  const path = /api/i.test(name) ? 'M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16'
+    : /এনআইডি|nid/i.test(name) ? 'M2 5h20v14H2z M14 10h5m-5 4h4M5 15q3-4 6 0M10 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0'
+    : /জন্ম|birth/i.test(name) ? 'M5 2h10l4 4v16H5zM14 2v6h5M9 12h6m-6 4h4'
+    : /অর্ডার|order/i.test(name) ? 'M8 5H4v17h16V5h-4M8 2h8v5H8zM8 14l3 3 5-6'
+    : /পাসপোর্ট|passport/i.test(name) ? 'M4 2h16v20H4z M8 18h8 M17 10a5 5 0 1 1-10 0 5 5 0 1 1 10 0M7 10h10M12 5q-4 5 0 10 4-5 0-10'
+    : 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z';
+  return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+path+'"/></svg>';
+}
+
+function toggleCategory(button){
+  const panel = button.nextElementSibling;
+  const open = button.getAttribute('aria-expanded') !== 'true';
+  button.setAttribute('aria-expanded', String(open));
+  panel.toggleAttribute('inert', !open);
+}
+
 function showDirectory(){
   document.getElementById('catView').style.display = 'none';
   const view = document.getElementById('svcView');
   view.style.display = '';
   const groups = CURRENT_CATEGORY ? [CURRENT_CATEGORY] : GROUPS;
-  view.innerHTML = groups.map(group => {
+  view.innerHTML = groups.map((group, index) => {
     const entries = categoryServices(group, CURRENT_FILTER);
     if (!entries.length) return '';
+    if (mobileDirectory.matches) {
+      const id = 'category-panel-' + index;
+      const open = !!CURRENT_CATEGORY;
+      return '<section class="mobile-category"><button type="button" class="category-toggle" aria-expanded="'+open+
+        '" aria-controls="'+id+'">'+categorySymbol(group.name)+esc(group.name)+'<small>'+bnNum(entries.length)+
+        'টি</small></button><div class="category-panel" id="'+id+'"'+(open?'':' inert')+
+        '><div><div class="svc-grid">'+entries.map(card).join('')+'</div></div></div></section>';
+    }
     return '<details open class="directory-section"><summary>' + esc(group.name) +
       '<span>' + bnNum(entries.length) + 'টি</span></summary><div class="svc-grid">' +
       entries.map(card).join('') + '</div></details>';
   }).join('') || '<p role="status">এখন কোনো সেবা পাওয়া যাচ্ছে না।</p>';
+  view.querySelectorAll('.category-toggle').forEach(button => {
+    button.addEventListener('click', () => toggleCategory(button));
+  });
 }
 
 function onSearchInput(val){

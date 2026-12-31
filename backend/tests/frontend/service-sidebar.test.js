@@ -117,7 +117,7 @@ test('service handoff keeps scroll through live catalog refresh without storing 
 
 test('directory groups automatic and order cards by category', () => {
   const source = read('services.html');
-  const view = { style: {} };
+  const view = { style: {}, querySelectorAll: () => [] };
   const ctx = {
     document: { getElementById: () => view }, CURRENT_FILTER: 'all', CURRENT_CATEGORY: null,
     mobileDirectory: { matches: true }, DIRECTORY_TYPES: {auto: 'Auto', manual: 'Order'},
@@ -130,6 +130,16 @@ test('directory groups automatic and order cards by category', () => {
   vm.runInNewContext(source.slice(source.indexOf('function categoryServices('), source.indexOf('function onSearchInput(')), ctx);
   ctx.showDirectory();
   expect(view.innerHTML).toMatch(/NID.*alpha.*beta.*Passport.*gamma/);
+  expect(view.innerHTML.match(/aria-expanded="false"/g)).toHaveLength(2);
+  expect(view.innerHTML.match(/ inert>/g)).toHaveLength(2);
+  const panel = { toggleAttribute(key, value) { this[key] = value; } };
+  const button = { nextElementSibling: panel, getAttribute(k) { return this[k]; }, setAttribute(k,v) { this[k] = v; } };
+  ctx.toggleCategory(button);
+  expect(panel.inert).toBe(false);
+  ctx.toggleCategory(button);
+  expect(panel.inert).toBe(true);
+  ctx.mobileDirectory.matches = false;
+  ctx.showDirectory();
   expect(view.innerHTML.match(/<details open/g)).toHaveLength(2);
   ctx.CURRENT_FILTER = 'manual';
   ctx.showDirectory();
