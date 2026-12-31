@@ -397,7 +397,7 @@ function chargeGate(engineId, engineKind, mount, deps) {
       }
 
       const { allowed, price, serviceId } = await getEngineServicePrice(db, engineId, userId,
-        engineKind === 'birth' && rel === '/api/sanad');
+        engineId === 'birth-final' && rel === '/api/sanad');
       if (!allowed) {
         return gateError(res, 403, 'SERVICE_ACCESS_DISABLED', 'এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।');
       }

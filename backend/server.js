@@ -260,6 +260,11 @@ const bdrisEngineLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'RATE_LIMITED' },
 });
+// This product offers one paid lookup only, never certificate generation.
+app.use('/api/birth-verify', requireAuth, bdrisEngineLimiter,
+  (req, res, next) => req.method === 'POST' && req.path === '/api/sanad'
+    ? next() : res.sendStatus(404),
+  chargeGate('birth-verify', 'birth', '/api/birth-verify'), require('./lib/bdrisSanad').handle);
 let bdrisEngine = null;
 try {
   // NOTE: require index.js explicitly — the engine's own package.json

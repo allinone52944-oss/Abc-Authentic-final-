@@ -530,6 +530,16 @@ describe('Bdris Sanad api',()=>{
     raw.registrationOfficeAddress='Office Road';
     expect(map().office2).toBe('Office Road');
   });
+  test('birth-verify uses its independent price and never the certificate override',async()=>{
+    const app=express();
+    app.use(express.json(),(req,res,next)=>{req.user={id:'u1'};next();});
+    app.use('/api/birth-verify',chargeGate('birth-verify','birth','/api/birth-verify',{db,serviceCredits}),require('../../lib/bdrisSanad').handle);
+    routeDb({serviceRow:{id:8,price:'7.50',sanad_price:'18.50'}});
+    provider.mockResolvedValueOnce(Response.json({response:record}));
+    const result=await request(app).post('/api/birth-verify/api/sanad').send(input).expect(200);
+    expect(result.body.data.brn).toBe(input.brn);
+    expect(serviceCredits.payForService.mock.calls.flat()).toContainEqual(expect.objectContaining({amount:7.5}));
+  });
   test('API 2 uses its own rate and returns the paid record key',async()=>{
     routeDb({serviceRow:{id:7,price:100,sanad_price:'18.50'}});
     provider.mockResolvedValueOnce(Response.json({response:record}));

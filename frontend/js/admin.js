@@ -3339,6 +3339,7 @@ window.AdmSvc = {
         '<div class="field" style="margin-bottom:6px;"><label>🔌 অটোমেশন ইঞ্জিন বেছে নিন *</label><select id="sv_engine">' +
           '<option value="">-- ইঞ্জিন বেছে নিন --</option>' +
           '<option value="birth-final">জন্মনিবন্ধন সনদ ইঞ্জিন</option>' +
+          '<option value="birth-verify">নিবন্ধন ভেরিফাই কপি</option>' +
           '<option value="death-final">মৃত্যুনিবন্ধন যাচাই ইঞ্জিন (Port 3104)</option>' +
           '<option value="nid-replica">এনআইডি রেপ্লিকা ইঞ্জিন</option>' +
           '<option value="bdris-apply">BDRIS অনলাইন আবেদন ইঞ্জিন (Port 3102)</option>' +
@@ -3421,6 +3422,7 @@ window.AdmSvc = {
         '<div class="field" style="margin-bottom:6px;"><label>🔌 অটোমেশন ইঞ্জিন</label><select id="esv_engine">' +
           '<option value="">-- ইঞ্জিন বেছে নিন --</option>' +
           '<option value="birth-final"' + (s.engine_id === 'birth-final' ? ' selected' : '') + '>জন্মনিবন্ধন সনদ ইঞ্জিন</option>' +
+          '<option value="birth-verify"' + (s.engine_id === 'birth-verify' ? ' selected' : '') + '>নিবন্ধন ভেরিফাই কপি</option>' +
           '<option value="death-final"' + (s.engine_id === 'death-final' ? ' selected' : '') + '>মৃত্যুনিবন্ধন যাচাই ইঞ্জিন (Port 3104)</option>' +
           '<option value="nid-replica"' + (s.engine_id === 'nid-replica' ? ' selected' : '') + '>এনআইডি রেপ্লিকা ইঞ্জিন</option>' +
           '<option value="bdris-apply"' + (s.engine_id === 'bdris-apply' ? ' selected' : '') + '>BDRIS অনলাইন আবেদন ইঞ্জিন (Port 3102)</option>' +
@@ -3447,7 +3449,7 @@ window.AdmSvc = {
         documentCountField('esv_doccount', s.manual_doc_count) +
       '</div>' +
       (s.engine_id === 'birth-final' ? fld('Bdris Sanad API (৳) · খালি রাখলে Bdris Sanad-এর রেট', 'text', 'esv_sanad', s.sanad_price ?? '') : '') +
-      fld(s.engine_id === 'birth-final' ? 'Bdris Sanad ও ম্যানুয়াল (৳) *' : isManual && s.manual_birth_gender ? 'সাধারণ অর্ডার ফি (৳) *' : 'দাম (৳) *', 'number', 'esv_price', s.price) +
+      fld(s.engine_id === 'birth-verify' ? 'নিবন্ধন ভেরিফাই কপির রেট (৳) *' : s.engine_id === 'birth-final' ? 'Bdris Sanad ও ম্যানুয়াল (৳) *' : isManual && s.manual_birth_gender ? 'সাধারণ অর্ডার ফি (৳) *' : 'দাম (৳) *', 'number', 'esv_price', s.price) +
       (isManual && s.manual_birth_gender === 'female' ? birthRateFields(s) : '') +
       '<div class="field"><label>স্ট্যাটাস</label><select id="esv_status">' +
       ['active', 'disabled'].map(x => '<option value="' + x + '"' + (s.status === x ? ' selected' : '') + '>' + (x === 'active' ? '🟢 সক্রিয়' : '🔴 নিষ্ক্রিয়') + '</option>').join('') +

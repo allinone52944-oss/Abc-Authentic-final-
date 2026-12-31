@@ -131,7 +131,7 @@
 </div>
 
 <script src="/js/app.js?v=26"></script>
-<script src="/js/service-navigation.js?v=20261231-retire2"></script>
+<script src="/js/service-navigation.js?v=birth-verify1"></script>
 <script src="/js/sidebar-nav.js?v=sidebar-motion-8" defer></script>
 <script>
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -252,6 +252,7 @@ async function init(){
     else if (s.engine_id === 'passport') { engineUrl = '/api/passport/workspace?mode=mrp'; engineLabel = 'MRP পাসপোর্ট খুলুন →'; }
     else if (s.engine_id === 'epassport') { engineUrl = '/api/passport/workspace?mode=epassport'; engineLabel = 'ই-পাসপোর্ট খুলুন →'; }
     else if (s.engine_id === 'sanad') { engineUrl = '/sanad.html'; engineLabel = '⚡ এখনই সনদ ইঞ্জিন খুলুন →'; }
+    else if (s.engine_id === 'birth-verify') engineLabel = 'নিবন্ধন ভেরিফাই কপি খুলুন →';
     else if (s.engine_id === 'birth-final') engineLabel = '⚡ এখনই সনদ তৈরি করুন →';
     else if (s.engine_id === 'bdris-apply') engineLabel = '⚡ এখনই জন্ম নিবন্ধন আবেদন শুরু করুন →';
     else if (s.engine_id === 'death-final') engineLabel = '⚡ এখনই মৃত্যু সনদ যাচাই করুন →';

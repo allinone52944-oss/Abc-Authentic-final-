@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <script src="/js/engine-wait.js?v=20261231-retire2"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#052e23">
+  <title>নিবন্ধন ভেরিফাই কপি | All In One</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/fonts/hind-siliguri.css?v=1">
+  <link rel="stylesheet" href="/css/premium.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/motion.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/emerald-gold.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/workspace-layout.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/service-workspace.css?v=20261110-1">
+  <link rel="stylesheet" href="/css/sidebar-nav.css?v=sidebar-motion-8">
+  <link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
+  <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
+
+  <link rel="stylesheet" href="/css/birth-verify.css?v=1">
+  <script src="/js/service-navigation.js?v=birth-verify1" defer></script>
+  <script src="/js/sidebar-nav.js?v=sidebar-motion-8" defer></script>
+  <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
+  <script src="/js/service-success.js?v=20261201-1" defer></script>
+</head>
+<body class="has-tabbar flagship-app service-workspace engine-form-page verify-page">
+  <div class="desktop">
+    <aside class="sidebar">
+      <div class="side-logo">
+        <div class="logo-icon" aria-hidden="true">🔷</div>
+        <div><h2>All In One</h2><p>বিশ্বাস ও সেবার ঠিকানা</p></div>
+      </div>
+      <nav aria-label="প্রধান মেনু">
+        <a class="side-link" href="/dashboard.html">ড্যাশবোর্ড</a>
+        <a class="side-link" href="/services.html">সকল সেবা</a>
+        <a class="side-link on" href="/birth-verify.html" aria-current="page">নিবন্ধন ভেরিফাই কপি</a>
+        <a class="side-link" href="/orders.html">অর্ডার</a>
+        <a class="side-link" href="/history.html">ইতিহাস</a>
+        <a class="side-link" href="/wallet.html">ওয়ালেট</a>
+        <a class="side-link" href="/profile.html">প্রোফাইল</a>
+      </nav>
+    </aside>
+
+    <main class="main">
+      <header class="engine-form-header"><h1>নিবন্ধন ভেরিফাই কপি</h1></header>
+      <div data-service-entry-slot><a href="/services.html">← সকল সেবা</a></div>
+      <form id="lookup" class="verify-box">
+        <p>BD-X থেকে পাওয়া তথ্য দিয়ে রিপোর্ট তৈরি হবে। এটি সরকারি সনদ নয়।</p>
+        <fieldset id="identity">
+          <label>জন্ম নিবন্ধন নম্বর<input id="reg" required inputmode="numeric" maxlength="17" pattern="[0-9০-৯]{17}" autocomplete="off"></label>
+          <label>জন্মতারিখ<input type="date" required id="dob"></label>
+          <label><input type="checkbox" required> এই তথ্য ব্যবহারে আমার অনুমতি আছে</label>
+        </fieldset>
+        <div id="challenge" hidden><img id="picture" alt="ক্যাপচা"><label>ক্যাপচা লিখুন<input maxlength="16" id="answer" autocomplete="off"></label></div>
+        <p id="notice" role="status">ফি দেখা হচ্ছে…</p>
+        <button id="get" disabled>তথ্য আনুন</button>
+        <button id="resetLookup" type="button" hidden>নতুন অনুসন্ধান</button>
+        <button id="save" type="button" hidden>প্রিন্ট / PDF সেভ করুন</button>
+      </form>
+      <article id="report" hidden aria-label="নিবন্ধন তথ্য প্রতিবেদন">
+        <header><strong>ALL IN ONE</strong><h2>BIRTH REGISTRATION INFORMATION REPORT</h2>
+        <p>নিবন্ধন ভেরিফাই কপি · BD-X API তথ্য প্রতিবেদন</p></header>
+        <table class="facts"><colgroup><col style="width:23%"><col style="width:52%"><col style="width:25%"></colgroup>
+        <tbody><tr><th>REGISTRATION DATE</th><th>REGISTRATION OFFICE</th><th>ISSUANCE DATE</th></tr>
+        <tr><td data-key="registrationDate"></td><td data-key="office1"></td><td data-key="issuanceDate"></td></tr>
+        <tr><th>DATE OF BIRTH</th><th>BIRTH REGISTRATION NUMBER</th><th>GENDER</th></tr>
+        <tr><td data-key="dob"></td><td data-key="brn"></td><td data-key="sex"></td></tr></tbody></table>
+        <table class="names"><colgroup><col style="width:22%"><col style="width:27%"><col style="width:20%"><col style="width:31%"></colgroup><tbody>
+<tr><th>নিবন্ধিত ব্যক্তির নাম</th><td data-key="nameBn"></td><th>Person Name</th><td data-key="nameEn"></td></tr>
+<tr><th>মাতার নাম</th><td data-key="motherNameBn"></td><th>Mother’s Name</th><td data-key="motherNameEn"></td></tr>
+<tr><th>মাতার জাতীয়তা</th><td data-key="motherNationalityBn"></td><th>Mother’s Nationality</th><td data-key="motherNationalityEn"></td></tr>
+<tr><th>পিতার নাম</th><td data-key="fatherNameBn"></td><th>Father’s Name</th><td data-key="fatherNameEn"></td></tr>
+<tr><th>পিতার জাতীয়তা</th><td data-key="fatherNationalityBn"></td><th>Father’s Nationality</th><td data-key="fatherNationalityEn"></td></tr>
+        </tbody></table>
+        <figure><img width="112" height="112" src="/images/birth-verify-portal.png" alt="BDRIS ওয়েবসাইট"><figcaption>bdris.gov.bd · সাধারণ পোর্টাল লিংক</figcaption></figure>
+        <footer>উৎস: BD-X birth2 · ড্যাশ (—) দিয়ে অনুপস্থিত তথ্য বোঝানো হয়েছে।<br>এটি সরকারি সনদ বা নিবন্ধন যাচাইয়ের সরকারি প্রমাণ নয়।</footer>
+      </article>
+    </main>
+  </div>
+
+  <nav class="m-tabbar" aria-label="মোবাইল মেনু">
+    <a class="m-tab" href="/dashboard.html">হোম</a>
+    <a class="m-tab on" href="/services.html">সেবা</a>
+    <a class="m-tab" href="/orders.html">অর্ডার</a>
+    <a class="m-tab" href="/history.html">ইতিহাস</a>
+    <a class="m-tab" href="/wallet.html">ওয়ালেট</a>
+    <a class="m-tab" href="/profile.html">প্রোফাইল</a>
+  </nav>
+  <script src="/js/app.js?v=27"></script>
+  <script src="/js/birth-verify.js?v=1"></script>
+</body>
+</html>
