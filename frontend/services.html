@@ -126,6 +126,13 @@
     margin-right: 6px;
     display: inline-block;
   }
+  .directory-section { margin: 18px 0; }
+  .directory-section > summary {
+    cursor: pointer; border-radius: 12px; padding: 13px 15px; background: #08392d;
+    color: #fff; font-weight: 700; margin-bottom: 10px; line-height: 1.5;
+  }
+  .directory-section > summary span { float: right; color: #f6d186; }
+  .directory-section > summary:focus-visible { outline: 3px solid #d4a53f; }
 </style>
 <link rel="stylesheet" href="/css/emerald-gold.css?v=20261110-1">
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
@@ -326,25 +333,14 @@ function showDirectory(){
   document.getElementById('catView').style.display = 'none';
   const view = document.getElementById('svcView');
   view.style.display = '';
-  if (CURRENT_FILTER !== 'all' || CURRENT_CATEGORY) {
-    const entries = categoryServices(CURRENT_CATEGORY || { services: ALL_SERVICES }, CURRENT_FILTER);
-    const title = CURRENT_CATEGORY?.name || DIRECTORY_TYPES[CURRENT_FILTER];
-    view.innerHTML = '<h3>' + esc(title) + '</h3>' +
-      (entries.length ? '<div class="svc-grid">' + entries.map(card).join('') + '</div>'
-        : '<p role="status">এখন কোনো সেবা পাওয়া যাচ্ছে না।</p>');
-    return;
-  }
-  if (mobileDirectory.matches && ALL_SERVICES.length) {
-    view.innerHTML = Object.entries(DIRECTORY_TYPES).map(([type, title]) => {
-      const services = categoryServices({ services: ALL_SERVICES }, type);
-      if (!services.length) return '';
-      return '<section class="directory-section"><h3>' + esc(title) + ' (' + bnNum(services.length) +
-        ')</h3><div class="svc-grid">' + services.map(card).join('') + '</div></section>';
-    }).join('');
-    return;
-  }
-  view.innerHTML = '<div class="service-directory-guide" role="status"><p>' +
-    (ALL_SERVICES.length ? 'স্বয়ংক্রিয় সেবা বা অর্ডার সেবা খুলে কাজ বেছে নিন।' : 'এখন কোনো সেবা পাওয়া যাচ্ছে না।') + '</p></div>';
+  const groups = CURRENT_CATEGORY ? [CURRENT_CATEGORY] : GROUPS;
+  view.innerHTML = groups.map(group => {
+    const entries = categoryServices(group, CURRENT_FILTER);
+    if (!entries.length) return '';
+    return '<details open class="directory-section"><summary>' + esc(group.name) +
+      '<span>' + bnNum(entries.length) + 'টি</span></summary><div class="svc-grid">' +
+      entries.map(card).join('') + '</div></details>';
+  }).join('') || '<p role="status">এখন কোনো সেবা পাওয়া যাচ্ছে না।</p>';
 }
 
 function onSearchInput(val){
@@ -381,10 +377,7 @@ function applySearch(q){
   const v = document.getElementById('svcView');
   v.style.display = '';
 
-  let baseList = ALL_SERVICES;
-  if (CURRENT_FILTER === 'auto' || CURRENT_FILTER === 'manual') {
-    baseList = categoryServices(CURRENT_CATEGORY || { services: ALL_SERVICES }, CURRENT_FILTER);
-  }
+  const baseList = categoryServices(CURRENT_CATEGORY || { services: ALL_SERVICES }, CURRENT_FILTER);
 
   const key = searchKey(q);
   const filtered = key ? baseList.filter(s =>

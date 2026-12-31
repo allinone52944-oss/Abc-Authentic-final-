@@ -115,18 +115,26 @@ test('service handoff keeps scroll through live catalog refresh without storing 
   expect(nav.scrollTop).toBe(306);
 });
 
-test('mobile directory renders automatic and order cards on one page', () => {
+test('directory groups automatic and order cards by category', () => {
   const source = read('services.html');
   const view = { style: {} };
   const ctx = {
     document: { getElementById: () => view }, CURRENT_FILTER: 'all', CURRENT_CATEGORY: null,
     mobileDirectory: { matches: true }, DIRECTORY_TYPES: {auto: 'Auto', manual: 'Order'},
-    ALL_SERVICES: [{id: 'alpha'}, {id: 'beta', manual: true}],
+    GROUPS: [
+      {name: 'NID', services: [{id: 'alpha'}, {id: 'beta', manual: true}]},
+      {name: 'Passport', services: [{id: 'gamma'}]},
+    ],
     isOrderService: row => !!row.manual, esc: String, bnNum: String, card: row => row.id,
   };
   vm.runInNewContext(source.slice(source.indexOf('function categoryServices('), source.indexOf('function onSearchInput(')), ctx);
   ctx.showDirectory();
-  expect(view.innerHTML).toMatch(/Auto.*alpha.*Order.*beta/);
+  expect(view.innerHTML).toMatch(/NID.*alpha.*beta.*Passport.*gamma/);
+  expect(view.innerHTML.match(/<details open/g)).toHaveLength(2);
+  ctx.CURRENT_FILTER = 'manual';
+  ctx.showDirectory();
+  expect(view.innerHTML).toMatch(/NID.*beta/);
+  expect(view.innerHTML).not.toMatch(/alpha|Passport|gamma/);
   expect(read('js/sidebar-nav.js')).not.toContain('service-dock');
 });
 
