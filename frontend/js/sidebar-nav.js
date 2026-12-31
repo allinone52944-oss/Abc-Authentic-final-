@@ -88,7 +88,7 @@
 
   function buildModes(root) {
     root.classList.add('service-sidebar-modes');
-    return modes.map(mode => {
+    const panels = modes.map(mode => {
       const details = document.createElement('details');
       details.className = 'service-disclosure service-sidebar-mode';
       details.dataset.mode = mode.key;
@@ -111,9 +111,36 @@
       root.append(details);
       return { ...mode, details, list, count };
     });
+
+    // One same-tab handoff of menu fields only, while the live catalog loads.
+    const key = 'abc.sidebar.transfer.v1';
+    root.addEventListener('click', e => {
+      const a = e.target.closest('a');
+      const nav = root.closest('.sidebar nav');
+      if (!nav?.clientWidth || !a || a.target || a.origin !== location.origin ||
+          e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      try {
+        const fields = 'id type engine_id open serial category_id category_serial category_name_bn category_name name name_bn price manual_birth_group'.split(' ');
+        const rows = panels.catalog.map(row => Object.fromEntries(fields.map(k => [k, row[k]])));
+        sessionStorage.setItem(key, JSON.stringify({ rows, to: a.href, time: Date.now(),
+          top: nav.scrollTop, y: a.getBoundingClientRect().top }));
+      } catch {}
+    });
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key));
+      sessionStorage.removeItem(key);
+      if (saved && saved.to === location.href && Date.now() - saved.time < 15000 &&
+          root.closest('.sidebar nav') && matchMedia('(min-width: 1024px)').matches) {
+        fillModes(panels, saved.rows, saved);
+      }
+    } catch {}
+    return panels;
   }
 
-  function fillModes(panels, services) {
+  function fillModes(panels, services, saved) {
+    const nav = panels[0].details.closest?.('.sidebar nav');
+    const top = saved?.top ?? nav?.scrollTop;
+    panels.catalog = services;
     const query = new URLSearchParams(location.search);
     const selected = query.get('service') || (location.pathname === '/service-detail.html' ? query.get('id') : null);
     const grouped = window.ServiceNavigation.groupPassport(services);
@@ -139,6 +166,13 @@
           !query.has('category') && !query.has('q')) link.setAttribute('aria-current', 'page');
       item.append(link);
       panel.list.append(item);
+    }
+    if (nav?.clientWidth) {
+      nav.scrollTop = top;
+      if (saved) {
+        const active = [...nav.querySelectorAll('a')].find(a => a.href === saved.to);
+        if (active) nav.scrollTop += active.getBoundingClientRect().top - saved.y;
+      }
     }
   }
 
@@ -169,12 +203,13 @@
         status.className = 'service-sidebar-message';
         status.textContent = 'সেবার তালিকা লোড হচ্ছে…';
         status.setAttribute('role', 'status');
-        list.replaceChildren(status);
+        if (!panels.catalog) list.replaceChildren(status);
         return status;
       });
       try {
         const response = await ABC.api('/services');
         if (response.status === 401) {
+          panels.forEach(({list}, i) => list.replaceChildren(statuses[i]));
           for (const status of statuses) {
             const login = document.createElement('a');
             login.textContent = 'আবার লগইন করুন';
@@ -189,6 +224,7 @@
         fillModes(panels, services);
         loaded = true;
       } catch (_) {
+        panels.forEach(({list}, i) => list.replaceChildren(statuses[i]));
         for (const status of statuses) {
           const retry = document.createElement('button');
           retry.type = 'button';

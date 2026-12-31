@@ -143,3 +143,17 @@ body:is(.flagship-app,.flagship-dashboard) .sidebar nav,
   }
   #mobileServiceMenu .service-sidebar-mode > summary { min-height: 72px; }
 }
+
+@media (min-width: 1024px) {
+  html:has(.sidebar) { scrollbar-gutter: stable; }
+  body:is(.flagship-dashboard,.flagship-app) .sidebar nav { scroll-behavior: auto; }
+  body:is(.flagship-dashboard,.flagship-app) :is(.sidebar,.main,.page) { animation: none; }
+  .sidebar { view-transition-name: service-navigation; }
+  ::view-transition-group(service-navigation) { animation: none; }
+  ::view-transition-old(service-navigation) { display: none; }
+  ::view-transition-new(service-navigation) { animation: none; mix-blend-mode: normal; }
+  ::view-transition-group(root) { animation-duration: 140ms; }
+}
+@media (min-width: 1024px) and (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+}
