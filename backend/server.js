@@ -413,36 +413,9 @@ try {
   safeLog('[engines] epassport not mounted:', e.message);
 }
 
-// ---- NID Server Copy (portal login + captcha relay, auth + limit) ---
-// A completely separate engine from nid-replica: the customer logs
-// in with their OWN NID portal (services.nidw.gov.bd/nid-pub) ID +
-// password, solves the portal captcha through a relay, and the
-// engine builds the NID card PDF from the portal profile + photo
-// with the same output logic as the NID card engine. The portal
-// password is never stored. Wallet charged ONLY after the card
-// PDF has been built.
-//   GET  /api/nid-server-copy/price
-//   POST /api/nid-server-copy/start   { username, password }
-//   POST /api/nid-server-copy/captcha { sessionId, captcha } → jobId
-//   POST /api/nid-server-copy/deliver { jobId, kind } → PDF (charged)
-const nidServerCopyLimiter = rateLimit({
-  validate: { xForwardedForHeader: false },
-  windowMs: 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'RATE_LIMITED' },
-});
-try {
-  const nidServerCopyEngine = require('../engines/nid-server-copy/index.js');
-  nidServerCopyEngine.init({});
-  const nidServerCopyRoutes = require('./routes/nid-server-copy');
-  app.use('/api/nid-server-copy', requireAuth, nidServerCopyLimiter, nidServerCopyRoutes);
-  safeLog('[engines] mounted nid-server-copy at /api/nid-server-copy');
-} catch (e) {
-  engineMountFailed = true;
-  safeLog('[engines] nid-server-copy not mounted:', e.message);
-}
+// Old portal-login URLs cannot start new sessions or charges.
+app.use('/api/nid-server-copy', (_req, res) =>
+  res.status(410).json({ error: 'SERVICE_RETIRED' }));
 
 // ---- Auto NID Server Copy (BD-X, separate from portal login) ----
 const autoNidLookupLimiter = rateLimit({

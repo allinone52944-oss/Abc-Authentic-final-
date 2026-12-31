@@ -9,6 +9,8 @@ class SwitchTests(unittest.TestCase):
         self.data = dict(ok=True, db='up', engines=dict.fromkeys(r.REQUIRED, 'ready'))
 
     def test_retired_engines_not_required(self):
+        self.assertNotIn('nid-server-copy', r.REQUIRED)
+        self.assertIn('nid-server-report', r.REQUIRED)
         self.assertFalse(any(name.startswith('land-') for name in r.REQUIRED))
 
     def test_reject_partial_start(self):

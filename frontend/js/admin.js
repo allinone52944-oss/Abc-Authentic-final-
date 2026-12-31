@@ -3346,7 +3346,6 @@ window.AdmSvc = {
           '<option value="passport">পাসপোর্ট ইঞ্জিন</option>' +
           '<option value="epassport">ই-পাসপোর্ট ইঞ্জিন</option>' +
           '<option value="sanad">সনদ ও সার্টিফিকেট ইঞ্জিন</option>' +
-          '<option value="nid-server-copy">এনআইডি সার্ভার কপি ইঞ্জিন (Portal Login)</option>' +
           '<option value="nid-auto-server-copy">অটো NID সার্ভার কপি (SV Backup)</option>' +
           '<option value="abc-engine">ABC Engine</option>' +
           '<option value="auto-tin">অটো TIN যাচাই</option>' +
@@ -3429,7 +3428,6 @@ window.AdmSvc = {
           '<option value="passport"' + (s.engine_id === 'passport' ? ' selected' : '') + '>পাসপোর্ট ইঞ্জিন</option>' +
           '<option value="epassport"' + (s.engine_id === 'epassport' ? ' selected' : '') + '>ই-পাসপোর্ট ইঞ্জিন</option>' +
           '<option value="sanad"' + (s.engine_id === 'sanad' ? ' selected' : '') + '>সনদ ও সার্টিফিকেট ইঞ্জিন</option>' +
-          '<option value="nid-server-copy"' + (s.engine_id === 'nid-server-copy' ? ' selected' : '') + '>এনআইডি সার্ভার কপি ইঞ্জিন (Portal Login)</option>' +
           '<option value="nid-auto-server-copy"' + (s.engine_id === 'nid-auto-server-copy' ? ' selected' : '') + '>অটো NID সার্ভার কপি (SV Backup)</option>' +
           '<option value="abc-engine"' + (s.engine_id === 'abc-engine' ? ' selected' : '') + '>ABC Engine</option>' +
           '<option value="auto-tin"' + (s.engine_id === 'auto-tin' ? ' selected' : '') + '>অটো TIN যাচাই</option>' +

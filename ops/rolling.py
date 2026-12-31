@@ -15,7 +15,7 @@ SLOTS = {
     'green': ('abc-authentic-green.service', 3003, 3290, 3291, 3202),
 }
 REQUIRED = set('abc-engine bdris-apply birth-final death-final '
-               'nid-replica nid-server-copy nid-server-report '
+               'nid-replica nid-server-report '
                'nid-smart-card qr-photo-verify'.split())
 
 

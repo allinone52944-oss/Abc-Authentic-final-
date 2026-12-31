@@ -131,7 +131,7 @@
 </div>
 
 <script src="/js/app.js?v=26"></script>
-<script src="/js/service-navigation.js?v=20261231-retire1"></script>
+<script src="/js/service-navigation.js?v=20261231-retire2"></script>
 <script src="/js/sidebar-nav.js?v=20261226-abc-1" defer></script>
 <script>
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -257,7 +257,6 @@ async function init(){
     else if (s.engine_id === 'death-final') engineLabel = '⚡ এখনই মৃত্যু সনদ যাচাই করুন →';
     else if (s.engine_id === 'nid-replica') engineLabel = '⚡ এখনই NID তৈরি করুন →';
     else if (s.engine_id === 'qr-photo-verify') engineLabel = '⚡ এখনই QR + ছবি যাচাই করুন →';
-    else if (s.engine_id === 'nid-server-copy') engineLabel = '⚡ এখনই NID সার্ভার কপি নিন →';
     else if (s.engine_id === 'nid-auto-server-copy') engineLabel = 'তিনটি সার্ভার কপি থেকে বেছে নিন →';
     else if (s.engine_id === 'auto-tin') engineLabel = 'TIN যাচাই করুন →';
     else if (s.engine_id === 'nid-server-report') { engineUrl = '/nid-server-report.html'; engineLabel = '⚡ এখনই সাইন টু সার্ভার কপি নিন →'; }

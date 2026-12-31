@@ -3,7 +3,7 @@ const http = require('node:http');
 const { randomBytes, createHash } = require('node:crypto');
 const { pipeline } = require('node:stream');
 
-const engine = /^\/api\/(?:bdris-engine|death-engine|nid-engine|qr-verify|passport|epassport|nid-server-copy|nid-auto-server-copy|auto-tin|nid-server-report|nid-smart-card|bdris-apply|bdris-original-dl)(?:\/|$)/;
+const engine = /^\/api\/(?:bdris-engine|death-engine|nid-engine|qr-verify|passport|epassport|nid-auto-server-copy|auto-tin|nid-server-report|nid-smart-card|bdris-apply|bdris-original-dl)(?:\/|$)/;
 const hop = new Set(['connection','upgrade','proxy-connection','keep-alive','transfer-encoding',
   'expect','te','trailer','proxy-authorization','proxy-authenticate','x-engine-wait','x-engine-ticket']);
 function clean(headers) {

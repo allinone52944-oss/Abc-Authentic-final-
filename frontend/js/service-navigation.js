@@ -16,7 +16,6 @@
     'epassport': passportRoutes.workspace + '?mode=epassport',
     'nid-replica': '/nid-replica.html',
     'nid-auto-server-copy': '/nid-auto-server-copy.html',
-    'nid-server-copy': '/nid-server-copy.html',
     'nid-server-report': '/nid-server-report.html',
     'nid-smart-card': '/nid-smart-card.html',
     'passport': passportRoutes.workspace + '?mode=mrp',
