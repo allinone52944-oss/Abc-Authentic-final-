@@ -81,7 +81,6 @@ body:is(.flagship-app,.flagship-dashboard) .sidebar .side-link.side-sub .ico { d
 .service-sidebar-message { padding: 8px; font-size: 13px; }
 .service-sidebar-message a { color: inherit; }
 .service-sidebar-modes :is(summary,a,button):focus-visible { outline: 2px solid #f6d186; outline-offset: -2px; }
-#mobileServiceMenu .service-sidebar-modes { padding: 9px; background: #08392d; border-radius: 14px; }
 @media (prefers-reduced-motion: reduce) {
   .service-sidebar-mode > summary, .service-sidebar-mode > summary::after { transition: none; }
 }
@@ -123,115 +122,31 @@ body:is(.flagship-app,.flagship-dashboard) .side-user-card { flex: 0 0 auto; mar
 }
 
 /* Keep disclosure height changes inside the menu scrollport. */
-body:is(.flagship-app,.flagship-dashboard) .sidebar nav,
-#mobileServiceMenu .service-sidebar-modes {
+body:is(.flagship-app,.flagship-dashboard) .sidebar nav {
   scrollbar-gutter: stable;
   overflow-anchor: none;
   overflow-x: hidden;
   contain: layout paint;
 }
-@media (max-width: 1023px) {
-  #mobileServiceMenu .service-sidebar-modes {
-    block-size: clamp(190px, 30svh, 270px);
-    box-sizing: border-box;
-    overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-color: #679e89 transparent;
-    grid-template-columns: minmax(0, 1fr);
-    grid-auto-rows: max-content;
-    align-content: start;
-  }
-  #mobileServiceMenu .service-sidebar-mode > summary { min-height: 72px; }
-}
+
 
 @media (min-width: 1024px) {
   html:has(.sidebar) { scrollbar-gutter: stable; }
   body:is(.flagship-dashboard,.flagship-app) .sidebar nav { scroll-behavior: auto; }
   body:is(.flagship-dashboard,.flagship-app) :is(.sidebar,.main,.page) { animation: none; }
-  .sidebar { view-transition-name: service-navigation; }
-  ::view-transition-group(service-navigation) { animation: none; }
-  ::view-transition-old(service-navigation) { display: none; }
-  ::view-transition-new(service-navigation) { animation: none; mix-blend-mode: normal; }
-  ::view-transition-group(root) { animation-duration: 140ms; }
 }
-@media (min-width: 1024px) and (prefers-reduced-motion: no-preference) {
-  @view-transition { navigation: auto; }
+/* A local fade does not depend on cross-document transition opt-in. */
+body:is(.flagship-dashboard,.flagship-app) :is(.page,.m-content,#content,.m-tabbar,.main) {
+  animation: none;
 }
-
-.service-dock[hidden] { display: none !important; }
+@keyframes service-content-in { from { opacity: .88; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  body:is(.flagship-dashboard,.flagship-app) .desktop > .main {
+    animation: service-content-in 140ms ease-out;
+  }
+}
 @media (max-width: 1023px) {
-  body:is(.flagship-app,.flagship-dashboard) :is(.main,.page,.m-content,#content,.m-tabbar) {
-    animation: none !important;
-  }
-  body.has-service-dock {
-    --menu-list: clamp(100px, 16svh, 170px);
-    --menu-bottom: calc(80px + env(safe-area-inset-bottom));
-    --menu-height: calc(var(--menu-list) + 54px);
-    overflow: hidden;
-    padding-bottom: 0 !important;
-  }
-  body.has-service-dock > .desktop {
-    box-sizing: border-box;
-    height: calc(100vh - var(--menu-bottom) - var(--menu-height) - 6px);
-    height: calc(100dvh - var(--menu-bottom) - var(--menu-height) - 6px);
-    min-height: 0 !important;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-    scroll-padding-block: 12px;
-  }
-  body.has-service-dock > .desktop > .main { padding-bottom: 20px; }
-  .service-dock {
-    position: fixed;
-    box-sizing: border-box;
-    height: var(--menu-height);
-    inset: auto 8px var(--menu-bottom) 8px;
-    z-index: 199;
-    padding: 6px;
-    border: 1px solid #508270;
-    border-radius: 18px;
-    background: #08392d;
-    box-shadow: 0 -6px 24px #03251c26;
-    view-transition-name: service-dock;
-  }
-  #mobileServiceMenu.service-dock .service-sidebar-modes {
-    margin: 0;
-    block-size: var(--menu-list);
-    overscroll-behavior: contain;
-  }
-  .service-dock > button {
-    display: block;
-    margin-left: auto;
-    padding: 6px 14px;
-    height: 40px;
-    box-sizing: border-box;
-    border: 0;
-    border-radius: 12px;
-    background: #ffffff16;
-    color: #fff;
-    font: inherit;
-    font-size: 14px;
-  }
-  .m-tabbar { view-transition-name: bottom-tabs; }
-  ::view-transition-group(service-dock), ::view-transition-group(bottom-tabs),
-  ::view-transition-new(service-dock), ::view-transition-new(bottom-tabs) { animation: none; }
-  ::view-transition-old(service-dock), ::view-transition-old(bottom-tabs) { display: none; }
-  ::view-transition-group(root) { animation-duration: 140ms; }
-}
-@media (max-width: 1023px) and (prefers-reduced-motion: no-preference) {
-  @view-transition { navigation: auto; }
-}
-
-@media (max-width: 1023px) {
-  body.has-service-dock :is(#abc-install-banner, #waFab),
-  body.page-services:has(#mobileServiceMenu .service-sidebar-modes) #abc-install-banner {
-    display: none !important;
-  }
-  .service-dock > a {
-    float: left;
-    padding: 6px 12px;
-    color: #f6d186;
-    font-size: 15px;
-    font-weight: 700;
-  }
-  .service-dock > .service-sidebar-modes { clear: both; }
+  .page-services .directory-section { margin-block: 20px; }
+  .page-services .directory-section h3 { margin-bottom: 10px; }
+  .page-services #svcView { padding-bottom: 100px; }
 }

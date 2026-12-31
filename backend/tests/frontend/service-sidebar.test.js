@@ -88,13 +88,13 @@ test('collapsing one category survives navigation independently of its siblings'
   expect(visit().every(item => item.open)).toBe(true);
 });
 
-test.each([false, true])('service handoff keeps scroll and excludes extra fields (mobile %s)', mobile => {
+test('service handoff keeps scroll through live catalog refresh without storing extra fields', () => {
   const nav = { clientWidth: 230, scrollTop: 306, querySelectorAll: () => [] };
   const create = tag => ({ ...element(tag), closest: () => nav });
   const location = { origin: 'https://example.org', pathname: '/', search: '' };
   const storage = new Map();
   const context = {
-    URLSearchParams, location, window: {}, matchMedia: () => ({ matches: mobile }),
+    URLSearchParams, location, window: {}, matchMedia: () => ({ matches: true }),
     sessionStorage: { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k) },
     document: { readyState: 'loading', addEventListener() {}, createElement: create },
   };
@@ -104,48 +104,35 @@ test.each([false, true])('service handoff keeps scroll and excludes extra fields
   const rows = [{ id: 'demo', name: 'Example', extra: 'not-for-storage' }];
   menu.fillModes(menu.buildModes(root), rows);
   const link = { origin: location.origin, href: location.origin + '/service-detail.html?id=demo', getBoundingClientRect: () => ({ top: 81 }) };
-  if (mobile) Object.assign(root, { clientWidth: 350, scrollTop: 306 });
   root.click({ target: { closest: () => link } });
   expect([...storage.values()][0]).not.toContain('not-for-storage');
   location.href = link.href;
   nav.scrollTop = 0;
   const panels = menu.buildModes(create('div'));
-  const port = mobile ? { clientWidth: 350, scrollTop: 0, closest: () => true } : nav;
-  if (mobile) panels[0].details.parentElement = port;
-  expect(mobile ? panels.mobileTop : nav.scrollTop).toBe(306);
+  expect(nav.scrollTop).toBe(306);
   expect(storage.size).toBe(0);
   menu.fillModes(panels, rows);
-  expect(port.scrollTop).toBe(306);
+  expect(nav.scrollTop).toBe(306);
 });
 
-test('mobile menu yields to form focus and restores the same scroll offset', () => {
-  const tab = { ...element('a'), textContent: 'সেবা' };
-  const body = { ...element('body'), classList: { toggle() {} } };
-  const work = { scrollTop: 0 };
-  const slot = { after() {} };
-  const doc = {
-    body, querySelector: () => work, readyState: 'loading', querySelectorAll: () => [tab],
-    createComment: () => slot, createElement: tag => ({ ...element(tag), contains: () => false }),
-    addEventListener(type, fn) { this[type] = fn; },
+test('mobile directory renders automatic and order cards on one page', () => {
+  const source = read('services.html');
+  const view = { style: {} };
+  const ctx = {
+    document: { getElementById: () => view }, CURRENT_FILTER: 'all', CURRENT_CATEGORY: null,
+    mobileDirectory: { matches: true }, DIRECTORY_TYPES: {auto: 'Auto', manual: 'Order'},
+    ALL_SERVICES: [{id: 'alpha'}, {id: 'beta', manual: true}],
+    isOrderService: row => !!row.manual, esc: String, bnNum: String, card: row => row.id,
   };
-  const ctx = { document: doc, window: { scrollY: 91, scrollTo({ top }) { this.scrollY = top; } }, matchMedia: () => ({ matches: true, addEventListener() {} }) };
-  vm.runInNewContext(read('js/sidebar-nav.js').replace('  function mobileMenu(', '  window.testMenu = mobileMenu; function mobileMenu('), ctx);
-  const root = { before() {}, scrollTop: 0 };
-  ctx.window.testMenu(root, { catalog: [] }, () => {});
-  const dock = body.children[0];
-  const tap = () => tab.click({ preventDefault() {}, stopImmediatePropagation() {} });
-  tap();
-  expect(dock.hidden).toBe(false);
-  expect(dock.children[0].href).toBe('/services.html');
-  expect(work.scrollTop).toBe(91);
-  expect(ctx.window.scrollY).toBe(0);
-  work.scrollTop = 137;
-  root.scrollTop = 145;
-  doc.focusin({ target: { matches: () => true } });
-  expect(dock.hidden).toBe(true);
-  expect(ctx.window.scrollY).toBe(137);
-  expect(tab.attributes['aria-expanded']).toBe('false');
-  root.scrollTop = 0;
-  tap();
-  expect(root.scrollTop).toBe(145);
+  vm.runInNewContext(source.slice(source.indexOf('function categoryServices('), source.indexOf('function onSearchInput(')), ctx);
+  ctx.showDirectory();
+  expect(view.innerHTML).toMatch(/Auto.*alpha.*Order.*beta/);
+  expect(read('js/sidebar-nav.js')).not.toContain('service-dock');
+});
+
+test('service pages avoid rejected cross-document transitions and link to the full directory', () => {
+  expect(read('css/sidebar-nav.css')).not.toMatch(/@view-transition/);
+  for (const page of ['auto-tin.html','nid-auto-server-copy.html','dashboard.html','service-detail.html']) {
+    expect(read(page)).toMatch(/class="m-tab(?: on)?"[^>]*\/services\.html['"]/);
+  }
 });
