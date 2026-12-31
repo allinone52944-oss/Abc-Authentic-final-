@@ -143,22 +143,47 @@ async function lookupBdxTin({ tin, apiKey }, fetchImpl = globalThis.fetch) {
     return unavailable('UPSTREAM_TIN_MISMATCH', diagnostic);
   }
   const pdf = embeddedPdf(data) || embeddedPdf(container) || embeddedPdf(payload);
-  if (pdf) {
-    if (!await validPdf(pdf)) return invalid();
-    return { pdf, charged, verifiedTin: TIN_PATTERN.test(returnedTin) ? returnedTin : undefined };
+  if (pdf && !await validPdf(pdf)) return invalid();
+  if (!returnedTin && !name) {
+    return pdf ? { pdf, charged } : invalid();
   }
-  if (!returnedTin && !name) return invalid();
-  if (!TIN_PATTERN.test(returnedTin)) return unavailable('UPSTREAM_MISSING_OR_INVALID_TIN', diagnostic);
-  if (!name) return unavailable('UPSTREAM_MISSING_NAME', diagnostic);
+  if (!TIN_PATTERN.test(returnedTin)) {
+    return pdf
+      ? { pdf, charged, verifiedTin: undefined }
+      : unavailable('UPSTREAM_MISSING_OR_INVALID_TIN', diagnostic);
+  }
+  if (!name) {
+    return pdf
+      ? { pdf, charged, verifiedTin: returnedTin }
+      : unavailable('UPSTREAM_MISSING_NAME', diagnostic);
+  }
+  // Prefer the record over the provider's own PDF: the provider layout
+  // is dense (11-12pt line spacing, oversized QR, off-centre watermark),
+  // while our generator reproduces the sample certificate layout. The
+  // provider PDF stays as a fallback if generation ever fails.
+  const aliases = {
+    fatherName: ['fatherName', 'father_name', 'father'],
+    motherName: ['motherName', 'mother_name', 'mother'],
+    presentAddress: ['presentAddress', 'present_address', 'currentAddress', 'current_address', 'address'],
+    permanentAddress: ['permanentAddress', 'permanent_address'],
+    previousTIN: ['previousTIN', 'previous_tin', 'previousTin'],
+    taxZone: ['taxZone', 'tax_zone', 'zone'],
+    taxCircle: ['taxCircle', 'tax_circle', 'circle'],
+    status: ['status', 'taxpayerStatus', 'type'],
+    date: ['date', 'issueDate', 'issue_date', 'registrationDate', 'registration_date'],
+  };
   const record = { tin: returnedTin, name };
-  for (const field of fields) record[field] = clean(data[field], field.endsWith('Address') ? 600 : 180);
+  for (const field of fields) {
+    const value = aliases[field].map(key => clean(data[key], field.endsWith('Address') ? 600 : 180)).find(Boolean);
+    record[field] = value || '';
+  }
   // The certificate QR carries the date of birth (sample QR line 2).
   // The provider may name it dob / dateOfBirth / birthDate; pick it up
   // when present so the QR matches the sample, otherwise omit the line.
   const dob = clean(data?.dob) || clean(data?.dateOfBirth) || clean(data?.birthDate) ||
     clean(data?.date_of_birth);
   if (dob) record.dateOfBirth = dob;
-  return { record, charged };
+  return pdf ? { record, pdf, charged } : { record, charged };
 }
 
 module.exports = { lookupBdxTin, normalizeTinIdentifier };
