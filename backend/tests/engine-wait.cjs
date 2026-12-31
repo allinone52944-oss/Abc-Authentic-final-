@@ -12,7 +12,7 @@ test('long engine request preserves multipart bytes, credentials, error status a
   let calls = 0, tickets = 0;
   app.use(wait({interval:slow ? 40000 : 50, authorize:(req,res,next)=>next(), abcSession:()=>null}));
   app.use(express.raw({type:()=>true}));
-  app.post('/api/land/test', (req,res) => {
+  app.post('/api/passport/test', (req,res) => {
     calls++;
     assert.equal(req.headers.authorization, 'Bearer test');
     assert.equal(req.headers['x-engine-wait'], undefined);
@@ -35,7 +35,7 @@ test('long engine request preserves multipart bytes, credentials, error status a
   }};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../frontend/js/engine-wait.js'),'utf8'),
     {window,location:{origin,href:origin+'/'},Request,Response,Headers,URL});
-  const r = await window.fetch('/api/land/test',{method:'POST',headers:{Authorization:'Bearer test',
+  const r = await window.fetch('/api/passport/test',{method:'POST',headers:{Authorization:'Bearer test',
     'Content-Type':'multipart/form-data; boundary=test'},body:'payload'});
   assert.equal(r.status,422);
   assert.equal(r.headers.get('x-test'),'ok');

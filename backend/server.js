@@ -356,53 +356,9 @@ try {
   safeLog('[engines] qr-photo-verify not mounted:', e.message);
 }
 
-// ---- Land services (DLRMS public channel, auth + limit) -------------
-// engines/land-core/client.js reads the official land record
-// through the portal's guest channel — no subprocess, no login.
-// Wallet is charged ONLY when a record is found.
-//   GET  /api/land/geo/* · GET /api/land/price?mode=
-//   POST /api/land/search · /api/land/scan · /api/land/verify
-const landLimiter = rateLimit({
-  validate: { xForwardedForHeader: false },
-  windowMs: 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'RATE_LIMITED' },
-});
-try {
-  const landRoutes = require('./routes/land');
-  app.use('/api/land', requireAuth, landLimiter, landRoutes);
-  safeLog('[engines] mounted land services at /api/land');
-} catch (e) {
-  engineMountFailed = true;
-  safeLog('[engines] land services not mounted:', e.message);
-}
-
-// ---- Land khatian search (SPEC Phase 1: login-free search +
-// summary only; engines/land-khatian/adapter.js over the
-// DLRMS public channel). Cascade comes from the EXISTING
-// /api/land/geo/* endpoints — no geo routes duplicated here.
-// Wallet charged ONLY when >= 1 record is found; summary
-// PDF lands on the order → History, like /api/land.
-//   GET  /api/land-khatian/price
-//   POST /api/land-khatian/search
-const landKhatianLimiter = rateLimit({
-  validate: { xForwardedForHeader: false },
-  windowMs: 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'RATE_LIMITED' },
-});
-try {
-  const landKhatianRoutes = require('./routes/land-khatian');
-  app.use('/api/land-khatian', requireAuth, landKhatianLimiter, landKhatianRoutes);
-  safeLog('[engines] mounted land-khatian at /api/land-khatian');
-} catch (e) {
-  engineMountFailed = true;
-  safeLog('[engines] land-khatian not mounted:', e.message);
-}
+// Retired services never reach billing or external providers.
+app.use(['/api/land', '/api/land-khatian', '/api/land-mouza-map'], (_req, res) =>
+  res.status(410).json({ error: 'SERVICE_RETIRED' }));
 
 // ---- Passport engine (integrated service, 2026-11-13) -------------
 // The page was a standalone offline tool (CSP connect-src 'none',
@@ -455,29 +411,6 @@ try {
 } catch (e) {
   engineMountFailed = true;
   safeLog('[engines] epassport not mounted:', e.message);
-}
-
-// ---- Mouza map (SEPARATE engine from land-khatian, 2026-11-04:
-// own page, own services row, own fee; preview images served
-// only against the completed order that the search created).
-//   GET  /api/land-mouza-map/price
-//   POST /api/land-mouza-map/search
-//   GET  /api/land-mouza-map/preview/:id?order_id=
-const landMouzaMapLimiter = rateLimit({
-  validate: { xForwardedForHeader: false },
-  windowMs: 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'RATE_LIMITED' },
-});
-try {
-  const landMouzaMapRoutes = require('./routes/land-mouza-map');
-  app.use('/api/land-mouza-map', requireAuth, landMouzaMapLimiter, landMouzaMapRoutes);
-  safeLog('[engines] mounted land-mouza-map at /api/land-mouza-map');
-} catch (e) {
-  engineMountFailed = true;
-  safeLog('[engines] land-mouza-map not mounted:', e.message);
 }
 
 // ---- NID Server Copy (portal login + captcha relay, auth + limit) ---

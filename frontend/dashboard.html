@@ -1043,7 +1043,7 @@
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/dashboard-polish.css?v=20261110-1">
 <link rel="stylesheet" href="/css/dashboard-v2.css?v=20261130-2">
-<script defer src="/js/service-navigation.js?v=20261226-abc-2"></script>
+<script defer src="/js/service-navigation.js?v=20261231-retire1"></script>
 <link rel="stylesheet" href="/css/sidebar-nav.css?v=20261129-1">
 <script src="/js/sidebar-nav.js?v=20261226-abc-1" defer></script>
 </head>
@@ -1909,14 +1909,13 @@ const ENGINE_CARDS = [
   { engineId: 'nid-smart-card', href: '/nid-smart-card.html', icon: '💳', iconStyle: 'background:linear-gradient(135deg, #ede9fe, #ddd6fe);color:#5b21b6;', tag: 'PDF থেকে', tagM: 'কার্ড', tagStyle: 'background:#ede9fe;color:#5b21b6;', title: 'সাইন টু স্মার্ট কার্ড পিডিএফ', titleM: 'স্মার্ট কার্ড', desc: 'NID ফর্ম PDF থেকে নতুন স্মার্ট কার্ড — সামনে+পেছনে এক পাতা, MRZ + বারকোড', btn: 'কার্ড নিন →', btnM: 'কার্ড →', chargeId: 'engChargeNidSmart' },
   { engineId: 'death-final', href: '/death-final.html', icon: '🕊️', iconStyle: 'background:linear-gradient(135deg, #fff7ed, #ffedd5);color:#c2410c;', tag: 'যাচাই ও কপি', tagM: 'যাচাই', tagStyle: 'background:#ffedd5;color:#9a3412;', title: 'মৃত্যু সনদ যাচাই', titleM: 'মৃত্যু সনদ', desc: 'অনলাইন মৃত্যু নিবন্ধন নম্বর দিয়ে যাচাই ও অফিসিয়াল সনদ ডাউনলোড', btn: 'যাচাই করুন →', btnM: 'কপি →', chargeId: 'engChargeDeath' },
   { engineId: 'qr-photo-verify', href: '/qr-photo-verify.html', icon: '🔍', iconStyle: 'background:linear-gradient(135deg, #ecfdf5, #d1fae5);color:#047857;', tag: 'মুখ যাচাই', tagM: 'যাচাই', tagStyle: 'background:#d1fae5;color:#065f46;', title: 'QR + ছবি যাচাই', desc: 'NID-এর QR কোড ও ব্যক্তির ছবি মিলিয়ে তাৎক্ষণিক পরিচয় যাচাই', btn: 'যাচাই করুন →', btnM: 'যাচাই →', chargeId: 'engChargeQr' },
-  { engineId: 'land-khatian', href: '/land-khatian.html', icon: '🌾', iconStyle: 'background:linear-gradient(135deg, #f0fdf4, #dcfce7);color:#14532d;', tag: 'ভূমি রেকর্ড', tagM: 'ভূমি', tagStyle: 'background:#dcfce7;color:#14532d;', title: 'ভূমি সেবা (খতিয়ান)', desc: 'খতিয়ান খোঁজ, নামে সম্পত্তি সন্ধান ও জমি যাচাই রিপোর্ট — সরকারি রেকর্ড থেকে সরাসরি', btn: 'সেবা নিন →', chargeId: 'engChargeLand' },
 ];
 function engineCardHtml(c, service, mobile) {
   const open = service.open === true;
   const tag = open ? (mobile ? c.tagM || c.tag : c.tag) : 'সাময়িক বন্ধ';
   const title = mobile ? (c.titleM || c.title) : c.title;
   const btn = open ? (mobile ? c.btnM || c.btn : c.btn) : 'বিস্তারিত →';
-  const charge = (mobile ? '' : 'চার্জ: ') + '৳' + bnNum(service.price) + (c.engineId === 'land-khatian' && Number(service.price) > 0 ? ' থেকে' : '');
+  const charge = (mobile ? '' : 'চার্জ: ') + '৳' + bnNum(service.price);
   const chargeId = mobile ? 'm' + c.chargeId[0].toUpperCase() + c.chargeId.slice(1) : c.chargeId;
   const destination = window.ServiceNavigation?.destination(service) ||
     (open ? c.href : '/service-detail.html?id=' + encodeURIComponent(service.id));

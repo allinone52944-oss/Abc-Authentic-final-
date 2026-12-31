@@ -8,6 +8,9 @@ class SwitchTests(unittest.TestCase):
     def setUp(self):
         self.data = dict(ok=True, db='up', engines=dict.fromkeys(r.REQUIRED, 'ready'))
 
+    def test_retired_engines_not_required(self):
+        self.assertFalse(any(name.startswith('land-') for name in r.REQUIRED))
+
     def test_reject_partial_start(self):
         self.assertTrue(r.healthy(self.data))
         for value in ['starting', 'error', None]:

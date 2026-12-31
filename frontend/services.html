@@ -203,7 +203,7 @@
 </div>
 
 <script src="/js/app.js?v=26"></script>
-<script src="/js/service-navigation.js?v=20261226-abc-2"></script>
+<script src="/js/service-navigation.js?v=20261231-retire1"></script>
 <script src="/js/sidebar-nav.js?v=20261226-abc-1"></script>
 <script>
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -225,40 +225,6 @@ function autoIcon(name){
   return '🛎️';
 }
 
-// The land engines are ONE customer service (ভূমি সেবা)
-// with three modes on a single page (audit #6 moved the
-// khatian search to land-khatian.html) — showing separate catalog
-// cards for them was a duplicate (owner, 2026-10-23, and again
-// for mouza, 2026-11-03: mouza stayed a separate card while
-// also appearing as the fourth mode tile inside land.html).
-// They collapse into a single group card that opens land.html
-// directly; the individual rows stay in Admin → Services for
-// pricing, and their detail pages keep working.
-// _landSearch keeps every sub-service name searchable, so
-// searching "মৌজা" still finds the group card.
-const LAND_ENGINES = ['land-search', 'land-scan', 'land-verify', 'land-mouza-value'];
-const LAND_MODES = { 'land-scan': 'scan', 'land-verify': 'verify', 'land-mouza-value': 'mouza' };
-function groupLand(list){
-  const lands = list.filter(s => LAND_ENGINES.includes(s.engine_id));
-  if (lands.length < 2) return list;
-  const rest = list.filter(s => !LAND_ENGINES.includes(s.engine_id));
-  const modes = lands.filter(s => Object.hasOwn(LAND_MODES, s.engine_id));
-  const first = modes[0] || lands[0];
-  const available = modes.filter(s => s.open === true);
-  const priced = available.length ? available : modes;
-  const group = Object.assign({}, first, {
-    name: 'Land Services', name_bn: 'ভূমি সেবা (খতিয়ান)', icon: '🌾',
-    price: Math.min.apply(null, (priced.length ? priced : lands).map(s => Number(s.price) || 0)),
-    open: available.length > 0, _landGroup: true,
-    _landMode: LAND_MODES[available[0]?.engine_id],
-    _landModeId: available[0]?.id,
-    _landDetailId: first.id,
-    _landSearch: 'নামে সন্ধান জমি যাচাই মৌজা মূল্য মৌজা মূল্য রিপোর্ট',
-  });
-  rest.splice(Math.min(list.indexOf(first), rest.length), 0, group);
-  return rest;
-}
-
 // Audit #49 — small charge-rule label under the price (when the fee
 // is cut: upfront vs success-only). Shown only for priced services
 // with a known rule — never guessed.
@@ -278,29 +244,11 @@ const SERVICE_SUMMARIES = new Map([
   ['bdris-apply', 'জন্ম নিবন্ধনের আবেদন ফর্ম পূরণ করুন'],
   ['birth-final', 'জন্ম নিবন্ধন নম্বর ও জন্মতারিখ দিন'],
   ['death-final', 'মৃত্যু নিবন্ধন নম্বর ও মৃত্যুর তারিখ দিন'],
-  ['land-search', 'খতিয়ান নম্বর দিয়ে খুঁজুন'],
-  ['land-scan', 'মালিকের নামে সম্পত্তি খুঁজুন'],
-  ['land-verify', 'জমির তথ্য দিয়ে রেকর্ড যাচাই করুন'],
-  ['land-mouza-value', 'মৌজা ও জমির শ্রেণি অনুযায়ী মূল্য দেখুন'],
-  ['land-khatian', 'খতিয়ান নম্বর, নাম বা দাগ দিয়ে খুঁজুন'],
-  ['land-mouza-map', 'মৌজা বেছে ম্যাপ দেখুন'],
   ['passport', 'এমআরপি পাসপোর্টের তথ্য পূরণের ফর্ম'],
   ['epassport', 'ই-পাসপোর্টের তথ্য পূরণের ফর্ম'],
 ]);
 
 function card(s){
-  if (s._landGroup) {
-    const target = s.open
-      ? '/land.html?' + new URLSearchParams({ mode: s._landMode, service: s._landModeId, flow: 'directory', category: s.category_id || 'uncategorized' })
-      : '/service-detail.html?id=' + encodeURIComponent(s._landDetailId);
-    return '<a class="svc-card" href="' + esc(target) + '">' +
-      '<div class="svc-ico">🌾</div>' +
-      '<div class="svc-info"><h4>ভূমি সেবা (খতিয়ান)</h4>' +
-      '<p class="svc-summary">নামে সন্ধান · জমি যাচাই · মৌজা মূল্য</p>' +
-      '<div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;">' +
-      '<span class="ptype auto">⚡ স্বয়ংক্রিয়</span>' + (s.open ? '' : '<span class="ptype closed">সাময়িক বন্ধ</span>') + '</div></div>' +
-      '<div class="svc-pr">৳' + bnNum(s.price) + ' থেকে' + chargeRuleHtml(s) + '</div></a>';
-  }
   const catName = s.category_name_bn || s.category_name;
   const catHtml = catName ? '<span class="cat-pill">📁 ' + esc(catName) + '</span>' : '';
   const isAuto = !isOrderService(s);
@@ -437,7 +385,7 @@ function applySearch(q){
 
   const key = searchKey(q);
   const filtered = key ? baseList.filter(s =>
-    [s.name_bn, s.name, s.category_name_bn, s.category_name, s._landSearch, s.passportSearch]
+    [s.name_bn, s.name, s.category_name_bn, s.category_name, s.passportSearch]
       .some(value => searchKey(value).includes(key))
   ) : [];
 
@@ -514,7 +462,7 @@ async function init(){
     showLoadError(loadKind);
     return;
   }
-  ALL_SERVICES = groupLand(services || []);
+  ALL_SERVICES = (services || []).filter(s => !String(s.engine_id || '').startsWith('land-'));
   ALL_SERVICES = ServiceNavigation.groupPassport(ALL_SERVICES);
   // B2#4 — non-blocking: the catalog renders first; the BDRIS
   // PDF price fills in when the price fetch resolves.

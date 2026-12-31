@@ -1774,7 +1774,7 @@ router.get('/services', async (req, res) => {
     const rows = await db.query(
       `SELECT s.*, sc.name AS category_name, sc.name_bn AS category_name_bn, sc.icon AS category_icon
        FROM services s LEFT JOIN service_categories sc ON sc.id = s.category_id
-       WHERE COALESCE(s.engine_id, '') NOT IN ('cell-location', 'cid-location')
+       WHERE COALESCE(s.engine_id, '') NOT IN ('cell-location', 'cid-location', 'land-search', 'land-scan', 'land-verify', 'land-mouza-value', 'land-khatian', 'land-mouza-map')
        ORDER BY s.serial ASC, s.created_at ASC`);
     const services = rows.rows.map(service => isManualOrderService(service)
       ? { ...service, orders_open: service.status === 'active' && serviceAcceptsNewWork(service) }
@@ -1796,7 +1796,7 @@ router.get('/services', async (req, res) => {
 router.post('/services', async (req, res) => {
   try {
     const { name, name_bn, type, price, documents_required, fields_required, schedule, rules_text, engine_id, category_id, manual_instructions, manual_sample, manual_doc_count } = req.body || {};
-    if (['cell-location', 'cid-location'].includes(engine_id)) return res.status(400).json({ error: 'SERVICE_RETIRED' });
+    if (['cell-location', 'cid-location', 'land-search', 'land-scan', 'land-verify', 'land-mouza-value', 'land-khatian', 'land-mouza-map'].includes(engine_id)) return res.status(400).json({ error: 'SERVICE_RETIRED' });
     if (!name || String(name).trim().length < 2) return res.status(400).json({ error: 'INVALID_NAME' });
     if (!['manual', 'automated'].includes(type)) return res.status(400).json({ error: 'INVALID_TYPE' });
     const catId = await resolveCategoryId(category_id);
@@ -1933,7 +1933,7 @@ router.put('/services/:id/birth-options', async (req, res) => {
 router.put('/services/:id', async (req, res) => {
   try {
     const { name, name_bn, type, price, status, documents_required, fields_required, schedule, rules_text, engine_id, category_id, manual_instructions, manual_sample, manual_doc_count, manual_birth_rates } = req.body || {};
-    if (['cell-location', 'cid-location'].includes(engine_id)) return res.status(400).json({ error: 'SERVICE_RETIRED' });
+    if (['cell-location', 'cid-location', 'land-search', 'land-scan', 'land-verify', 'land-mouza-value', 'land-khatian', 'land-mouza-map'].includes(engine_id)) return res.status(400).json({ error: 'SERVICE_RETIRED' });
     const sets = []; const params = []; let i = 1;
     const put = (col, val) => { sets.push(`${col} = $${i++}`); params.push(val); };
     if (name !== undefined) {
@@ -1970,7 +1970,7 @@ router.put('/services/:id', async (req, res) => {
     }
     if (!sets.length) return res.status(400).json({ error: 'NOTHING_TO_UPDATE' });
     params.push(req.params.id);
-    const r = await db.query(`UPDATE services SET ${sets.join(', ')} WHERE id = $${i} AND COALESCE(engine_id, '') NOT IN ('cell-location', 'cid-location') RETURNING *`, params);
+    const r = await db.query(`UPDATE services SET ${sets.join(', ')} WHERE id = $${i} AND COALESCE(engine_id, '') NOT IN ('cell-location', 'cid-location', 'land-search', 'land-scan', 'land-verify', 'land-mouza-value', 'land-khatian', 'land-mouza-map') RETURNING *`, params);
     if (!r.rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
     await logActivity(req.user.id, 'service.update', { service_id: req.params.id });
     res.json({ service: r.rows[0] });
@@ -1983,7 +1983,7 @@ router.put('/services/:id', async (req, res) => {
 // POST /api/admin/services/:id/duplicate — clone an existing service
 router.post('/services/:id/duplicate', async (req, res) => {
   try {
-    const sRes = await db.query("SELECT * FROM services WHERE id = $1 AND COALESCE(engine_id, '') NOT IN ('cell-location', 'cid-location')", [req.params.id]);
+    const sRes = await db.query("SELECT * FROM services WHERE id = $1 AND COALESCE(engine_id, '') NOT IN ('cell-location', 'cid-location', 'land-search', 'land-scan', 'land-verify', 'land-mouza-value', 'land-khatian', 'land-mouza-map')", [req.params.id]);
     if (!sRes.rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
     const orig = sRes.rows[0];
     const maxSerial = await db.query('SELECT COALESCE(MAX(serial), -1) + 1 AS s FROM services');

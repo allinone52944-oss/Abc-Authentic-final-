@@ -3,7 +3,7 @@
   if (window.__engineWait || !window.fetch) return;
   window.__engineWait = true;
   const send = window.fetch.bind(window);
-  const engine = /^\/api\/(?:bdris-engine|death-engine|nid-engine|qr-verify|land|land-khatian|passport|epassport|land-mouza-map|nid-server-copy|nid-auto-server-copy|auto-tin|nid-server-report|nid-smart-card|bdris-apply|bdris-original-dl)(?:\/|$)/;
+  const engine = /^\/api\/(?:bdris-engine|death-engine|nid-engine|qr-verify|passport|epassport|nid-server-copy|nid-auto-server-copy|auto-tin|nid-server-report|nid-smart-card|bdris-apply|bdris-original-dl)(?:\/|$)/;
   window.fetch = async function engineFetch(input, init = {}) {
     const request = input instanceof Request ? input : null;
     const url = new URL(request ? request.url : input, location.href);

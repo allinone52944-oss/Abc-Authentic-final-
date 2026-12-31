@@ -14,8 +14,8 @@ SLOTS = {
     'blue': ('abc-authentic.service', 3002, 3190, 3191, 3102),
     'green': ('abc-authentic-green.service', 3003, 3290, 3291, 3202),
 }
-REQUIRED = set('abc-engine bdris-apply birth-final death-final land-khatian land-mouza-value '
-               'land-scan land-search land-verify nid-replica nid-server-copy nid-server-report '
+REQUIRED = set('abc-engine bdris-apply birth-final death-final '
+               'nid-replica nid-server-copy nid-server-report '
                'nid-smart-card qr-photo-verify'.split())
 
 
