@@ -202,3 +202,18 @@ body:is(.flagship-app,.flagship-dashboard) .sidebar nav,
 @media (max-width: 1023px) and (prefers-reduced-motion: no-preference) {
   @view-transition { navigation: auto; }
 }
+
+@media (max-width: 1023px) {
+  body.has-service-dock :is(#abc-install-banner, #waFab),
+  body.page-services:has(#mobileServiceMenu .service-sidebar-modes) #abc-install-banner {
+    display: none !important;
+  }
+  .service-dock > a {
+    float: left;
+    padding: 6px 12px;
+    color: #f6d186;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .service-dock > .service-sidebar-modes { clear: both; }
+}

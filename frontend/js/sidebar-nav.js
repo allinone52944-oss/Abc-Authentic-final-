@@ -200,7 +200,10 @@
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = 'গুটিয়ে রাখুন ×';
-    dock.append(close);
+    const directory = document.createElement('a');
+    directory.href = '/services.html';
+    directory.textContent = 'সকল সেবা';
+    dock.append(directory, close);
     document.body.append(dock);
     let lastTop = panels.mobileTop ?? 0;
     function show(open) {
@@ -228,6 +231,11 @@
     close.onclick = () => { show(false); tab.focus({ preventScroll: true }); };
     document.addEventListener('keydown', e => {
       if (!dock.hidden && e.key === 'Escape') close.click();
+    });
+    // Do not move focus away from a field when the keyboard opens.
+    document.addEventListener('focusin', e => {
+      if (!dock.hidden && !dock.contains(e.target) &&
+          e.target.matches('input, textarea, select, [contenteditable="true"]')) show(false);
     });
     narrow.addEventListener('change', () => { if (!narrow.matches) show(false); });
     if (panels.mobileTop != null && narrow.matches) show(true);

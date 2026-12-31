@@ -117,3 +117,30 @@ test.each([false, true])('service handoff keeps scroll and excludes extra fields
   menu.fillModes(panels, rows);
   expect(port.scrollTop).toBe(306);
 });
+
+test('mobile menu yields to form focus and restores the same scroll offset', () => {
+  const tab = { ...element('a'), textContent: 'সেবা' };
+  const body = { ...element('body'), classList: { toggle() {} } };
+  const slot = { after() {} };
+  const doc = {
+    body, readyState: 'loading', querySelectorAll: () => [tab],
+    createComment: () => slot, createElement: tag => ({ ...element(tag), contains: () => false }),
+    addEventListener(type, fn) { this[type] = fn; },
+  };
+  const ctx = { document: doc, window: {}, matchMedia: () => ({ matches: true, addEventListener() {} }) };
+  vm.runInNewContext(read('js/sidebar-nav.js').replace('  function mobileMenu(', '  window.testMenu = mobileMenu; function mobileMenu('), ctx);
+  const root = { before() {}, scrollTop: 0 };
+  ctx.window.testMenu(root, { catalog: [] }, () => {});
+  const dock = body.children[0];
+  const tap = () => tab.click({ preventDefault() {}, stopImmediatePropagation() {} });
+  tap();
+  expect(dock.hidden).toBe(false);
+  expect(dock.children[0].href).toBe('/services.html');
+  root.scrollTop = 145;
+  doc.focusin({ target: { matches: () => true } });
+  expect(dock.hidden).toBe(true);
+  expect(tab.attributes['aria-expanded']).toBe('false');
+  root.scrollTop = 0;
+  tap();
+  expect(root.scrollTop).toBe(145);
+});
