@@ -27,10 +27,38 @@ class SwitchTests(unittest.TestCase):
         self.assertIn('(?:blue)?[0-9a-f]{48}', r.route('green', 'blue'))
         self.assertNotIn(':3002', r.route('green'))
 
+    def test_classification(self):
+        self.assertEqual(r.deploy_kind(['README.md', 'ops/github-hook.md']), 'docs')
+        self.assertEqual(r.deploy_kind(['docs/note.md','frontend/login.html',
+                         'frontend/css/app.css','frontend/js/app.js']), 'static')
+        for name in ['backend/server.js','database/migration.sql','engines/x/index.js',
+                     'frontend/js/manual-sign-order.js','frontend/js/abc-unlock.js',
+                     'frontend/bd-geo.json','frontend/fonts/font.ttf','deploy.sh','other']:
+            self.assertEqual(r.deploy_kind(['frontend/login.html',name]), 'rolling', name)
+
+    def test_fast_deploy_checks_before_recording_without_restart(self):
+        with patch.object(r,'ROUTE') as conf, patch.object(r,'STATE') as state, \
+             patch.object(r,'output',return_value='new'), patch.object(r,'record') as save, \
+             patch.object(r,'active',side_effect=lambda slot: slot=='green'), \
+             patch.object(r,'changed_paths',return_value=['frontend/login.html']), \
+             patch.object(r,'verify_static') as verify, patch.object(r,'system') as system, \
+             patch.object(r,'check',side_effect=[False,True]), patch.object(r,'reload_route') as switch:
+            conf.read_text.return_value = r.route('green')
+            state.read_text.return_value = 'old'
+            with self.assertRaises(RuntimeError):
+                r.deploy()
+            save.assert_not_called()
+            r.deploy()
+            save.assert_called_once_with('new')
+            verify.assert_called_with(['frontend/login.html'])
+            system.assert_not_called()
+            switch.assert_not_called()
+
     def test_candidate_failure_never_stops_active(self):
         with patch.object(r, 'ROUTE') as conf, patch.object(r, 'STATE') as state, \
              patch.object(r, 'output', return_value='new'), patch.object(r, 'hold'), \
              patch.object(r, 'active', side_effect=lambda s: s=='blue'), \
+             patch.object(r, 'changed_paths', return_value=['backend/server.js']), \
              patch.object(r, 'prepare'), patch.object(r, 'system') as system, \
              patch.object(r, 'ready', side_effect=RuntimeError), patch.object(r,'reload_route') as switch:
             conf.read_text.return_value = r.route('blue')

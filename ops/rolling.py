@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+from urllib.parse import quote
 import re
 import subprocess as sp
 import tempfile
@@ -84,11 +85,12 @@ def check(slot, edge=False):
         return False
 
 
-def ready(slot, seconds, edge=False):
+def ready(slot, seconds, edge=False, include_children=False):
     deadline = time.monotonic() + seconds
     consecutive = 0
     while time.monotonic() < deadline:
-        consecutive = consecutive + 1 if check(slot, edge) else 0
+        passed = check(slot, edge) and (not include_children or check(slot))
+        consecutive = consecutive + 1 if passed else 0
         if consecutive >= 3:
             return
         time.sleep(1)
@@ -126,9 +128,52 @@ def retire(old, current):
     ready(current, 25, True)
 
 
-def prepare(previous):
+def changed_paths(previous, commit):
+    # A rename out of a server directory must include the deleted source path.
+    raw = sp.check_output(['git', 'diff', '--no-renames', '--name-only', '-z', previous, commit])
+    return [os.fsdecode(part) for part in raw.split(b'\0') if part]
+
+
+def deploy_kind(paths):
+    kind = 'docs'
+    for name in paths:
+        if name.endswith('.md') and ('/' not in name or name.startswith(('docs/', 'ops/'))):
+            continue
+        # These scripts are also required or embedded by Node. Keep JSON,
+        # fonts, unknown paths and all mixed backend changes on the rolling path.
+        if name.startswith('frontend/js/manual-') or name == 'frontend/js/abc-unlock.js':
+            return 'rolling'
+        if not re.fullmatch(r'frontend/(?:[\w-]+/)*[\w.-]+\.(?:html|css|js)', name):
+            return 'rolling'
+        kind = 'static'
+    return kind
+
+
+def record(commit):
+    temp = STATE.with_suffix('.tmp')
+    temp.write_text(commit + '\n')
+    os.replace(temp, STATE)
+
+
+def verify_static(paths):
+    # Check the bytes served by the origin, not a cached CDN response or SPA fallback.
+    for name in paths:
+        if not name.startswith('frontend/'):
+            continue
+        file = Path(name)
+        if file.is_symlink():
+            raise RuntimeError('Unexpected static symlink')
+        if not file.exists():
+            continue
+        data = sp.check_output(['curl', '--noproxy', '*', '-fsS', '--max-time', '5',
+                                '--resolve', 'abc-authentic.store:443:127.0.0.1',
+                                'https://abc-authentic.store/' + quote(name[len('frontend/'):])])
+        if data != file.read_bytes():
+            raise RuntimeError('Static content verification failed: ' + name)
+
+
+def prepare(changed):
     # Migrations must be backward compatible with the serving version.
-    changed = output('git', 'diff', '--name-only', previous, 'HEAD').splitlines()
     for directory in [Path('backend'), *Path('engines').glob('*')]:
         if not (directory / 'package.json').exists():
             continue
@@ -155,7 +200,18 @@ def deploy():
             raise RuntimeError('Live health check failed with no new commit')
         print('Already live', old, commit)
         return
-    prepare(previous)
+    changed = changed_paths(previous, commit)
+    kind = deploy_kind(changed)
+    print('Deployment type:', kind, 'files:', len(changed), flush=True)
+    if kind != 'rolling':
+        if kind == 'static':
+            verify_static(changed)
+        if not check(old, True):
+            raise RuntimeError('Serving slot failed health check')
+        record(commit)
+        print('Verified', kind, commit, 'without restarting', old, flush=True)
+        return
+    prepare(changed)
     hold(new).touch()
     print('Preparing', new, commit, flush=True)
     switched = False
@@ -165,8 +221,8 @@ def deploy():
         system('enable', new)
         switched = True
         reload_route(route(new, old))
-        ready(new, 30, True)
-        ready(new, 25)
+        # Check both paths in each round instead of waiting through two series.
+        ready(new, 30, edge=True, include_children=True)
     except BaseException:
         if switched:
             reload_route(route(old, new))
@@ -177,9 +233,7 @@ def deploy():
             system('stop', new)
             hold(new).unlink(missing_ok=True)
         raise
-    temp = STATE.with_suffix('.tmp')
-    temp.write_text(commit + '\n')
-    os.replace(temp, STATE)
+    record(commit)
     print('Traffic switched to', new, flush=True)
     retire(old, new)
     print('Verified', new, commit)
