@@ -522,6 +522,14 @@ describe('Bdris Sanad api',()=>{
     else process.env.BDX_BIRTH2_API_KEY=original;
   });
   const post=body=>request(server).post(MOUNT+'/api/sanad').send(body);
+  test('BD-X office fallback, date words and trailing father name marks',()=>{
+    const {mapRecord}=require('../../lib/bdrisSanad');
+    const raw={...record,registrationOfficeAddress:'  ',upazilaCityCorp:'Test City',fatherNameBn:'বাবা` ',fatherNameEn:"O'Neil``",dateOfBirthWord:'Fifteenth of August Two Thousand'};
+    const map=()=>mapRecord(raw,input.brn,record.dateOfBirth);
+    expect(map()).toMatchObject({office2:'Test City',fatherNameBn:'বাবা',fatherNameEn:"O'Neil",dobWords:raw.dateOfBirthWord});
+    raw.registrationOfficeAddress='Office Road';
+    expect(map().office2).toBe('Office Road');
+  });
   test('API 2 uses its own rate and returns the paid record key',async()=>{
     routeDb({serviceRow:{id:7,price:100,sanad_price:'18.50'}});
     provider.mockResolvedValueOnce(Response.json({response:record}));

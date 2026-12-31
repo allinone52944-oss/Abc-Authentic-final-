@@ -19,8 +19,14 @@ function mapRecord(raw,brn,dob){
   for(const field of ['nameBn','nameEn','office1','office2','sex','dobWords','fatherNameBn','fatherNameEn',
     'motherNameBn','motherNameEn','fatherNationalityBn','fatherNationalityEn','motherNationalityBn','motherNationalityEn',
     'placeOfBirthBn','placeOfBirthEn','permanentAddressBn','permanentAddressEn','verificationCode']){
-    const v=raw[aliases[field]||field];
-    if(typeof v==='string' && v.length<=500 && !/[<>\x00]/.test(v))data[field]=v.trim();
+    const sources=field==='office2'?['registrationOfficeAddress','upazilaCityCorp']:[aliases[field]||field];
+    for(const source of sources){
+      const v=raw[source];
+      if(typeof v!=='string'||v.length>500||/[<>\x00]/.test(v)||!v.trim())continue;
+      const text=v.trim();
+      data[field]=field==='fatherNameBn'||field==='fatherNameEn'?text.replace(/[\x60\s]+$/u,''):text;
+      break;
+    }
   }
   return data.nameBn||data.nameEn?data:null;
 }

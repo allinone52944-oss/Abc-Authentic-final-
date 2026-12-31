@@ -613,6 +613,14 @@ function renderRecordFields(){
     input.oninput=()=>syncRecordField(key,input.value);
     input.onchange=()=>syncRecordField(key,input.value);
     field.append(caption,input);
+    if(key==='dob'){
+      const words=document.createElement('small');
+      words.id='birthDateWords';
+      words.hidden=true;
+      input.setAttribute('aria-describedby',words.id);
+      input.addEventListener('input',()=>{words.hidden=true;});
+      field.append(words);
+    }
     view.append(field);
   }
 }
@@ -658,6 +666,11 @@ function fillRecordFields(record){
     }
     input.value=value;
     syncRecordField(key,value);
+  }
+  const words=document.getElementById('birthDateWords');
+  if(words){
+    words.textContent=record.dobWords?'কথায় জন্মতারিখ — '+record.dobWords:'';
+    words.hidden=!record.dobWords;
   }
   document.getElementById('recordFields').disabled=false;
   document.getElementById('w3').dataset.filled='true';
