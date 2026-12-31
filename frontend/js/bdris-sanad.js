@@ -19,31 +19,45 @@
       clearChallenge();
     }
     clearResultMessage();
-    status.textContent=el('priceText').textContent;
+    el('sanadFee').textContent=el('priceText').textContent;
+    el('sanadIdentity').textContent='নিবন্ধন •••• '+bn(brn.slice(-4));
+    status.textContent='';
+    status.className='';
     dialog.showModal();
   });
   el('sanadClose').onclick=()=>{if(!pending)dialog.close();};
   dialog.addEventListener('cancel',e=>{if(pending)e.preventDefault();});
+  el('sanadRefresh').onclick=()=>{
+    if(pending||!challenge)return;
+    clearChallenge();
+    el('sanadForm').requestSubmit(send);
+  };
   el('sanadForm').addEventListener('submit',async e=>{
     e.preventDefault();
     if(pending||!dialog.open||S.record||!attempt)return;
+    status.className='problem';
     const captcha=asciiDigits(answer.value.trim());
     if(challenge&&!/^[a-z0-9]{1,16}$/i.test(captcha)){
       status.textContent='ছবির অক্ষর ও সংখ্যা লিখুন।';answer.focus();return;
     }
     pending=true;
+    dialog.dataset.busy='true';
+    status.className='';
+    el('sanadRefresh').disabled=true;
     send.disabled=answer.disabled=el('sanadClose').disabled=true;
     status.textContent='তথ্য আনা হচ্ছে…';
     try{
       const r=await ABC.api(API+'/api/sanad',{method:'POST',body:{...attempt,...(challenge?{captcha,challenge}:{})},
         skip503Retry:true,retryNetwork:false,timeout:55000});
       const j=await r.json();
+      status.className='problem';
       clearChallenge();
       if(r.ok&&j.challenge&&j.image){
         challenge=j.challenge;
         el('sanadImage').src=j.image;
         el('sanadChallenge').hidden=false;
         send.textContent='যাচাই করুন';
+        status.className=j.wrong?'problem':'';
         status.textContent=j.wrong?'ক্যাপচা মেলেনি। নতুন ছবিটি দেখে লিখুন।':'ক্যাপচা দেখে নিজে লিখুন।';
         return;
       }
@@ -66,10 +80,13 @@
       loadBirthRecent();
       ABC.api('/auth/me').then(r=>r.ok?r.json():null).then(d=>showWalletBalance(d?.user)).catch(()=>{});
     }catch{
+      status.className='problem';
       clearChallenge();
       status.textContent='উত্তর নিশ্চিত করা যায়নি। আবার চেষ্টা করার আগে আমার কাজ ও ব্যালেন্স দেখুন।';
     }finally{
       pending=false;
+      dialog.dataset.busy='false';
+      el('sanadRefresh').disabled=false;
       send.disabled=answer.disabled=el('sanadClose').disabled=false;
       if(challenge)answer.focus();
     }

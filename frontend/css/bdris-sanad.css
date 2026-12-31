@@ -1,0 +1,57 @@
+@media screen {
+  #w1 .birth-identity-footer {display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+  #w1 .birth-fee {display:flex;align-items:baseline;gap:5px 14px;flex-wrap:wrap}
+  #w1 .birth-data-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  #w1 :is(#b1,#sanadOpen):not([hidden]) {
+    display:flex;align-items:center;gap:14px;box-sizing:border-box;width:100%;min-width:0;height:100%;
+    padding:18px;border:1px solid #bfdcd1;border-radius:17px;text-align:left;white-space:normal;
+    background:#eff9f4;color:#104d40;cursor:pointer;line-height:1.4;transition:transform .18s,box-shadow .18s;
+  }
+  #w1 :is(#b1,#sanadOpen)[hidden],#sanadChallenge[hidden]{display:none!important}
+  #w1 #sanadOpen:not([hidden]),#sanadForm header {
+    background:radial-gradient(ellipse at 110% -15%,#25ba9b73,transparent 54%),linear-gradient(115deg,#102f43,#06675f);
+    color:white;border-color:transparent;box-shadow:0 6px 16px #054e4321;
+  }
+  #w1 .birth-data-actions svg,#sanadForm header svg {width:44px;height:44px;padding:9px;box-sizing:border-box;flex:none;background:#12876615;border-radius:13px}
+  #w1 #sanadOpen svg,#sanadForm header svg{color:#adf5d9;background:#ffffff18}
+  #w1 .birth-data-actions span {display:grid;gap:4px;flex:1}
+  #w1 .birth-data-actions small,#sanadForm small{font-size:13px;font-weight:600;letter-spacing:.4px}
+  #w1 .birth-data-actions b{font-size:18px;font-weight:700}
+  #w1 .birth-data-actions em{font-style:normal;font-weight:400;font-size:13px;opacity:.94}
+  #w1 #sanadOpen small,#sanadForm small{color:#a7f7d9}
+  #w1 :is(#b1,#sanadOpen)::after{content:'→';font-size:21px}
+  #w1 :is(#b1,#sanadOpen):hover:not(:disabled){transform:translateY(-2px);box-shadow:0 7px 18px #06372f29}
+  #w1 .birth-data-actions button:focus-visible,#sanadForm :focus-visible{outline:3px solid #cc8f26;outline-offset:3px}
+  #sanadDialog {box-sizing:border-box;width:min(456px,94vw);max-width:none;max-height:90dvh;margin:auto;padding:0;border:0;border-radius:22px;background:white;color:#153e37;box-shadow:0 24px 80px #071c3055;overflow:auto}
+  #sanadDialog::backdrop{background:#061e30a6;backdrop-filter:blur(4px)}
+  #sanadForm{display:block;margin:0;padding:0}
+  #sanadForm header{display:flex;gap:14px;align-items:center;padding:21px 24px;position:static}
+  #sanadTitle{margin:3px 0 0;font-size:22px;color:white;line-height:1.25}
+  .sanadBody{padding:21px 24px 24px}
+  .sanadBody p{font-size:15px;line-height:1.65;margin:0;color:#425e59}
+  .sanadSummary,.sanadPicture{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#edf7f3;padding:12px;border-radius:12px;margin:15px 0;flex-wrap:wrap;font-size:14px}
+  .sanadPicture{background:#f6f8fa;border:1px solid #d9e5e2;justify-content:center;flex-wrap:nowrap}
+  #sanadImage{max-width:calc(100% - 60px);max-height:112px;object-fit:contain}
+  #sanadRefresh{display:grid;place-items:center;width:46px;height:46px;cursor:pointer;border-radius:12px;border:1px solid #bddbd2;background:white;color:#08655a}
+  #sanadRefresh svg{width:23px;height:23px}
+  #sanadAnswer{box-sizing:border-box;width:100%;padding:12px;border:1px solid #98b7af;border-radius:11px;margin:7px 0;font-size:19px;letter-spacing:3px}
+  #sanadStatus:empty{display:none}
+  #sanadStatus.problem{background:#fff1ed;color:#932e1e;border-radius:10px;padding:10px}
+  .sanadActions{display:flex;gap:10px;margin-top:18px}
+  #sanadForm .sanadActions button{flex:1;min-width:0;border-radius:12px;margin:0;min-height:48px;font-size:16px;cursor:pointer;padding:10px}
+  #sanadForm #sanadSend{flex:1.55;background:linear-gradient(110deg,#105343,#047569);color:white}
+  #sanadForm button:disabled{opacity:.65;cursor:wait}
+  #sanadDialog[data-busy=true] .sanadProgress{margin:12px 0;height:4px;overflow:hidden;background:#d5eee9;border-radius:8px}
+  .sanadProgress::before{display:block;content:'';width:45%;height:100%;background:#008775}
+  #sanadDialog[data-busy=true] .sanadProgress::before{animation:sanadSlide 1.1s ease-in-out infinite alternate}
+  @keyframes sanadSlide{to{transform:translateX(123%)}}
+  #birthEntryNotice :is(#err,#ok).on{border-radius:14px;padding:15px 18px;line-height:1.6;border-inline-start:4px solid currentColor}
+}
+@media screen and (max-width:850px){
+  #w1 .birth-data-actions{grid-template-columns:minmax(0,1fr)}
+  #w1 :is(#b1,#sanadOpen):not([hidden]){padding:13px;gap:10px}
+  .sanadBody,#sanadForm header{padding:17px}
+}
+@media (prefers-reduced-motion:reduce){
+  #sanadDialog .sanadProgress::before,#w1 .birth-data-actions button{animation:none!important;transition:none!important;transform:none!important}
+}
