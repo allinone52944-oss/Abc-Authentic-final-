@@ -149,7 +149,10 @@ def deploy():
         raise RuntimeError('Active unit unavailable. Do not stop the other slot.')
     if active(new) or source != route(old):
         retire(new, old)
-    if previous == commit and check(old, True):
+    if previous == commit:
+        # A transient health failure must not deploy the same version every minute.
+        if not check(old, True):
+            raise RuntimeError('Live health check failed with no new commit')
         print('Already live', old, commit)
         return
     prepare(previous)

@@ -5,3 +5,4 @@ deploy.sh text eol=lf
 ops/rolling.py text eol=lf
 ops/abc-authentic-green.service text eol=lf
 ops/abc-blue.conf text eol=lf
+ops/abc-authentic-deploy.* text eol=lf

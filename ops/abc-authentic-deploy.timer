@@ -1,0 +1,11 @@
+[Unit]
+Description=Check GitHub main for ABC Authentic updates
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=60s
+AccuracySec=2s
+Unit=abc-authentic-deploy.service
+
+[Install]
+WantedBy=timers.target
