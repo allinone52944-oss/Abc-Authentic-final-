@@ -1,10 +1,9 @@
 [Unit]
-Description=Check GitHub main for ABC Authentic updates
+Description=Reconcile ABC Authentic with GitHub main every six hours
 
 [Timer]
-OnBootSec=45s
-OnUnitInactiveSec=60s
-AccuracySec=2s
+OnCalendar=*-*-* 00,06,12,18:00:00 UTC
+Persistent=true
 Unit=abc-authentic-deploy.service
 
 [Install]

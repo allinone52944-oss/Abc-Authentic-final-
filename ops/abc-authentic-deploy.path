@@ -1,0 +1,9 @@
+[Unit]
+Description=Start blue-green deployment on signed main push
+
+[Path]
+PathExists=/var/lib/abc-github-hook/pending
+Unit=abc-authentic-deploy.service
+
+[Install]
+WantedBy=multi-user.target
