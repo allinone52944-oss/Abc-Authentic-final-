@@ -73,6 +73,44 @@ function freeRejection(http, payload) {
       || NO_RECORD_CODES.has(cleanText(obj.code).toLowerCase())));
 }
 
+// Premium also sends a direct JSON miss with HTTP 404 and no http_status.
+// Accept only a structured no-record indication, never a bare 404, an
+// infrastructure error, contradictory billing fields, or a partial record.
+function premiumMiss(payload) {
+  if (!recordObject(payload)) return false;
+  const { http_status, charged, amount, from_cache, response, api_owner, timestamp, ...outer } = payload;
+  if (http_status !== undefined && ![400, 404, '400', '404'].includes(http_status)) return false;
+  if (charged !== undefined && charged !== false) return false;
+  if (amount !== undefined && amount !== 0) return false;
+  if (from_cache !== undefined && typeof from_cache !== 'boolean') return false;
+  let miss = false;
+  for (const part of [outer, response]) {
+    if (part == null) continue;
+    if (!recordObject(part)) return false;
+    const { not_found, ...rest } = part;
+    if (!isEmptyRecordResponse(rest) || (not_found !== undefined && not_found !== true)
+        || (rest.success !== undefined && rest.success !== false)) return false;
+    for (const value of [rest.status, rest.code]) {
+      if (value == null) continue;
+      const code = String(value).trim().toLowerCase();
+      if (NO_RECORD_CODES.has(code)) miss = true;
+      else if (!['error', 'fail', 'failed', 'failure', 'false', '400', '404'].includes(code)) return false;
+    }
+    if (not_found === true) miss = true;
+    for (const text of [rest.error, rest.message]) {
+      if (text == null || typeof text === 'boolean') continue;
+      if (typeof text !== 'string') return false;
+      if (NO_RECORD_CODES.has(text.trim().toLowerCase())) {
+        miss = true;
+        continue;
+      }
+      if (/^(?:no (?:matching )?(?:data|record|information)(?: found)?|(?:nid|data|record|information|voter) not found|(?:কোনো |কোন |কোনও )?তথ্য (?:পাওয়া যায়নি|পাওয়া যায় নি|নেই))[.!।]?$/iu.test(text.normalize('NFC').trim())) miss = true;
+      else if (text.trim() && !/^error$/i.test(text.trim())) return false;
+    }
+  }
+  return miss;
+}
+
 function cleanText(value, limit = 200) {
   return typeof value === 'string'
     ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, limit)
@@ -314,6 +352,10 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
   }
 
   try {
+    if (type === 'premium' && response.status === 404 && payload?.http_status !== 404
+        && premiumMiss(payload)) {
+      throw providerError('record_not_found', 'premium_empty_404');
+    }
     if (!response.ok && (response.status !== 404 || payload?.http_status !== 404)) throw providerError(undefined, 'provider_http_error');
     // Backup/Half can return a direct success object or an unwrapped record.
     // An unwrapped record still has to pass the name, identity and DOB checks.
@@ -358,6 +400,12 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
         'debit_flag=' + (typeof payload?.charged === 'boolean' ? 'present' : 'missing'),
       ].join(' ');
     }
+    if (e.reason === 'premium_empty_404') {
+      if (payload.charged === false) error.providerCharged = false;
+      error.confirmedEmptyResult = true;
+      error.manualRetryOnly = true;
+      throw error;
+    }
     const charged = providerDebitStatus(payload);
     if (charged === true) {
       error.providerCharged = true;
@@ -375,6 +423,10 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
           && !Object.hasOwn(payload, 'amount') && !Object.hasOwn(payload, 'from_cache')))) {
         error.confirmedEmptyResult = true;
       }
+    }
+    if (type === 'premium' && response.status === 404 && payload?.http_status == null && error.reason === 'provider_http_error') {
+      error.shape += ' envelope=' + (recordObject(payload?.response) ? 'nested' : 'direct')
+        + ' billing=' + (Object.hasOwn(payload || {}, 'charged') ? 'present' : 'absent');
     }
     if (error.providerCharged === undefined && freeRejection(response.status, payload)) {
       error.providerCharged = false;

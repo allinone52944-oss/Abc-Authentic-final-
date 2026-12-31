@@ -398,8 +398,12 @@
               ? 'যাচাই করা তথ্য সংরক্ষিত আছে। একই তথ্য দিয়ে আবার চাপলে BD-X এ দ্বিতীয় বার অনুরোধ না পাঠিয়ে PDF তৈরি হবে।'
               : Object.hasOwn(errorMessages, result?.error)
                 ? errorMessages[result.error] : ABC.httpErrBn(response.status, 'সার্ভার কপি তৈরি');
-            const supportReference = ['PDF_GENERATION_FAILED', 'PROVIDER_DEBITED_NO_REPORT'].includes(result?.error) && /^[a-z0-9-]+$/i.test(result.orderId || '')
+            const supportReference = ['PDF_GENERATION_FAILED', 'PROVIDER_DEBITED_NO_REPORT', 'PROVIDER_RESPONSE_UNCONFIRMED', 'PROVIDER_CHARGE_UNCERTAIN'].includes(result?.error) && /^[a-z0-9-]+$/i.test(result.orderId || '')
               ? ' সাপোর্টের জন্য অনুরোধ নম্বর ' + result.orderId : '';
+            if (['RECORD_NOT_FOUND', 'PROVIDER_NOT_CHARGED'].includes(result?.error)) {
+              attempt = null;
+              authorizedInput.checked = false;
+            }
             const savedQuoteChange = result?.retryFromSavedData === true
               && ['PRICE_CHANGED', 'SERVICE_UNAVAILABLE'].includes(result.error);
             showMessage('error', message + supportReference + (savedQuoteChange

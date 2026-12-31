@@ -600,3 +600,25 @@ test.each([{}, { charged: false, amount: 24 }, { charged: true },
     .rejects.not.toHaveProperty('providerCharged', false);
   expect(fetchImpl).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  { status: 'not_found' }, { success: false, message: 'No data found.' },
+  { status: 'error', message: 'কোনো তথ্য পাওয়া যায়নি।' },
+  { http_status: 400, response: { code: 'no_data', data: [] } },
+  { not_found: true, data: null },
+])('Premium direct 404 miss %# allows only a manual retry', async payload => {
+  const fetchImpl = jest.fn(async () => Response.json(payload, { status: 404 }));
+  await expect(lookupBdxNid({ ...input, type: 'premium' }, fetchImpl))
+    .rejects.toMatchObject({ code: 'record_not_found', confirmedEmptyResult: true, manualRetryOnly: true });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+test.each([{ charged: true }, { amount: 22 }, { success: true }, { data: identity },
+  { response: { charged: true } }, { message: 'Route not found' }, { code: 'payment_required' },
+])('Premium 404 with conflicting evidence %# stays protected', async extra => {
+  const fetchImpl = jest.fn(async () => Response.json({ status: 'not_found', ...extra }, { status: 404 }));
+  const failure = await lookupBdxNid({ ...input, type: 'premium' }, fetchImpl).catch(e => e);
+  expect(failure.confirmedEmptyResult).not.toBe(true);
+  expect(failure.providerCharged).not.toBe(false);
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
