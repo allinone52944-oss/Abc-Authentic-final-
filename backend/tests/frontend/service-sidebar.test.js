@@ -8,6 +8,7 @@ function element(tagName) {
   return {
     tagName,
     dataset: {},
+    addEventListener(type, listener) { this[type] = listener; },
     children: [],
     attributes: {},
     classList: { add() {} },
@@ -38,11 +39,12 @@ test('auto services use categories and manual links open their forms directly', 
   ]);
 
   const [auto, manual] = panels;
-  expect(auto.details.open).toBeFalsy();
+  expect(auto.details.open).toBe(true);
   expect(manual.details.open).toBe(true);
   const [selectedCategory, otherCategory] = auto.list.children.map(item => item.children[0]);
   expect(selectedCategory).toMatchObject({ tagName: 'details', open: true });
-  expect(otherCategory.open).toBe(false);
+  expect(otherCategory.open).toBe(true);
+  expect(selectedCategory.name).toBeUndefined();
   expect(selectedCategory.children[0]).toMatchObject({ tagName: 'summary', textContent: 'NID সেবা' });
   const links = selectedCategory.children[1].children.map(item => item.children[0]);
   expect(links.map(link => link.href)).toEqual([
@@ -59,4 +61,29 @@ test('auto services use categories and manual links open their forms directly', 
   const [closedService] = otherCategory.children[1].children[0].children;
   expect(closedService.href).toBe('/service-detail.html?id=tin');
   expect(closedService.children.map(child => child.textContent)).toEqual(['টিআইএন যাচাই', 'বন্ধ']);
+});
+
+test('collapsing one category survives navigation independently of its siblings', () => {
+  const saved = new Map();
+  const context = {
+    URLSearchParams, location: { pathname: '/dashboard.html', search: '' },
+    window: { localStorage: { getItem: k => saved.get(k), setItem: (k,v) => saved.set(k,v), removeItem: k => saved.delete(k) } },
+    document: { readyState: 'loading', addEventListener() {}, createElement: element },
+  };
+  for (const file of ['js/service-navigation.js', 'js/sidebar-nav.js']) vm.runInNewContext(read(file), context);
+  function visit() {
+    const sidebar = context.window.ServiceSidebar;
+    const panels = sidebar.buildModes(element('div'));
+    sidebar.fillModes(panels, ['a','b'].map(id => ({ id, category_id: id, engine_id: 'auto-tin', open: true })));
+    return panels[0].list.children.slice(0,2).map(li => li.children[0]);
+  }
+  const [a,b] = visit();
+  a.open = false;
+  a.toggle();
+  expect(b.open).toBe(true);
+  const [again, other] = visit();
+  expect([again.open, other.open]).toEqual([false,true]);
+  again.open = true;
+  again.toggle();
+  expect(visit().every(item => item.open)).toBe(true);
 });

@@ -93,3 +93,32 @@ body:is(.flagship-app,.flagship-dashboard) .side-user-card { flex: 0 0 auto; mar
 @media (max-width: 1023px) {
   body:is(.flagship-app,.flagship-dashboard) .sidebar { display: none; }
 }
+
+/* Motion stays local to the service menu. Native details handles keyboard input. */
+@media (prefers-reduced-motion: no-preference) {
+  .service-sidebar-modes summary::after { transition: transform 220ms ease; }
+  .service-sidebar-modes :is(summary, .service-sidebar-link, .service-sidebar-all) {
+    transition: background-color 170ms ease, color 170ms ease, transform 170ms ease;
+  }
+  .service-sidebar-modes summary:active { transform: scale(.985); }
+  @media (hover: hover) {
+    .service-sidebar-modes .service-sidebar-link:hover {
+      transform: translateX(3px);
+      background-color: #ffffff19;
+    }
+  }
+  @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+    .service-sidebar-modes details::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      block-size: 0;
+      opacity: 0;
+      transition: block-size 240ms cubic-bezier(.22,.8,.3,1), opacity 170ms ease,
+                  content-visibility 240ms allow-discrete;
+    }
+    .service-sidebar-modes details[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+    }
+  }
+}

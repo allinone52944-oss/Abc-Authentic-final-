@@ -40,7 +40,23 @@
     return item;
   }
 
-  function renderCategories(list, services, selected, activeCategory) {
+  // Separate disclosures let users keep any number of categories open.
+  function rememberDisclosure(details, id) {
+    const key = 'abc.sidebar.collapsed.v1.' + id;
+    let collapsed = false;
+    try { collapsed = window.localStorage.getItem(key) === '1'; } catch {}
+    details.open = !collapsed;
+    details.addEventListener('toggle', () => {
+      if (details.open === !collapsed) return;
+      collapsed = !details.open;
+      try {
+        if (collapsed) window.localStorage.setItem(key, '1');
+        else window.localStorage.removeItem(key);
+      } catch {}
+    });
+  }
+
+  function renderCategories(list, services, selected) {
     const groups = new Map();
     for (const service of services) {
       const key = service.category_id || 'uncategorized';
@@ -57,7 +73,7 @@
       const item = document.createElement('li');
       const details = document.createElement('details');
       details.className = 'service-disclosure service-sidebar-category';
-      details.name = 'service-sidebar-category';
+      rememberDisclosure(details, 'category.' + category);
       const summary = document.createElement('summary');
       summary.textContent = group.name;
       const children = document.createElement('ul');
@@ -65,7 +81,6 @@
         children.append(serviceItem(service, selected));
       }
       details.append(summary, children);
-      details.open = category === activeCategory || (!activeCategory && group.services.some(service => service.id === selected || service.passportServiceIds?.includes(selected)));
       item.append(details);
       list.append(item);
     }
@@ -77,6 +92,7 @@
       const details = document.createElement('details');
       details.className = 'service-disclosure service-sidebar-mode';
       details.dataset.mode = mode.key;
+      rememberDisclosure(details, 'mode.' + mode.key);
       const summary = document.createElement('summary');
       const copy = document.createElement('span');
       const title = document.createElement('strong');
@@ -100,18 +116,12 @@
   function fillModes(panels, services) {
     const query = new URLSearchParams(location.search);
     const selected = query.get('service') || (location.pathname === '/service-detail.html' ? query.get('id') : null);
-    const active = services.find(service => service.id === selected);
-    const category = query.get('category');
-    const activeCategory = active ? active.category_id || 'uncategorized' : category;
-    const activeMode = active ? (window.ServiceNavigation.isManual(active) ? 'manual' : 'auto')
-      : query.get('type') || (category ? 'auto' : null);
     const grouped = window.ServiceNavigation.groupPassport(services);
     for (const panel of panels) {
       const items = grouped.filter(service => window.ServiceNavigation.isManual(service) === (panel.key === 'manual'));
       panel.count.textContent = items.length.toLocaleString('bn-BD');
       panel.count.hidden = false;
-      if (panel.key === activeMode) panel.details.open = true;
-      if (panel.key === 'auto') renderCategories(panel.list, items, selected, activeCategory);
+      if (panel.key === 'auto') renderCategories(panel.list, items, selected);
       else panel.list.replaceChildren(...items.sort(bySerial).map(service => serviceItem(service, selected)));
       if (!items.length) {
         const empty = document.createElement('li');
@@ -141,7 +151,13 @@
     const root = document.createElement('div');
     (entry.closest('details.service-disclosure') || entry).replaceWith(root);
     const panels = buildModes(root);
-    const query = new URLSearchParams(location.search);
+    // The dashboard already requests its catalog after authentication.
+    if (document.body.classList.contains('flagship-dashboard')) {
+      window.ServiceSidebar.setCatalog = services => fillModes(panels, services);
+      if (window.dashboardSidebarCatalog) window.ServiceSidebar.setCatalog(window.dashboardSidebarCatalog);
+      return;
+    }
+    const desktop = matchMedia('(min-width: 1024px)');
     let loaded = false;
     let loading = false;
 
@@ -184,17 +200,12 @@
         loading = false;
       }
     }
-    for (const panel of panels) {
-      panel.details.addEventListener('toggle', () => {
-        if (panel.details.open) load();
-      });
+    function loadVisibleMenu() {
+      if (desktop.matches && panels.some(panel => panel.details.open)) load();
     }
-    if (query.has('category') || query.has('service') || (location.pathname === '/service-detail.html' && query.has('id'))) {
-      const desktop = matchMedia('(min-width: 1024px)');
-      const showCurrent = () => { if (desktop.matches) load(); };
-      desktop.addEventListener('change', showCurrent);
-      showCurrent();
-    }
+    for (const panel of panels) panel.details.addEventListener('toggle', loadVisibleMenu);
+    desktop.addEventListener('change', loadVisibleMenu);
+    loadVisibleMenu();
   }
 
   function mount() {
