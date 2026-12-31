@@ -105,12 +105,12 @@ async function purchase(client, userId, lookup, apiKey, encryptionKey) {
     safeLog('[auto-tin] upstream failure', result.reason, 'httpStatus', result.httpStatus ?? '-',
       'providerStatus', result.providerStatus ?? '-', 'elapsedMs', result.elapsedMs, 'upstreamCharged', result.charged);
   }
-  if (!result.record && !result.charged) {
+  if (!result.pdf && !result.record && !result.charged) {
     if (result.error === 'PROVIDER_PAYMENT_REQUIRED') return reject(503, result.error);
     if (result.error === 'PROVIDER_TIMEOUT') return reject(504, result.error);
     return reject(result.error === 'RECORD_NOT_FOUND' ? 422 : 502, result.error);
   }
-  let pdf;
+  let pdf = result.pdf;
   if (result.record) {
     try {
       pdf = await buildAutoTinReportPdf(result.record);
@@ -120,9 +120,10 @@ async function purchase(client, userId, lookup, apiKey, encryptionKey) {
   }
 
   const data = { auto_tin_request_hash: hash, auto_tin_paid_failure: !pdf };
-  if (pdf) {
+  const verifiedTin = result.record?.tin ?? result.verifiedTin;
+  if (pdf && verifiedTin) {
     data.auto_tin_encrypted_number = encryptReport(
-      encryptionKey, 'tin-number:' + hash, Buffer.from(result.record.tin, 'utf8')
+      encryptionKey, 'tin-number:' + hash, Buffer.from(verifiedTin, 'utf8')
     ).toString('base64');
   }
   const documents = pdf

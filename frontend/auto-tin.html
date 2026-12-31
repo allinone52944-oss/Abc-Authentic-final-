@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
   <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
   <link rel="stylesheet" href="/css/nid-auto-server-copy.css?v=4">
+  <link rel="stylesheet" href="/css/auto-tin.css?v=1">
   <script src="/js/service-navigation.js?v=20261231-retire2" defer></script>
   <script src="/js/sidebar-nav.js?v=20261202-3" defer></script>
   <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
@@ -52,11 +53,22 @@
           <form id="lookupForm" autocomplete="off">
             <fieldset id="inputs" aria-label="যাচাইয়ের তথ্য" disabled>
               <div class="ansc-fields">
-                <label for="tin">NID বা TIN নম্বর
-                  <input id="tin" name="tin" type="text" inputmode="numeric" maxlength="32"
-                    autocomplete="off" spellcheck="false" placeholder="১০ সংখ্যার NID বা ১২ সংখ্যার TIN" required>
+                <label for="lookupKind">যে নম্বর দিয়ে খুঁজবেন
+                  <select id="lookupKind">
+                    <option value="auto">স্বয়ংক্রিয়ভাবে শনাক্ত করুন</option>
+                    <option value="nid">জাতীয় পরিচয়পত্র (NID)</option>
+                    <option value="tin">করদাতা নম্বর (TIN)</option>
+                    <option value="mobile">মোবাইল নম্বর</option>
+                    <option value="passport">পাসপোর্ট নম্বর</option>
+                  </select>
+                </label>
+                <label for="tin"><span id="identifierLabel">নম্বর</span>
+                  <input id="tin" name="tin" type="text" inputmode="text" maxlength="32"
+                    autocomplete="off" autocapitalize="characters" spellcheck="false"
+                    aria-describedby="identifierHelp" placeholder="NID, TIN, মোবাইল বা পাসপোর্ট" required>
                 </label>
               </div>
+              <p id="identifierHelp" aria-live="polite">বাংলা বা ইংরেজি অঙ্কে লিখুন। পাসপোর্টের ইংরেজি অক্ষরসহ পুরো নম্বর দিন।</p>
               <label class="ansc-consent" for="authorized">
                 <input type="checkbox" id="authorized" required>
                 <span>নিজের বা অনুমতিপ্রাপ্ত নম্বর দিয়ে যাচাই করছি</span>
@@ -99,6 +111,6 @@
     <a class="m-tab" href="/profile.html">প্রোফাইল</a>
   </nav>
   <script src="/js/app.js?v=27"></script>
-  <script src="/js/auto-tin.js?v=8"></script>
+  <script src="/js/auto-tin.js?v=10"></script>
 </body>
 </html>

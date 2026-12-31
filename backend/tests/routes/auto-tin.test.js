@@ -84,8 +84,8 @@ test('quotes the configured price and produces one encrypted PDF and debit on a 
   expect(first.body.tin).toBe(lookup.tin);
   expect(global.fetch).toHaveBeenCalledTimes(1);
   const [[url, options]] = global.fetch.mock.calls;
-  expect(url.origin + url.pathname).toBe('https://api.bd-x.com/api-portal/api/tin-download.php');
-  expect(Object.fromEntries(url.searchParams)).toEqual({ key: 'test-only-key', tin: lookup.tin });
+  expect(url.origin + url.pathname).toBe('https://api.bd-x.com/api-portal/api/tin2.php');
+  expect(Object.fromEntries(url.searchParams)).toEqual({ key: 'test-only-key', q: lookup.tin });
   expect(options.redirect).toBe('error');
   expect(payForService).toHaveBeenCalledTimes(1);
   expect(payForService.mock.calls[0][1]).toMatchObject({ amount: 42, serviceId, userId });
@@ -122,7 +122,7 @@ test('uses the same query parameter for a 10-digit NID and builds the report for
   expect(first.body.tin).toBe(returnedTin);
   expect(JSON.stringify(savedOrder)).not.toContain(returnedTin);
   expect(global.fetch).toHaveBeenCalledTimes(1);
-  expect(global.fetch.mock.calls[0][0].searchParams.get('tin')).toBe(nid);
+  expect(global.fetch.mock.calls[0][0].searchParams.get('q')).toBe(nid);
   expect(payForService).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(savedOrder)).not.toContain(nid);
   expect(decryptReport(storageKey(), id, savedPdf).subarray(0, 5).toString()).toBe('%PDF-');
@@ -182,4 +182,59 @@ test('a confirmed paid miss is charged once and replays the same outcome', async
   expect(global.fetch).toHaveBeenCalledTimes(1);
   expect(payForService).toHaveBeenCalledTimes(1);
   expect(savedPdf).toBeUndefined();
+});
+
+test('unrecognized provider JSON is distinguished from downtime without billing or exposing data', async () => {
+  global.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ unexpected: 'fixture' })));
+  await submit().expect(502, { error: 'PROVIDER_FORMAT_CHANGED' });
+  expect(payForService).not.toHaveBeenCalled();
+  expect(savedOrder).toBeUndefined();
+  expect(savedPdf).toBeUndefined();
+});
+
+test.each([
+  ['০১৭০০-০০০০০০', '01700000000', 'mobile'],
+  ['+880 1700000000', '01700000000', 'mobile'],
+  ['ab-0000000', 'AB0000000', 'passport'],
+  ['1000000000000', '1000000000000', 'nid'],
+  ['10000000000000000', '10000000000000000', 'nid'],
+])('TIN2 query %s is normalized and an encrypted PDF is delivered once', async (input, query, field) => {
+  const doc = await require('pdf-lib').PDFDocument.create();
+  doc.addPage();
+  const bytes = Buffer.from(await doc.save());
+  global.fetch.mockResolvedValueOnce(Response.json({ status: 'success',
+    data: { [field]: query, tin: '111111111111', pdf_base64: bytes.toString('base64') } }));
+  const first = await submit({tin:input}).expect(200);
+  expect(first.body.tin).toBe('111111111111');
+  await submit({tin:query}).expect(200,first.body);
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  expect(global.fetch.mock.calls[0][0].searchParams.get('q')).toBe(query);
+  expect(payForService).toHaveBeenCalledTimes(1);
+  expect(decryptReport(storageKey(),id,savedPdf)).toEqual(bytes);
+  expect(JSON.stringify(savedOrder)).not.toContain(query);
+});
+
+test('direct PDF is preserved without inventing a TIN', async () => {
+  const doc = await require('pdf-lib').PDFDocument.create();
+  doc.addPage();
+  const bytes = Buffer.from(await doc.save());
+  global.fetch.mockResolvedValueOnce(new Response(bytes,{headers:{'Content-Type':'application/pdf'}}));
+  const r = await submit({tin:'AB0000000'}).expect(200);
+  expect(r.body.tin).toBeUndefined();
+  expect(decryptReport(storageKey(),id,savedPdf)).toEqual(bytes);
+});
+
+test('malformed, mismatched or URL-only replies never debit the wallet or trigger secondary requests', async () => {
+  for (const payload of [{pdf:'JVBERi0xLjQ='},{pdf:'https://example.invalid/file.pdf'},
+    {data:{mobile:'01700000001',tin:'111111111111',name:'Example'}},{status:'error',charged:true,amount:60}]) {
+    global.fetch.mockResolvedValueOnce(Response.json(payload));
+    await submit({tin:'01700000000'}).expect(502);
+  }
+  expect(global.fetch).toHaveBeenCalledTimes(4);
+  expect(payForService).not.toHaveBeenCalled();
+});
+
+test.each(['x', '1234', '00000000000', 'AB&key=xyz', 'AB/123456', '০১২০০০০০০০০'])('reject invalid query %s', async tin => {
+  await submit({tin}).expect(400);
+  expect(global.fetch).not.toHaveBeenCalled();
 });

@@ -4,6 +4,21 @@
   const byId = id => document.getElementById(id);
   const form = byId('lookupForm');
   const input = byId('tin');
+  const kind = byId('lookupKind');
+  const hints = {
+    auto: ['নম্বর', 'NID, TIN, মোবাইল বা পাসপোর্ট', 'বাংলা বা ইংরেজি অঙ্কে লিখুন। পাসপোর্টের ইংরেজি অক্ষরসহ পুরো নম্বর দিন।'],
+    nid: ['জাতীয় পরিচয়পত্র নম্বর', '১০, ১৩ বা ১৭ সংখ্যার NID', 'জাতীয় পরিচয়পত্রের ১০, ১৩ বা ১৭ সংখ্যার নম্বর দিন।'],
+    tin: ['করদাতা নম্বর', '১২ সংখ্যার TIN', '১২ সংখ্যার TIN দিন।'],
+    mobile: ['মোবাইল নম্বর', '01XXXXXXXXX', 'বাংলাদেশের মোবাইল নম্বর দিন। +880 দিয়েও লিখতে পারেন।'],
+    passport: ['পাসপোর্ট নম্বর', 'ইংরেজি অক্ষর ও সংখ্যা', 'পাসপোর্টের পুরো নম্বর দিন। ইংরেজি অক্ষর ও সংখ্যা ব্যবহার করুন।'],
+  };
+  function hint() {
+    const [label, placeholder, help] = hints[kind.value];
+    byId('identifierLabel').textContent = label;
+    byId('identifierHelp').textContent = help;
+    input.placeholder = placeholder;
+    input.inputMode = kind.value === 'mobile' ? 'tel' : ['nid', 'tin'].includes(kind.value) ? 'numeric' : 'text';
+  }
   const authorized = byId('authorized');
   const submit = byId('lookup');
   const download = byId('download');
@@ -17,6 +32,7 @@
     RECORD_NOT_FOUND: 'এই নম্বরে কোনো TIN তথ্য পাওয়া যায়নি। কোনো চার্জ কাটেনি।',
     PROVIDER_PAYMENT_REQUIRED: 'তথ্যদাতার পেমেন্ট সমস্যায় যাচাই বন্ধ আছে। আপনার ব্যালেন্স থেকে কোনো চার্জ কাটেনি।',
     PROVIDER_TIMEOUT: 'তথ্যদাতা সময়মতো উত্তর দেয়নি। সাইটের ওয়ালেট থেকে কোনো চার্জ কাটেনি।',
+    PROVIDER_FORMAT_CHANGED: 'তথ্যদাতার উত্তর থেকে রিপোর্ট তৈরি করা যায়নি। সাইটের ওয়ালেট থেকে চার্জ কাটেনি। সহায়তার জন্য অ্যাডমিনকে জানান।',
     PROVIDER_UNAVAILABLE: 'তথ্যের উৎস থেকে এখন উত্তর পাওয়া যাচ্ছে না। কিছুক্ষণ পর চেষ্টা করুন।',
     LOOKUP_BUSY: 'আগের অনুরোধ চলছে। একটু অপেক্ষা করে একই নম্বর দিয়ে চেষ্টা করুন।',
     NETWORK_ERROR: 'সংযোগে সমস্যা হয়েছে। একই নম্বর রেখে আবার যাচাই করুন।',
@@ -68,20 +84,41 @@
     }
   }
 
-  input.addEventListener('input', () => {
+  function resetInput() {
     input.setCustomValidity('');
+    downloadPath = '';
+    result.hidden = true;
+    byId('verifiedTin').textContent = '';
+    byId('verifiedTinRow').hidden = true;
+    message('downloadError', '');
     attempt = null;
     message('error', '');
     sync();
+  }
+  input.addEventListener('input', resetInput);
+  kind.addEventListener('change', () => {
+    input.value = '';
+    authorized.checked = false;
+    resetInput();
+    hint();
+    input.focus();
   });
   byId('reload').addEventListener('click', load);
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled || !authorized.checked) return;
-    const tin = input.value.trim().replace(/[০-৯]/g, digit => String(digit.charCodeAt(0) - 0x09e6));
-    if (!/^(?:\d{10}|\d{12})$/.test(tin)) {
-      input.setCustomValidity('১০ সংখ্যার NID বা ১২ সংখ্যার TIN দিন।');
+    let tin = input.value.trim().replace(/[০-৯]/g, digit => String(digit.charCodeAt(0) - 0x09e6))
+      .replace(/[\s-]/g, '').toUpperCase();
+    if (/^\+?8801[3-9]\d{8}$/.test(tin)) tin = tin.replace(/^\+?88/, '');
+    const matches = {
+      nid: /^(?:\d{10}|[1-9]\d{12}|[1-9]\d{16})$/.test(tin),
+      tin: /^\d{12}$/.test(tin),
+      mobile: /^01[3-9]\d{8}$/.test(tin),
+      passport: /^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{6,12}$/.test(tin),
+    };
+    if (!(kind.value === 'auto' ? Object.values(matches).some(Boolean) : matches[kind.value])) {
+      input.setCustomValidity(kind.value === 'auto' ? 'সঠিক NID, TIN, মোবাইল বা পাসপোর্ট নম্বর দিন।' : hints[kind.value][2]);
       input.reportValidity();
       return;
     }
@@ -104,7 +141,7 @@
         if (reply?.error === 'CHARGED_NO_REPORT') {
           const charge = reply.chargedAmount > 0
             ? money(reply.chargedAmount) + ' চার্জ কাটা হয়েছে।' : 'চার্জ ফেরত দেওয়া হয়েছে।';
-          form.reset();
+          form.reset(); hint();
           attempt = null;
           message('error', 'রিপোর্ট তৈরি করা যায়নি। ' + charge + ' হিস্ট্রিতে বিস্তারিত দেখুন।');
           await load();
@@ -128,7 +165,7 @@
         byId('verifiedTin').textContent = reply.tin;
         byId('verifiedTinRow').hidden = false;
       }
-      form.reset();
+      form.reset(); hint();
       attempt = null;
       result.hidden = false;
       result.focus();
@@ -165,5 +202,6 @@
     }
   });
 
+  hint();
   load();
 })();
