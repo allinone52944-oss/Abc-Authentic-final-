@@ -100,10 +100,9 @@ body:is(.flagship-app,.flagship-dashboard) .side-user-card { flex: 0 0 auto; mar
   .service-sidebar-modes :is(summary, .service-sidebar-link, .service-sidebar-all) {
     transition: background-color 170ms ease, color 170ms ease, transform 170ms ease;
   }
-  .service-sidebar-modes summary:active { transform: scale(.985); }
+
   @media (hover: hover) {
     .service-sidebar-modes .service-sidebar-link:hover {
-      transform: translateX(3px);
       background-color: #ffffff19;
     }
   }
@@ -113,12 +112,34 @@ body:is(.flagship-app,.flagship-dashboard) .side-user-card { flex: 0 0 auto; mar
       overflow: clip;
       block-size: 0;
       opacity: 0;
-      transition: block-size 240ms cubic-bezier(.22,.8,.3,1), opacity 170ms ease,
-                  content-visibility 240ms allow-discrete;
+      transition: block-size 280ms cubic-bezier(.4,0,.2,1), opacity 170ms ease,
+                  content-visibility 280ms allow-discrete;
     }
     .service-sidebar-modes details[open]::details-content {
       block-size: auto;
       opacity: 1;
     }
   }
+}
+
+/* Keep disclosure height changes inside the menu scrollport. */
+body:is(.flagship-app,.flagship-dashboard) .sidebar nav,
+#mobileServiceMenu .service-sidebar-modes {
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
+  overflow-x: hidden;
+  contain: layout paint;
+}
+@media (max-width: 1023px) {
+  #mobileServiceMenu .service-sidebar-modes {
+    block-size: clamp(190px, 30svh, 270px);
+    box-sizing: border-box;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #679e89 transparent;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    align-content: start;
+  }
+  #mobileServiceMenu .service-sidebar-mode > summary { min-height: 72px; }
 }
