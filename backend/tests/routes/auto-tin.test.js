@@ -224,7 +224,12 @@ test('direct PDF is preserved without inventing a TIN', async () => {
   expect(decryptReport(storageKey(),id,savedPdf)).toEqual(bytes);
 });
 
-test('record fields win over the provider PDF so the sample layout is delivered', async () => {
+test.each([
+  ['TIN', lookup.tin],
+  ['NID', '2222222222'],
+  ['mobile', '+880 1700-000000'],
+  ['passport', 'ab0000000'],
+])('%s prefers the shared report layout over a bundled provider PDF', async (_mode, tin) => {
   const doc = await require('pdf-lib').PDFDocument.create();
   doc.addPage();
   const providerBytes = Buffer.from(await doc.save());
@@ -235,11 +240,14 @@ test('record fields win over the provider PDF so the sample layout is delivered'
     tax_circle: '108 (Salary)', status: 'Individual', issue_date: '2020-09-12',
     pdf_base64: providerBytes.toString('base64'),
   } }));
-  await submit().expect(200);
+  await submit({ tin }).expect(200);
   const delivered = decryptReport(storageKey(), id, savedPdf);
   expect(delivered.equals(providerBytes)).toBe(false);
   expect(delivered.subarray(0, 5).toString()).toBe('%PDF-');
   expect(delivered.length).toBeGreaterThan(providerBytes.length);
+  const report = await require('pdf-lib').PDFDocument.load(delivered);
+  expect(report.getPageCount()).toBe(1);
+  expect(report.getTitle()).toBe('TIN Certificate');
 });
 
 test('malformed, mismatched or URL-only replies never debit the wallet or trigger secondary requests', async () => {
