@@ -205,15 +205,22 @@
     directory.textContent = 'সকল সেবা';
     dock.append(directory, close);
     document.body.append(dock);
+    const work = document.querySelector('body > .desktop');
     let lastTop = panels.mobileTop ?? 0;
     function show(open) {
       if (!dock.hidden) lastTop = root.scrollTop;
+      const pageTop = open ? window.scrollY : work?.scrollTop;
       dock.hidden = !open;
       document.body.classList.toggle('has-service-dock', open);
       tab.setAttribute('aria-expanded', String(open));
       if (!open) {
         slot.after(root);
+        if (work) window.scrollTo({ top: pageTop, behavior: 'instant' });
         return;
+      }
+      if (work) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        work.scrollTop = pageTop;
       }
       dock.append(root);
       panels.mobileTop = lastTop;
