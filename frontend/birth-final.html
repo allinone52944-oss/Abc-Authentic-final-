@@ -299,8 +299,8 @@
     <div class="wiz on" id="birthEntry">
       <section class="birth-panel birth-identity" id="w1" aria-labelledby="identityHeading">
           <div class="birth-data-actions" role="group" aria-label="যাচাইয়ের সার্ভার বেছে নিন">
-            <button type="button" id="pick1" aria-pressed="true" aria-controls="entryFields" onclick="selectSanad(1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6"/></svg><span><b>BDRIS Sanad API 1</b><em>নম্বর, জন্মতারিখ, ইংরেজি নাম ও মোবাইল</em></span><strong id="rate1">…</strong></button>
-            <button type="button" id="pick2" aria-pressed="false" aria-controls="entryFields" onclick="selectSanad(2)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 12h5m-5 4h3m3 0 2 2 4-5"/></svg><span><b>BDRIS Sanad API 2</b><em>শুধু নিবন্ধন নম্বর ও জন্মতারিখ</em></span><strong id="rate2">…</strong></button>
+            <button type="button" id="pick2" aria-pressed="true" aria-controls="entryFields" onclick="selectSanad(2)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 12h5m-5 4h3m3 0 2 2 4-5"/></svg><span><b>Bdris Sanad API</b><em>শুধু নিবন্ধন নম্বর ও জন্মতারিখ</em></span><strong id="rate2">…</strong></button>
+            <button type="button" id="pick1" aria-pressed="false" aria-controls="entryFields" onclick="selectSanad(1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6"/></svg><span><b>Bdris Sanad</b><em>নম্বর, জন্মতারিখ, ইংরেজি নাম ও মোবাইল</em></span><strong id="rate1">…</strong></button>
             <button type="button" class="btn-secondary" id="bEditIdentity" onclick="editIdentity()" hidden>নম্বর বা তারিখ বদলান</button>
           </div>
         <h2 class="birth-heading" id="identityHeading">নিবন্ধনের তথ্য</h2>
@@ -387,7 +387,7 @@
     </dialog>
     <dialog id="sanadDialog" aria-labelledby="sanadTitle">
       <form id="sanadForm">
-        <header><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 12h5m-5 4h3m3 0 2 2 4-5"/></svg><div><small>সার্ভার ২ · BD-X</small><h2 id="sanadTitle">BDRIS Sanad API 2</h2></div></header>
+        <header><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 12h5m-5 4h3m3 0 2 2 4-5"/></svg><div><small>BD-X</small><h2 id="sanadTitle">Bdris Sanad API</h2></div></header>
         <div class="sanadBody">
         <p>তথ্য আনতে জন্ম নিবন্ধন নম্বর ও জন্মতারিখ BD-X-এ পাঠানো হবে। সফল হলে সনদের নির্ধারিত সেবা ফি একবার কাটা হবে।</p>
         <div class="sanadSummary"><span id="sanadIdentity"></span><strong id="sanadFee"></strong></div>
@@ -447,7 +447,7 @@ async function loadPrice(){
     for(const n of [1,2])document.getElementById('rate'+n).textContent='—';if (el) el.textContent = 'সেবা চার্জ লোড করা যায়নি';
   }
 }
-const S={server:1,sessionId:null,brn:'',dob:'',nameEn:'',mobile:'',altchaPayload:null,robotState:'idle',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false,createAfterVerify:false,creating:false,captchaLoadedAt:0,manual:false,manualAttempts:new Map(),editOrderId:null};
+const S={server:2,sessionId:null,brn:'',dob:'',nameEn:'',mobile:'',altchaPayload:null,robotState:'idle',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false,createAfterVerify:false,creating:false,captchaLoadedAt:0,manual:false,manualAttempts:new Map(),editOrderId:null};
 const recordFields=[
   ['office1','অফিসের নাম'],['office2','অফিসের ঠিকানা'],
   ['brn','জন্ম নিবন্ধন নম্বর'],['nameBn','নাম (বাংলা)'],['nameEn','নাম (ইংরেজি)'],

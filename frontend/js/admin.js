@@ -3419,8 +3419,8 @@ window.AdmSvc = {
         '<textarea id="esv_man_inst" rows="3" style="width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:10px;font-size:13px;background:#ffffff;">' + esc(s.manual_instructions || '') + '</textarea></div>' +
         documentCountField('esv_doccount', s.manual_doc_count) +
       '</div>' +
-      fld(s.engine_id === 'birth-final' ? 'BDRIS Sanad API 1 ও ম্যানুয়াল (৳) *' : isManual && s.manual_birth_gender ? 'সাধারণ অর্ডার ফি (৳) *' : 'দাম (৳) *', 'number', 'esv_price', s.price) +
-      (s.engine_id === 'birth-final' ? fld('BDRIS Sanad API 2 (৳) · খালি রাখলে API 1-এর রেট', 'number', 'esv_sanad', s.sanad_price ?? '') : '') +
+      (s.engine_id === 'birth-final' ? fld('Bdris Sanad API (৳) · খালি রাখলে Bdris Sanad-এর রেট', 'number', 'esv_sanad', s.sanad_price ?? '') : '') +
+      fld(s.engine_id === 'birth-final' ? 'Bdris Sanad ও ম্যানুয়াল (৳) *' : isManual && s.manual_birth_gender ? 'সাধারণ অর্ডার ফি (৳) *' : 'দাম (৳) *', 'number', 'esv_price', s.price) +
       (isManual && s.manual_birth_gender === 'female' ? birthRateFields(s) : '') +
       '<div class="field"><label>স্ট্যাটাস</label><select id="esv_status">' +
       ['active', 'disabled'].map(x => '<option value="' + x + '"' + (s.status === x ? ' selected' : '') + '>' + (x === 'active' ? '🟢 সক্রিয়' : '🔴 নিষ্ক্রিয়') + '</option>').join('') +
@@ -4601,7 +4601,7 @@ TABS.settings = async () => {
           '<div class="s" style="margin-top:4px;">' + (((s.qr_verify || {}).api_key_env) ? '✅ Key সেট আছে (ENV)' : ((s.qr_verify || {}).api_key_set ? '✅ Key সেট আছে' : '❌ Key সেট নেই — QR যাচাই সেবা কাজ করবে না')) + '</div></div>' +
           '<label class="field" style="display:flex;gap:10px;align-items:center;margin:16px 0"><input type="checkbox" id="st_qr_bdx" style="width:auto" ' +
           ((s.qr_verify || {}).bdx_enabled === false ? '' : 'checked') +
-          '> QR সার্ভার ২ · BD-X ব্যাকআপ চালু রাখুন</label>' +
+          '> QR BD-X ব্যাকআপ চালু রাখুন</label>' +
           ta('📩 অর্ডার সফল মেসেজ টেমপ্লেট', 'st_wa_order_msg', ((s.whatsapp || {}).order_completed_msg) || '', 'প্লেসহোল্ডার: {name} {order_number} {service_name}') +
           ta('📩 রিচার্জ সফল মেসেজ টেমপ্লেট', 'st_wa_recharge_msg', ((s.whatsapp || {}).recharge_approved_msg) || '', 'প্লেসহোল্ডার: {name} {amount} {balance}') +
         '</div>' +
