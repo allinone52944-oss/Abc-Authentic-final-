@@ -138,7 +138,8 @@ async function buildTinCertificatePdf(record, now = new Date()) {
     if (fs.existsSync(EMBLEM)) doc.image(EMBLEM, 270, 65.1, { width: 60, height: 59.3 });
 
     // Paint the watermark before the TIN and body text so they stay visible.
-    if (fs.existsSync(WATERMARK)) doc.image(WATERMARK, 125, 207, { width: 334, height: 335 });
+    // Centred on the page: (595.28 - 334) / 2 = 130.64.
+    if (fs.existsSync(WATERMARK)) doc.image(WATERMARK, 130.64, 207, { width: 334, height: 335 });
 
     // Titles, 13pt, centred. The sample centres on x=300 (a 600-wide
     // box), not on the 595-wide page centre, so use width 600 at x=0.

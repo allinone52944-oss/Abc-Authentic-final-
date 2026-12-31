@@ -62,7 +62,7 @@ test('certificate is one A4 page and carries the certificate text', async () => 
   expect(Math.round(height)).toBe(842);
   const page = doc.getPage(0);
   const commands = Buffer.from(decodePDFRawStream(page.node.Contents()).decode()).toString('ascii');
-  const watermarkDraw = commands.search(/334 0 0 -335 125 542 cm\s+\/I\d+ Do/);
+  const watermarkDraw = commands.search(/334 0 0 -335 130\.64 542 cm\s+\/I\d+ Do/);
   expect(watermarkDraw).toBeGreaterThanOrEqual(0);
   expect(commands.search(/^BT$/m)).toBeGreaterThan(watermarkDraw);
 });

@@ -224,6 +224,24 @@ test('direct PDF is preserved without inventing a TIN', async () => {
   expect(decryptReport(storageKey(),id,savedPdf)).toEqual(bytes);
 });
 
+test('record fields win over the provider PDF so the sample layout is delivered', async () => {
+  const doc = await require('pdf-lib').PDFDocument.create();
+  doc.addPage();
+  const providerBytes = Buffer.from(await doc.save());
+  global.fetch.mockResolvedValueOnce(Response.json({ status: 'success', data: {
+    tin: lookup.tin, nameEn: 'Example Taxpayer', father_name: 'Example Father',
+    mother_name: 'Example Mother', present_address: 'Example address',
+    permanent_address: 'Example address, Bangladesh', tax_zone: '05, Chattogram',
+    tax_circle: '108 (Salary)', status: 'Individual', issue_date: '2020-09-12',
+    pdf_base64: providerBytes.toString('base64'),
+  } }));
+  await submit().expect(200);
+  const delivered = decryptReport(storageKey(), id, savedPdf);
+  expect(delivered.equals(providerBytes)).toBe(false);
+  expect(delivered.subarray(0, 5).toString()).toBe('%PDF-');
+  expect(delivered.length).toBeGreaterThan(providerBytes.length);
+});
+
 test('malformed, mismatched or URL-only replies never debit the wallet or trigger secondary requests', async () => {
   for (const payload of [{pdf:'JVBERi0xLjQ='},{pdf:'https://example.invalid/file.pdf'},
     {data:{mobile:'01700000001',tin:'111111111111',name:'Example'}},{status:'error',charged:true,amount:60}]) {
