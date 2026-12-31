@@ -16,7 +16,8 @@ function loadForm(record) {
   };
   const context = { S: { record }, document: { getElementById } };
   vm.runInNewContext(
-    page.slice(page.indexOf('const recordFields=['), page.indexOf('function showWalletBalance(')),
+    page.slice(page.indexOf('const recordFields=['), page.indexOf('function showWalletBalance(')) +
+    page.slice(page.indexOf('function applyVerifiedRecord('),page.indexOf('async function step2(')),
     context
   );
   return { ...context, getElementById };
@@ -289,4 +290,22 @@ test('Manual Create rejects a missing or incomplete BRN before requesting paymen
   expect(api).not.toHaveBeenCalled();
   expect(showErr).toHaveBeenCalledTimes(2);
   expect(showErr).toHaveBeenLastCalledWith(expect.stringContaining('১৭ সংখ্যার'));
+});
+
+test('Sanad API defaults missing parent pairs only and allows later edits', () => {
+  const form=loadForm(null);
+  form.S.server=2;
+  form.applyVerifiedRecord({});
+  const record=form.collectRecordFromForm();
+  for(const parent of ['father','mother']){
+    expect(record[parent+'NationalityBn']).toBe('বাংলাদেশি');
+    expect(record[parent+'NationalityEn']).toBe('Bangladeshi');
+  }
+  form.getElementById('rec_motherNatEn').value='';
+  expect(form.collectRecordFromForm().motherNationalityEn).toBe('');
+  const other=loadForm(null);
+  other.S.server=2;
+  other.getElementById('rec_fatherNatEn').value='Canadian';
+  other.applyVerifiedRecord({motherNationalityEn:'British'});
+  expect(other.collectRecordFromForm()).toMatchObject({fatherNationalityEn:'Canadian',motherNationalityEn:'British',fatherNatBn:'',motherNatBn:''});
 });

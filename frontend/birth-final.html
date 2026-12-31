@@ -902,6 +902,19 @@ function applyVerifiedRecord(data){
   S.pdf=null;
   fillRecordFields(S.record);
   restoreManualRecordValues(manual);
+  if(S.server===2){
+    const defaults={};
+    for(const parent of ['father','mother']){
+      const bn=parent+'NatBn',en=parent+'NatEn';
+      if(S.record[bn]?.trim()||S.record[en]?.trim())continue;
+      defaults[bn]='বাংলাদেশি';
+      defaults[en]='Bangladeshi';
+    }
+    if(Object.keys(defaults).length){
+      restoreManualRecordValues(defaults);
+      document.getElementById('recordNote').textContent='ফাঁকা জাতীয়তায় ডিফল্ট হিসেবে বাংলাদেশি বসানো হয়েছে। সনদ তৈরির আগে মিলিয়ে নিন।';
+    }
+  }
 }
 async function step2(){
   if(!captchaDialog.open||S.captchaPending||S.robotState!=='verified'||!S.altchaPayload||S.record)return;
