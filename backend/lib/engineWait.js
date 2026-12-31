@@ -40,7 +40,8 @@ module.exports = function engineWait({ authorize, abcSession, interval = 40000, 
       if (pending.size >= 256 || [...pending.values()].filter(j => j.owner === owner).length >= 12) {
         return res.status(429).json({error:'ENGINE_BUSY'});
       }
-      const id = randomBytes(24).toString('hex');
+      // During a rolling deploy nginx sends outstanding tickets back to their owner.
+      const id = (process.env.ABC_SLOT || '') + randomBytes(24).toString('hex');
       const job = {owner, attach, waiter:null};
       pending.set(id, job);
       let timer, result, failed = false;

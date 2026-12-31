@@ -101,7 +101,10 @@ app.set('engines', engines);
 
 // ---- Health -------------------------------------------------
 // Deep check: DB + engines. A shallow "{ok:true}" hides "running but broken".
+let engineMountFailed = false;
 app.get('/api/health', async (req, res) => {
+  if (process.env.ABC_SLOT) res.set('X-ABC-Slot', process.env.ABC_SLOT);
+  if (engineMountFailed) return res.status(503).json({ ok:false, error:'ENGINE_MOUNT_FAILED' });
   const out = { ok: true, service: 'abc-authentic', time: new Date().toISOString() };
   try {
     await db.query('SELECT 1');
@@ -267,6 +270,7 @@ try {
     chargeGate('birth-final', 'birth', '/api/bdris-engine'), require('./lib/bdrisSanad').handle, bdrisEngine.getApp());
   safeLog('[engines] mounted birth-final at /api/bdris-engine');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] birth-final not mounted:', e.message);
 }
 
@@ -297,6 +301,7 @@ try {
     chargeGate('death-final', 'death', '/api/death-engine'), deathEngine.getApp());
   safeLog('[engines] mounted death-final at /api/death-engine');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] death-final not mounted:', e.message);
 }
 
@@ -324,6 +329,7 @@ try {
   app.use('/api/nid-engine', requireAuth, nidEngineLimiter, nidRoutes);
   safeLog('[engines] mounted nid-replica at /api/nid-engine');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] nid-replica not mounted:', e.message);
 }
 
@@ -346,6 +352,7 @@ try {
   app.use('/api/qr-verify', requireAuth, qrVerifyLimiter, qrVerifyRoutes);
   safeLog('[engines] mounted qr-photo-verify at /api/qr-verify');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] qr-photo-verify not mounted:', e.message);
 }
 
@@ -368,6 +375,7 @@ try {
   app.use('/api/land', requireAuth, landLimiter, landRoutes);
   safeLog('[engines] mounted land services at /api/land');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] land services not mounted:', e.message);
 }
 
@@ -392,6 +400,7 @@ try {
   app.use('/api/land-khatian', requireAuth, landKhatianLimiter, landKhatianRoutes);
   safeLog('[engines] mounted land-khatian at /api/land-khatian');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] land-khatian not mounted:', e.message);
 }
 
@@ -418,6 +427,7 @@ try {
   app.use('/api/passport', requireAuth, passportLimiter, passportRoutes);
   safeLog('[engines] mounted passport at /api/passport');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] passport not mounted:', e.message);
 }
 
@@ -443,6 +453,7 @@ try {
   app.use('/api/epassport', requireAuth, epassportLimiter, epassportRoutes);
   safeLog('[engines] mounted epassport at /api/epassport');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] epassport not mounted:', e.message);
 }
 
@@ -465,6 +476,7 @@ try {
   app.use('/api/land-mouza-map', requireAuth, landMouzaMapLimiter, landMouzaMapRoutes);
   safeLog('[engines] mounted land-mouza-map at /api/land-mouza-map');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] land-mouza-map not mounted:', e.message);
 }
 
@@ -495,6 +507,7 @@ try {
   app.use('/api/nid-server-copy', requireAuth, nidServerCopyLimiter, nidServerCopyRoutes);
   safeLog('[engines] mounted nid-server-copy at /api/nid-server-copy');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] nid-server-copy not mounted:', e.message);
 }
 
@@ -548,6 +561,7 @@ try {
   app.use('/api/nid-server-report', requireAuth, nidServerReportLimiter, nidServerReportRoutes);
   safeLog('[engines] mounted nid-server-report at /api/nid-server-report');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] nid-server-report not mounted:', e.message);
 }
 
@@ -577,6 +591,7 @@ try {
   app.use('/api/nid-smart-card', requireAuth, nidSmartCardLimiter, nidSmartCardRoutes);
   safeLog('[engines] mounted nid-smart-card at /api/nid-smart-card');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] nid-smart-card not mounted:', e.message);
 }
 
@@ -618,6 +633,7 @@ try {
   app.use('/api/bdris-apply', requireAuth, bdrisApplyLimiter, bdrisApplyAdapter.getApp());
   safeLog('[engines] mounted bdris-apply at /api/bdris-apply');
 } catch (e) {
+  engineMountFailed = true;
   safeLog('[engines] bdris-apply not mounted:', e.message);
 }
 
@@ -653,7 +669,7 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'INTERNAL_ERROR' });
 });
 
-const _httpServer = app.listen(PORT, () => {
+const _httpServer = app.listen(PORT, ...(process.env.ABC_SLOT ? ['127.0.0.1'] : []), () => {
   safeLog(`[abc-authentic] listening on port ${PORT}`);
   // L-5 fix (2026-10-15): hourly purge of dead refresh tokens
   // (expired >7d ago, or revoked >7d ago) — they used to accumulate forever.

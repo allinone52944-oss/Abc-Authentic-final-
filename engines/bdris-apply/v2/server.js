@@ -2068,7 +2068,17 @@ if (require.main === module) {
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`[bdris-apply-v2] listening on 127.0.0.1:${PORT}`);
     // Non-blocking: warm-up must never delay listen / health.
-    engine.warmUp();
+    // The standby process can still open a browser on demand. Delay only
+    // speculative preloading while the old Chromium instance is draining.
+    const hold = path.resolve(__dirname, '../../../backend/.warm-hold-' + process.env.ABC_SLOT);
+    function preload() {
+      if (process.env.ABC_SLOT && fs.existsSync(hold)) {
+        setTimeout(preload, 3000).unref();
+      } else {
+        engine.warmUp();
+      }
+    }
+    preload();
   });
 
   process.on('unhandledRejection', (e) => {

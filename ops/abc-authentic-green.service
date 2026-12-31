@@ -1,0 +1,17 @@
+[Unit]
+Description=All In One backend (green)
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/all-in-one-abc-authentic/backend
+Environment=NODE_ENV=production ABC_SLOT=green PORT=3003 BIRTH_ENGINE_PORT=3290 DEATH_ENGINE_PORT=3291 BDRIS_APPLY_PORT=3202
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

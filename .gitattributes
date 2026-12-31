@@ -1,3 +1,7 @@
 frontend/**/*.html text eol=lf
 frontend/**/*.css text eol=lf
 frontend/**/*.js text eol=lf
+deploy.sh text eol=lf
+ops/rolling.py text eol=lf
+ops/abc-authentic-green.service text eol=lf
+ops/abc-blue.conf text eol=lf
