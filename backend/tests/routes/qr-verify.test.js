@@ -530,3 +530,24 @@ describe('manual BD-X retry',()=>{
     expect(adapter.verify).toHaveBeenCalledWith(expect.objectContaining({bdx:true,apiKey:'fixture'}));
   });
 });
+
+test('BD-X generic failure does not infer expiry or mismatch, including replay',async()=>{
+  const id='12345678-1234-1234-1234-123456789abc';
+  process.env.BDX_QR_API_KEY='fixture';
+  try {
+    const ledger=holdLedger({ref:'qr-verify-bdx-'+id,price:50});
+    let data;
+    db.__routeQuery(holdRoutes(ledger,[['UPDATE orders SET data',{rows:[{id}]}],
+      ['INSERT INTO orders',(_,params)=>{data=JSON.parse(params[2]);return {rows:[]};}]]));
+    adapter.verify.mockResolvedValue({ok:true,verified:false,charged:0,message:'Verification request failed'});
+    const send=()=>postVerify(request(app())).field('gateway','bdx').field('backup_for',id);
+    const r=await send().expect(422);
+    expect(r.body.message).toContain('Verification request failed');
+    expect(r.body.message).not.toMatch(/মেয়াদ|মেলেনি/);
+    expect(r.body.charged).toBe(0);
+    db.__routeQuery([['FROM orders WHERE user_id',{rows:[{id,status:'failed',data,documents:[]}]}]]);
+    const replay=await send().expect(422);
+    expect(replay.body.message).toBe(r.body.message);
+    expect(adapter.verify).toHaveBeenCalledTimes(1);
+  } finally {delete process.env.BDX_QR_API_KEY;}
+});

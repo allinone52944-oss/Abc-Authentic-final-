@@ -88,6 +88,17 @@ async function verify({ apiKey, photo, qr, url, bdx = false }) {
     };
   }
 
+  // BD-X sometimes prepends PHP diagnostics to a valid JSON object.
+  // Strip only the observed complete warning lines, never search HTML for JSON.
+  if (bdx) {
+    text = text.replace(/^\uFEFF/, '').trimStart();
+    const warning = /^<br\s*\/?>\s*<b>Warning<\/b>:\s*is_readable\(\): open_basedir restriction in effect\. File\([^<>{}\r\n]{1,4096}\) is not within the allowed path\(s\): [^<>{}\r\n]{1,4096} in <b>[^<>{}\r\n]{1,4096}<\/b> on line <b>\d+<\/b><br\s*\/?>\s*/i;
+    for (let n = 0; n < 4 && text.startsWith('<'); n++) {
+      const match = warning.exec(text);
+      if (!match) break;
+      text = text.slice(match[0].length);
+    }
+  }
   let body = null;
   try { body = JSON.parse(text); } catch { /* non-JSON */ }
 

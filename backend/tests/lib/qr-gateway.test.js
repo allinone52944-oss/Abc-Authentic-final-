@@ -48,3 +48,23 @@ test.each([
   expect([...init.body.keys()]).toEqual(['photo_file','qr_file']);
   expect(f).toHaveBeenCalledTimes(1);
 });
+
+const warning = '<br />\n<b>Warning</b>:  is_readable(): open_basedir restriction in effect. File(/private/file) is not within the allowed path(s): (/app/:/tmp/) in <b>/private/index.php</b> on line <b>346</b><br />\n';
+const failed = JSON.stringify({success:false,message:'Verification request failed',http_status:400});
+const passed = JSON.stringify({success:true,result:{success:true},http_status:200,charged:true});
+test.each([
+  [warning+failed,400,true,{ok:true,verified:false,message:'Verification request failed',charged:0}],
+  [warning+warning+passed,200,true,{ok:true,verified:true,charged:15}],
+  [warning+passed,400,true,{ok:false}],
+  [warning+passed,200,false,{ok:false}],
+  ['<html>'+passed,200,true,{ok:false}],
+  [warning+failed+passed,200,true,{ok:false}],
+  [warning+passed+'garbage',200,true,{ok:false}],
+  [warning,400,true,{ok:false}],
+])('strict PHP prefix handling %#',async(text,status,bdx,expected)=>{
+  const f=jest.spyOn(globalThis,'fetch').mockResolvedValue(new Response(text,{status}));
+  const result=await verify({...request,bdx});
+  expect(result).toMatchObject(expected);
+  expect(JSON.stringify(result)).not.toContain('/private/');
+  expect(f).toHaveBeenCalledTimes(1);
+});

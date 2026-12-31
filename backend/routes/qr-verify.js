@@ -154,8 +154,10 @@ router.get('/price', requireAuth, async (req, res) => {
 // Bengali rendering of the gateway's failure message — the raw
 // gateway text is English/system-flavoured and never shown to
 // the customer as-is.
-function failureReasonBn(gatewayMessage) {
+function failureReasonBn(gatewayMessage, gateway) {
   const m = String(gatewayMessage || '');
+  if (gateway === 'bdx' && /verification request failed/i.test(m))
+    return 'সার্ভার ২ (BD-X) যাচাইয়ের অনুরোধ সম্পন্ন করতে পারেনি (Verification request failed)। নির্দিষ্ট কারণ জানায়নি।';
   if (/record not found/i.test(m)) return 'QR-এর সঙ্গে মিলিয়ে কোনো রেকর্ড পাওয়া যায়নি';
   if (/verification request failed/i.test(m)) return 'এই QRটি আগেই ব্যবহৃত হয়েছে বা এর মেয়াদ শেষ — নতুন QR লাগবে';
   return 'ছবির ব্যক্তির সঙ্গে QR-এর তথ্য মেলেনি';
@@ -298,7 +300,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
           replayMsg = chargeUncertain ? 'যাচাই সার্ভারে সমস্যা হয়েছিল। চার্জের অবস্থা নিশ্চিত করা যায়নি।'
             : 'যাচাই সার্ভারে সমস্যা হয়েছিল — কোনো টাকা কাটা হয়নি। নতুন করে চেষ্টা করুন।';
         } else if (prevData.reason) {
-          replayMsg = 'যাচাই সফল হয়নি: ' + failureReasonBn(prevData.reason) + ' — কোনো টাকা কাটা হয়নি।';
+          replayMsg = 'যাচাই সফল হয়নি: ' + failureReasonBn(prevData.reason, prevData.gateway) + ' — কোনো টাকা কাটা হয়নি।';
         }
         return res.status(422).json({
           error: 'NOT_VERIFIED', verified: false, duplicate: true,
@@ -469,7 +471,15 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       // Gateway itself charged 0 for this — the customer pays 0
       // too. Release the hold first, so the failed outcome is
       // ৳0 net (audit #9).
-      if (held) await releaseHoldBestEffort(req.user.id, serviceId, ref);
+      const released = !held || await releaseHoldBestEffort(req.user.id, serviceId, ref);
+      if (!released) {
+        const orderId = await recordFailedOrder(req.user.id, serviceId, idem, {
+          verified:false, gateway_error:true, charge_uncertain:true, gateway_charged:0,
+          ...(backup ? {gateway:'bdx', backup_for:source} : {}),
+        });
+        return res.status(422).json({error:'NOT_VERIFIED', verified:false, charged:null, orderId,
+          message:'যাচাই সফল হয়নি। টাকা ফেরতের অবস্থা নিশ্চিত করা যায়নি।'});
+      }
       // Premium flow (owner-approved sample, 2026-10-22):
       // the failure is still a recorded outcome — a 'failed'
       // order carrying a failure receipt stored as an ADMIN-side
@@ -480,7 +490,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       // (download gate: NOT_DELIVERED_YET) — so the push must
       // never promise "ইতিহাসে পাবেন". This fix promises less,
       // it does not widen any gate.
-      const reasonBn = failureReasonBn(result.message);
+      const reasonBn = failureReasonBn(result.message, backup ? 'bdx' : 'primary');
       const idemSlug = idem.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 48);
       let orderId = null;
       let receiptUrl = null;
@@ -491,7 +501,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
            ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
            RETURNING id`,
           [req.user.id, serviceId,
-           JSON.stringify({ subject_ref: subjectRef || null, verified: false, reason: String(result.message || '').slice(0, 200), gateway_charged: 0 }),
+           JSON.stringify({ subject_ref: subjectRef || null, verified: false, ...(backup ? {gateway:'bdx',backup_for:source} : {}), reason: String(result.message || '').slice(0, 200), gateway_charged: 0 }),
            idem]
         ).catch((e) => { safeLog('[qr-verify] failed-order insert error:', e.message); return null; });
         if (ins && ins.rows.length) {
