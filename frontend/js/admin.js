@@ -3176,6 +3176,13 @@ TABS.services = async () => {
               (s.engine_id ? '<span class="badge" style="background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;">🔌 ' + esc(s.engine_id) + '</span>' : '') +
             '</div>' +
 
+            (s.engine_id === 'birth-final' ? '<div style="padding:12px;background:#ecfdf5;border-radius:12px;margin-bottom:10px">' +
+              '<label style="display:block;font-weight:700">Bdris Sanad API (৳)' +
+              '<input type="text" inputmode="decimal" autocomplete="off" style="width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #84bdaa;margin:6px 0" value="' +
+              esc(String(s.sanad_price ?? '')) + '" placeholder="ডিফল্ট ৳' + bn(s.price) + '"></label>' +
+              '<small>খালি রাখলে সাধারণ সনদের রেট প্রযোজ্য হবে।</small>' +
+              '<button type="button" class="btn" style="width:100%;margin-top:8px" data-id="' + esc(s.id) + '" onclick="AdmSvc.saveSanadRate(this)">API রেট সেভ করুন</button>' +
+              '<div role="status" aria-live="polite"></div></div>' : '') +
             (isManual && !s.birth_options ? '<div style="font-size:12px;color:#64748b;margin-bottom:6px;">📎 ডকুমেন্ট সেটিং: <b>' + (Number(s.manual_doc_count) === 0 ? 'লাগবে না' : bn(s.manual_doc_count ?? 1) + 'টি') + '</b></div>' : '') +
             (!s.birth_options && s.documents_required && s.documents_required.length && (!isManual || Number(s.manual_doc_count) !== 0) ? '<div style="font-size:11px;color:#64748b;margin-bottom:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📄 ডকুমেন্ট: ' + esc(s.documents_required.map(docLabel).join(', ')) + '</div>' : '') +
           '</div>' +
@@ -3208,7 +3215,39 @@ TABS.cats = async () => {
   return TABS.services();
 };
 
+function parseSanadRate(value) {
+  const raw = value.trim().replace(/[০-৯]/g, ch => String(ch.charCodeAt(0)-0x09e6));
+  if (!raw) return null;
+  if (!/^[0-9]{1,8}(?:[.][0-9]{1,2})?$/.test(raw) || Number(raw)<=0)
+    throw new Error('শূন্যের বেশি রেট লিখুন। দশমিকের পর সর্বোচ্চ দুই ঘর দিন।');
+  return Number(raw);
+}
 window.AdmSvc = {
+  async saveSanadRate(button) {
+    const input = button.parentElement.querySelector('input');
+    const status = button.nextElementSibling;
+    if (button.disabled) return;
+    try {
+      const rate = parseSanadRate(input.value);
+      button.disabled = input.disabled = true;
+      status.textContent = 'সেভ হচ্ছে…';
+      const res = await ABC.api('/admin/services/' + encodeURIComponent(button.dataset.id), {
+        method:'PUT', body:{sanad_price:rate}
+      });
+      const saved = (await res.json()).service;
+      if (!res.ok || !saved || saved.sanad_price === undefined ||
+          (saved.sanad_price === null ? null : Number(saved.sanad_price)) !== rate)
+        throw new Error('রেট সেভ নিশ্চিত হয়নি। পেজ রিফ্রেশ করে দেখুন।');
+      const service = window._allAdminServices?.find(s => String(s.id) === button.dataset.id);
+      if (service) service.sanad_price = saved.sanad_price;
+      input.value = rate ?? '';
+      status.textContent = rate === null ? 'সাধারণ রেট চালু হয়েছে।' : 'API রেট সেভ হয়েছে ৳' + bn(rate);
+    } catch (err) {
+      status.textContent = err.message || 'সেভ ব্যর্থ হয়েছে। আবার চেষ্টা করুন।';
+    } finally {
+      button.disabled = input.disabled = false;
+    }
+  },
   async moveSvc(id, dir) {
     const r = await ABC.api('/admin/services?view=catalog');
     const list = (await r.json()).services || [];
@@ -3419,7 +3458,7 @@ window.AdmSvc = {
         '<textarea id="esv_man_inst" rows="3" style="width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:10px;font-size:13px;background:#ffffff;">' + esc(s.manual_instructions || '') + '</textarea></div>' +
         documentCountField('esv_doccount', s.manual_doc_count) +
       '</div>' +
-      (s.engine_id === 'birth-final' ? fld('Bdris Sanad API (৳) · খালি রাখলে Bdris Sanad-এর রেট', 'number', 'esv_sanad', s.sanad_price ?? '') : '') +
+      (s.engine_id === 'birth-final' ? fld('Bdris Sanad API (৳) · খালি রাখলে Bdris Sanad-এর রেট', 'text', 'esv_sanad', s.sanad_price ?? '') : '') +
       fld(s.engine_id === 'birth-final' ? 'Bdris Sanad ও ম্যানুয়াল (৳) *' : isManual && s.manual_birth_gender ? 'সাধারণ অর্ডার ফি (৳) *' : 'দাম (৳) *', 'number', 'esv_price', s.price) +
       (isManual && s.manual_birth_gender === 'female' ? birthRateFields(s) : '') +
       '<div class="field"><label>স্ট্যাটাস</label><select id="esv_status">' +
@@ -3430,6 +3469,11 @@ window.AdmSvc = {
       '<button class="btn" onclick="AdmSvc.save(\'' + id + '\')" style="width:100%;padding:12px;font-weight:700;margin-top:10px;">💾 পরিবর্তন সংরক্ষণ করুন</button>');
   },
   async save(id) {
+    let sanadRate;
+    if (document.getElementById('esv_sanad')) {
+      try { sanadRate = parseSanadRate(v('esv_sanad')); }
+      catch (err) { alert(err.message); return; }
+    }
     const docs = parseDocsInput(v('esv_docs'));
     const type = document.getElementById('esv_type').value;
     const rateFields = [...document.querySelectorAll('[data-birth-rate-year]')];
@@ -3444,7 +3488,7 @@ window.AdmSvc = {
       name_bn: v('esv_bn'),
       type: type,
       price: Number(v('esv_price')) || 0,
-      ...(document.getElementById('esv_sanad') ? { sanad_price: v('esv_sanad') === '' ? null : Number(v('esv_sanad')) } : {}),
+      ...(document.getElementById('esv_sanad') ? { sanad_price: sanadRate } : {}),
       status: document.getElementById('esv_status').value,
       category_id: document.getElementById('esv_cat').value || null,
       documents_required: docs,
