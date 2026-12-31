@@ -501,3 +501,63 @@ test('edit re-create: inspect-changed BRN/DOB overwritten by stored identity', a
   expect(body.record.brn).toBe('12345678901234567');
   expect(body.nameEn).toBe('Edited Name');
 });
+
+describe('Bdris Sanad api',()=>{
+  const input={brn:'20000000000000001',dob:'15-08-2000',nonce:'test-nonce-123456'};
+  const record={brnNo:input.brn,dateOfBirth:'15/08/2000',nameEn:'Fixture',registrationOffice:'Example',gender:'Male'};
+  const challenge={status:'captcha_required',captcha_key:'private',captcha_image:'data:image/png;base64,iVBORw0KGgoAAA=='};
+  let server,provider;
+  const original=process.env.BDX_BIRTH2_API_KEY;
+  beforeEach(()=>{
+    process.env.BDX_BIRTH2_API_KEY='fixture';
+    server=express();
+    server.use(express.json(),(req,res,next)=>{req.user={id:'u1'};next();});
+    server.use(MOUNT,chargeGate(ENGINE,'birth',MOUNT,{db,serviceCredits}),require('../../lib/bdrisSanad').handle,downstream('success',[],[]));
+    provider=jest.spyOn(global,'fetch');
+    routeDb();
+  });
+  afterEach(()=>{
+    provider.mockRestore();
+    if(original==null)delete process.env.BDX_BIRTH2_API_KEY;
+    else process.env.BDX_BIRTH2_API_KEY=original;
+  });
+  const post=body=>request(server).post(MOUNT+'/api/sanad').send(body);
+  test('manual captcha is bound to the original lookup and only the final record charges',async()=>{
+    provider.mockResolvedValueOnce(Response.json(challenge)).mockResolvedValueOnce(Response.json({response:record}));
+    const first=await post(input).expect(200);
+    expect(first.body.challenge).toBeTruthy();
+    expect(first.text).not.toContain('private');
+    expect(serviceCredits.payForService).not.toHaveBeenCalled();
+    const second={...input,challenge:first.body.challenge,captcha:'TEST'};
+    await post({...second,dob:'01-01-2000'}).expect(410);
+    const result=await post(second).expect(200);
+    expect(result.body.data).toMatchObject({brn:input.brn,dob:'15/08/2000',office1:'Example',nameEn:'Fixture',sex:'Male'});
+    expect(result.body.idempotency_key).toMatch(/^sanad-/);
+    routeDb({chargedOrder:true});
+    await request(server).post(MOUNT+'/generate-pdf').send({idempotency_key:result.body.idempotency_key}).expect(200);
+    expect(provider.mock.calls[1][0].searchParams.get('captcha_key')).toBe('private');
+    await post(second).expect(410);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(serviceCredits.payForService).toHaveBeenCalledTimes(1);
+  });
+  test('cached provider response still uses the existing service fee',async()=>{
+    provider.mockResolvedValueOnce(Response.json({from_cache:true,response:record}));
+    await post(input).expect(200);
+    expect(serviceCredits.payForService).toHaveBeenCalledTimes(1);
+  });
+  test('wrong captcha and mismatched records stay unpaid',async()=>{
+    provider.mockResolvedValueOnce(Response.json({...challenge,status:'captcha_wrong'}))
+      .mockResolvedValueOnce(Response.json({response:{...record,brnNo:'20000000000000002'}}))
+      .mockResolvedValueOnce(Response.json({response:{...record,dateOfBirth:'12/01/2000'}}));
+    expect((await post(input)).body.wrong).toBe(true);
+    await post(input).expect(422);
+    await post(input).expect(422);
+    expect(serviceCredits.payForService).not.toHaveBeenCalled();
+  });
+  test('invalid input and insufficient funds never reach provider',async()=>{
+    await post({...input,dob:'31-02-2000'}).expect(400);
+    routeDb({balance:0});
+    await post(input).expect(402);
+    expect(provider).not.toHaveBeenCalled();
+  });
+});

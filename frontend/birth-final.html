@@ -252,6 +252,16 @@
     .robot-card,.robot-box,.robot-box path,.birth-dialog { transition:none !important; animation:none !important; }
     .robot-spin { animation:none !important; }
   }
+#sanadDialog{width:min(420px,92vw);max-height:90dvh;margin:auto;padding:22px;border:0;border-radius:18px;color:#183450;background:white;box-shadow:0 18px 60px #102a4340}
+#sanadDialog::backdrop{background:#0b203679}
+#sanadDialog h2{font-size:20px;margin:0 0 12px}
+#sanadDialog p{font-size:14px;line-height:1.65;margin:10px 0}
+#sanadStatus{color:#a83222}
+#sanadImage{display:block;max-width:100%;margin:12px auto}
+#sanadAnswer{width:100%;padding:10px;border:1px solid #95adc3;border-radius:9px;font-size:18px;margin-top:6px}
+.sanadActions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.sanadActions button{flex:1;min-width:110px}
+#sanadOpen[hidden]{display:none!important}
 </style>
 <link rel="stylesheet" href="/css/flagship-layout.css?v=20261110-1">
 <link rel="stylesheet" href="/css/registration-layout.css?v=20261110-1">
@@ -323,6 +333,7 @@
           </div>
           <div class="birth-data-actions">
             <button type="button" class="btn birth-verify-button" id="b1" onclick="openCaptcha()" aria-haspopup="dialog" aria-controls="w2">যাচাই করে তথ্য আনুন →</button>
+            <button type="button" class="btn-secondary" id="sanadOpen" aria-haspopup="dialog" aria-controls="sanadDialog">Bdris Sanad api</button>
             <button type="button" class="btn-secondary" id="bEditIdentity" onclick="editIdentity()" hidden>নম্বর বা তারিখ বদলান</button>
           </div>
         </div>
@@ -379,6 +390,22 @@
         </div>
         <div class="birth-notice" id="birthCaptchaNotice"></div>
       </div>
+    </dialog>
+    <dialog id="sanadDialog" aria-labelledby="sanadTitle">
+      <form id="sanadForm">
+        <h2 id="sanadTitle">Bdris Sanad api</h2>
+        <p>তথ্য আনতে জন্ম নিবন্ধন নম্বর ও জন্মতারিখ BD-X-এ পাঠানো হবে। সফল হলে সনদের নির্ধারিত সেবা ফি একবার কাটা হবে।</p>
+        <div id="sanadChallenge" hidden>
+          <img id="sanadImage" alt="BD-X ক্যাপচা">
+          <label for="sanadAnswer">ছবির অক্ষর ও সংখ্যা লিখুন</label>
+          <input id="sanadAnswer" autocomplete="off" maxlength="16" spellcheck="false">
+        </div>
+        <p id="sanadStatus" role="status"></p>
+        <div class="sanadActions">
+          <button type="button" id="sanadClose" class="btn-secondary">বন্ধ করুন</button>
+          <button type="submit" class="btn birth-verify-button" id="sanadSend">তথ্য আনুন</button>
+        </div>
+      </form>
     </dialog>
 
   </div>
@@ -702,6 +729,11 @@ function syncVerificationControls(){
   const initial=document.getElementById('b1');
   initial.hidden=verified||S.manual;
   initial.disabled=pending;
+  const alternative=document.getElementById('sanadOpen');
+  if(alternative){
+    alternative.hidden=verified||S.manual;
+    alternative.disabled=pending||S.creating||S.verifyUnconfirmed;
+  }
   initial.textContent=pending?'অপেক্ষা করুন…':'যাচাই করে তথ্য আনুন →';
   const edit=document.getElementById('bEditIdentity');
   edit.hidden=!locked||verified||S.manual;
@@ -1021,6 +1053,7 @@ syncVerificationControls();
   document.getElementById('waFab').onclick=()=>{window.open('https://wa.me/8801835414122?text='+encodeURIComponent('আমি '+u.name+' (ফোন: '+u.phone+')। জন্ম সনদ সম্পর্কে জানতে চাই।'),'_blank');};
 })();
 </script>
+<script src="/js/bdris-sanad.js?v=1"></script>
 </body>
 </html>
 

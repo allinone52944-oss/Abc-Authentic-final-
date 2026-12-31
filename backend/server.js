@@ -256,7 +256,7 @@ try {
   bdrisEngine = require('../engines/birth-final/index.js');
   bdrisEngine.init({});
   app.use('/api/bdris-engine', requireAuth, bdrisEngineLimiter,
-    chargeGate('birth-final', 'birth', '/api/bdris-engine'), bdrisEngine.getApp());
+    chargeGate('birth-final', 'birth', '/api/bdris-engine'), require('./lib/bdrisSanad').handle, bdrisEngine.getApp());
   safeLog('[engines] mounted birth-final at /api/bdris-engine');
 } catch (e) {
   safeLog('[engines] birth-final not mounted:', e.message);

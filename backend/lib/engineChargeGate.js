@@ -93,6 +93,7 @@ function policyFor(engineKind, relPath, method) {
   if (engineKind === 'birth' && method === 'GET' && relPath === '/api/altcha-challenge') return 'free';
   if (engineKind === 'birth' && method === 'POST' && relPath === '/api/manual-preview') return 'manual';
   if (method === 'POST' && relPath === '/api/solve-captcha') return 'free';
+  if (engineKind === 'birth' && method === 'POST' && relPath === '/api/sanad') return 'verify';
   if (method === 'POST' && relPath === '/api/verify') return 'verify';
   if (engineKind === 'birth') {
     if (method === 'POST' && (relPath === '/api/preview' || relPath === '/generate-pdf' || relPath === '/api/manual-pdf')) return 'render';
@@ -507,6 +508,12 @@ function chargeGate(engineId, engineKind, mount, deps) {
       }
 
       let attemptKey = attemptKeyOf(req.body);
+      if (isBirth && rel === '/api/sanad') {
+        attemptKey = require('./bdrisSanad').attempt(userId,req.body);
+        if (!attemptKey) return gateError(res,400,'INVALID_ATTEMPT','নিবন্ধন নম্বর ও জন্মতারিখ যাচাই করুন।');
+      } else if (isBirth && attemptKey?.startsWith('sanad-')) {
+        return gateError(res,400,'INVALID_ATTEMPT','নতুন করে যাচাই করুন।');
+      }
       if (isBirth && attemptKey?.startsWith(MANUAL_KEY_PREFIX)) {
         return gateError(res, 400, 'INVALID_ATTEMPT', 'নতুন করে BDRIS যাচাই শুরু করুন।');
       }
