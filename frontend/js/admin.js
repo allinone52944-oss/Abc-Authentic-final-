@@ -4597,6 +4597,9 @@ TABS.settings = async () => {
           '<div class="field" style="margin-top:14px;"><label>🔐 QR + ছবি যাচাই — Gateway API Key (my-api.top, Password Protected)</label>' +
           '<input type="password" id="st_qr_key" value="" placeholder="নতুন API key বসান (খালি রাখলে অপরিবর্তিত থাকবে)" autocomplete="new-password">' +
           '<div class="s" style="margin-top:4px;">' + (((s.qr_verify || {}).api_key_env) ? '✅ Key সেট আছে (ENV)' : ((s.qr_verify || {}).api_key_set ? '✅ Key সেট আছে' : '❌ Key সেট নেই — QR যাচাই সেবা কাজ করবে না')) + '</div></div>' +
+          '<label class="field" style="display:flex;gap:10px;align-items:center;margin:16px 0"><input type="checkbox" id="st_qr_bdx" style="width:auto" ' +
+          ((s.qr_verify || {}).bdx_enabled === false ? '' : 'checked') +
+          '> QR সার্ভার ২ · BD-X ব্যাকআপ চালু রাখুন</label>' +
           ta('📩 অর্ডার সফল মেসেজ টেমপ্লেট', 'st_wa_order_msg', ((s.whatsapp || {}).order_completed_msg) || '', 'প্লেসহোল্ডার: {name} {order_number} {service_name}') +
           ta('📩 রিচার্জ সফল মেসেজ টেমপ্লেট', 'st_wa_recharge_msg', ((s.whatsapp || {}).recharge_approved_msg) || '', 'প্লেসহোল্ডার: {name} {amount} {balance}') +
         '</div>' +
@@ -4824,7 +4827,7 @@ window.AdmSt = {
         },
         voice_greeting: vg,
         whatsapp: waBody,
-        qr_verify: {},
+        qr_verify: { bdx_enabled: document.getElementById('st_qr_bdx').checked },
       };
       if (newToken) {
         waBody.access_token = newToken;

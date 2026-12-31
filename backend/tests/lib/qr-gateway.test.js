@@ -32,3 +32,19 @@ test('an interrupted body is a gateway error without leaking transport details',
     ok: false, error: 'GATEWAY_RESPONSE_INTERRUPTED', upstreamStatus: 200,
   });
 });
+
+test.each([
+  [200,{success:true,result:{success:true},http_status:200,charged:true},{ok:true,verified:true,charged:15}],
+  [200,{success:true,result:{success:true},http_status:200,charged:false},{ok:true,verified:true,charged:0}],
+  [400,{success:false,message:'Verification request failed'},{ok:true,verified:false}],
+  [200,{success:true,result:{success:false},http_status:200},{ok:false}],
+  [502,{success:false,message:'Service unavailable'},{ok:false}]
+])('BD-X validates photo verification response %i %#',async(status,body,result)=>{
+  const f=jest.spyOn(globalThis,'fetch').mockResolvedValue(Response.json(body,{status}));
+  await expect(verify({...request,bdx:true})).resolves.toMatchObject(result);
+  const [url,init]=f.mock.calls[0];
+  expect(url).toBe('https://api.bd-x.com/api-portal/api/nid-secure-gateway.php?key=test-key');
+  expect(init.redirect).toBe('error');
+  expect([...init.body.keys()]).toEqual(['photo_file','qr_file']);
+  expect(f).toHaveBeenCalledTimes(1);
+});

@@ -49,7 +49,12 @@ function numOrNull(v) {
  *   charged:(number|null), remainingBalance:(number|null), body:object}
  *   | {ok:false, error:string}>}
  */
-async function verify({ apiKey, photo, qr, url }) {
+async function verify({ apiKey, photo, qr, url, bdx = false }) {
+  if (bdx) {
+    const target = new URL('https://api.bd-x.com/api-portal/api/nid-secure-gateway.php');
+    target.searchParams.set('key', apiKey);
+    url = target.href;
+  }
   const endpoint = url || process.env.QR_GATEWAY_URL || DEFAULT_GATEWAY_URL;
   if (!apiKey) return { ok: false, error: 'GATEWAY_NOT_CONFIGURED' };
   if (!photo || !photo.buffer || !qr || !qr.buffer) {
@@ -69,7 +74,8 @@ async function verify({ apiKey, photo, qr, url }) {
   try {
     res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'X-API-Key': apiKey },
+      redirect: 'error',
+      headers: bdx ? {} : { 'X-API-Key': apiKey },
       body: form,
       signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
     });
@@ -88,11 +94,25 @@ async function verify({ apiKey, photo, qr, url }) {
   if (!body || typeof body !== 'object') {
     return { ok: false, error: 'GATEWAY_BAD_RESPONSE (HTTP ' + res.status + ')', upstreamStatus: res.status };
   }
+  if (bdx) {
+    // Never persist proxy payloads, URLs, or arbitrary upstream error text.
+    if (res.ok && body.success === true && body.result?.success === true &&
+        body.http_status === 200) {
+      return { ok:true, verified:true, charged:body.charged === true ? 15 : body.charged === false ? 0 : null,
+        remainingBalance:null, message:'Verification completed successfully' };
+    }
+    const reason = String(body.message || '').trim();
+    if (body.success === false && !body.charged && [200,400,422].includes(res.status) &&
+        /^(verification request failed|record not found|face mismatch)\.?$/i.test(reason)) {
+      return {ok:true, verified:false, charged:0, message:reason};
+    }
+    return {ok:false, error:'BDX_UNAVAILABLE', upstreamStatus:res.status};
+  }
   const verified = isVerified(body);
   const message = String(body.message || body.error || '').slice(0, 300);
   const unavailable = !verified && /service temporarily unavailable/i.test(message);
   if (!res.ok || unavailable) {
-    return { ok: false, error: message || ('HTTP ' + res.status), upstreamStatus: res.status };
+    return { ...((verified || body.success === true || Number(body.charged) > 0) ? {chargeUncertain:true} : {}), ok: false, error: message || ('HTTP ' + res.status), upstreamStatus: res.status };
   }
   return {
     ok: true,

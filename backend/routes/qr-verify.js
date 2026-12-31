@@ -125,6 +125,20 @@ async function getGatewayKey() {
 // cases (never called in production).
 router.__resetKeyCache = () => { _keyCache = { at: 0, key: '' }; };
 
+async function backupKey() {
+  const key = process.env.BDX_QR_API_KEY?.trim() || process.env.BDX_NID_API_KEY?.trim();
+  if (!key) return '';
+  const {rows} = await db.query("SELECT value FROM settings WHERE key = 'qr_verify' LIMIT 1");
+  const raw = rows[0]?.value;
+  const settings = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  return settings?.bdx_enabled === false ? '' : key;
+}
+
+function filePair(photo, qr, userId, key) {
+  return crypto.createHmac('sha256', key).update('qr-backup-v1:' + userId + ':' + photo.buffer.length + ':')
+    .update(photo.buffer).update(qr.buffer).digest('hex');
+}
+
 router.get('/price', requireAuth, async (req, res) => {
   try {
     const { allowed, price, serviceId } = await getServicePrice(req.user.id);
@@ -242,6 +256,14 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
     let idem = String((req.body && req.body.idempotency_key) || '').trim().slice(0, 80);
     if (!idem) idem = 'qr-' + crypto.randomUUID();
 
+    const backup = req.body?.gateway === 'bdx';
+    const source = req.body?.backup_for;
+    if (backup) {
+      if (typeof source !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(source))
+        return res.status(400).json({error:'INVALID_BACKUP'});
+      idem = 'bdx-' + source;
+    } else if (idem.startsWith('bdx-')) return res.status(400).json({error:'INVALID_KEY'});
+
     // Retry of an already-recorded verification → return the
     // stored outcome; never call (or pay) the gateway twice.
     // A FAILED attempt is recorded too (premium flow, 2026-10-22)
@@ -314,12 +336,26 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       }
     }
 
-    const apiKey = await getGatewayKey();
+    const apiKey = backup ? await backupKey() : await getGatewayKey();
     if (!apiKey) {
       return res.status(503).json({
         error: 'GATEWAY_NOT_CONFIGURED',
         message: 'সেবাটি এখনো প্রস্তুত নয় — অ্যাডমিনকে জানান।',
       });
+    }
+
+    if (backup) {
+      // A failed primary order grants exactly one user-initiated retry.
+      // Claim before placing a wallet hold, including across processes.
+      const claim = await db.query(
+        `UPDATE orders SET data = data - 'bdx_pair' || '{"bdx_claimed":true}'::jsonb
+          WHERE id=$1 AND user_id=$2 AND service_id=$3 AND status='failed' AND price=0
+            AND created_at > now() - interval '10 minutes'
+            AND data->>'gateway_error'='true' AND data->>'charge_uncertain'='false'
+            AND data->>'bdx_pair'=$4 AND data->>'bdx_price'=$5
+          RETURNING id`, [source,req.user.id,serviceId,filePair(photoFile,qrFile,req.user.id,apiKey),String(price)]);
+      if (!claim.rows.length) return res.status(409).json({error:'BACKUP_NOT_AVAILABLE',charged:null,
+        message:'বিকল্প চেষ্টা ব্যবহার হয়েছে বা মেয়াদ শেষ। আবার পাঠানোর আগে ইতিহাস দেখুন।'});
     }
 
     // AUDIT #9 (2026-11-05): HOLD the wallet amount BEFORE the
@@ -380,6 +416,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
     try {
       result = await adapter.verify({
         apiKey,
+        ...(backup ? {bdx:true} : {}),
         photo: { buffer: photoFile.buffer, name: photoFile.originalname, mime: photoFile.mimetype },
         qr: { buffer: qrFile.buffer, name: qrFile.originalname, mime: qrFile.mimetype },
       });
@@ -406,14 +443,21 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
     }
     if (!result.ok) {
       const released = !held || await releaseHoldBestEffort(req.user.id, serviceId, ref);
+      const outage = [500,502,503,504].includes(result.upstreamStatus) ||
+        /service temporarily unavailable/i.test(result.error);
+      const retryKey = !backup && released && !result.chargeUncertain && outage &&
+        !/^GATEWAY_/.test(result.error) ? await backupKey().catch(()=>'') : '';
       const orderId = await recordFailedOrder(req.user.id, serviceId, idem, {
         subject_ref: subjectRef || null, verified: false, gateway_error: true,
         charge_uncertain: !released,
+        ...(retryKey ? {bdx_pair:filePair(photoFile,qrFile,req.user.id,retryKey),bdx_price:price} : {}),
+        ...(backup ? {gateway:'bdx', backup_for:source} : {}),
         reason: String(result.error || '').slice(0, 200), gateway_charged: 0,
       });
       safeLog('[qr-verify] gateway error for user', req.user.id, ':', result.error,
         'upstream_http=' + (result.upstreamStatus || 'unknown'));
       return res.status(424).json({
+        ...(retryKey && orderId ? {backupFor:orderId, backupPrice:price} : {}),
         error: 'GATEWAY_ERROR',
         charged: released ? 0 : null,
         message: released ? 'যাচাই সার্ভার সাময়িকভাবে সাড়া দিচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।'
@@ -559,7 +603,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
     if (serviceId) {
       // PARTIAL idempotency index (migration 019) — the conflict
       // target must repeat its predicate (see routes/nid.js).
-      const orderData = JSON.stringify({ subject_ref: subjectRef || null, verified: true, gateway_charged: result.charged, gateway_balance: result.remainingBalance });
+      const orderData = JSON.stringify({ subject_ref: subjectRef || null, verified: true, ...(backup ? {gateway:'bdx', backup_for:source, gateway_unit:'credits'} : {}), gateway_charged: result.charged, gateway_balance: result.remainingBalance });
       const doInsert = () => db.query(
         `INSERT INTO orders (user_id, service_id, status, data, price, idempotency_key)
          VALUES ($1, $2, 'completed', $3, $4, $5)

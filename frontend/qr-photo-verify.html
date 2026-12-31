@@ -19,6 +19,15 @@
     margin-bottom: 20px;
     max-width: 640px;
   }
+  #backupBox[hidden], #goBtn[hidden] { display:none !important; }
+  #backupBox { margin:16px 0; padding:16px; background:linear-gradient(130deg,#102640,#123c45);
+    border:1px solid #28616a; border-radius:16px; color:#fff; line-height:1.6; }
+  #backupBox strong { color:#8bf1d6; font-size:16px; }
+  #backupBox p { margin:6px 0 12px; font-size:14px; color:#edf6ff; }
+  #backupBtn { background:#8bf1d6;color:#103438;white-space:normal;width:100%;font-weight:700;
+    border-radius:10px;padding:13px;cursor:pointer;border:none;font-size:16px; }
+  #backupBtn:focus-visible { outline:3px solid white;outline-offset:3px; }
+  #backupBtn:disabled { opacity:.6;cursor:wait; }
   .spin {
     display: inline-block; width: 20px; height: 20px;
     border: 3px solid rgba(37,99,235,0.25); border-top-color: var(--primary-600);
@@ -132,7 +141,13 @@
           </label>
         </div>
 
-        <button type="submit" class="btn btn-primary" id="goBtn" style="width:100%; padding:14px; font-size:16px; font-weight:700;">
+        <section id="backupBox" hidden aria-live="polite">
+          <strong>সার্ভার ২ · BD-X</strong>
+          <p>প্রথম সার্ভারে যাচাই হয়নি। নিচের বোতাম চাপলে একই ছবি ও QR কোড BD-X-এ যাবে। সফল হলে ফি ৳<span id="backupPrice"></span>। ১০ মিনিটের মধ্যে একবার চেষ্টা করতে পারবেন।</p>
+          <button type="submit" id="backupBtn" disabled>সার্ভার ২ দিয়ে যাচাই করুন</button>
+          <button type="button" id="returnPrimary" style="background:transparent;border:0;color:#fff;width:100%;padding:12px 4px 0;cursor:pointer">সার্ভার ১-এ ফিরুন</button>
+        </section>
+        <button type="submit"  class="btn btn-primary" id="goBtn" style="width:100%; padding:14px; font-size:16px; font-weight:700;">
           ✅ যাচাই করুন
         </button>
         <div class="note">
@@ -149,7 +164,22 @@
   const API = '/qr-verify'; // ABC.api() prepends '/api' itself
   const bn = (n) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[d]);
   let currentIdem = null;
+  let backupFor = null, sending = false;
+  const box2 = document.getElementById('backupBox');
+  const btn2 = document.getElementById('backupBtn');
+  const primary = document.getElementById('goBtn');
+  function offerBackup(id, price) {
+    backupFor = id;
+    box2.hidden = !id;
+    btn2.disabled = !id;
+    primary.hidden = Boolean(id);
+    primary.style.display = id ? 'none' : '';
+    if (id) document.getElementById('backupPrice').textContent = bn(price);
+  }
 
+  document.getElementById('returnPrimary').addEventListener('click',()=>{
+    if (!sending && !currentIdem) offerBackup(null);
+  });
   function showErr(msg) {
     const e = document.getElementById('errBox');
     e.textContent = msg; e.classList.add('on');
@@ -231,6 +261,8 @@
   function bindDrop(inputId, prevId, nameId) {
     const inp = document.getElementById(inputId);
     inp.addEventListener('change', () => {
+      offerBackup(null);
+      currentIdem = null;
       const f = inp.files && inp.files[0];
       document.getElementById(nameId).textContent = f ? f.name : '';
       const prev = document.getElementById(prevId);
@@ -256,6 +288,9 @@
 
   document.getElementById('vform').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (sending) return;
+    const backup = e.submitter === btn2;
+    if (backup !== Boolean(backupFor)) return;
     const photo = document.getElementById('photoFile').files[0];
     const qr = document.getElementById('qrFile').files[0];
     if (!qr) return showErr('⚠️ QR কোডের ছবি দিন।');
@@ -263,7 +298,10 @@
     const bad = fileErr(qr) || fileErr(photo);
     if (bad) return showErr('⚠️ ' + bad);
 
-    const btn = document.getElementById('goBtn');
+    const btn = backup ? btn2 : primary;
+    sending = true;
+    const uploads = ['photoFile','qrFile'].map(id=>document.getElementById(id));
+    uploads.forEach(input=>input.disabled=true);
     btn.disabled = true;
     btn.innerHTML = '<span class="spin"></span>যাচাই হচ্ছে — কিছুটা সময় লাগতে পারে...';
     document.getElementById('errBox').classList.remove('on');
@@ -277,11 +315,19 @@
     fd.append('photo', photo);
     fd.append('qr_image', qr);
     fd.append('idempotency_key', currentIdem);
+    if (backup) {
+      fd.append('gateway','bdx');
+      fd.append('backup_for',backupFor);
+    }
 
     try {
       const r = await ABC.api(API + '/verify', { method: 'POST', body: fd, timeout: 150000, skip503Retry: true });
       const d = await r.json().catch(() => ({}));
-      currentIdem = null; // definitive answer received — next attempt is a new one
+      if (r.status >= 500 && !d.error) throw new Error('Unconfirmed response');
+      currentIdem = null;
+      if (backup) offerBackup(null);
+      else if (r.status === 424 && d.error === 'GATEWAY_ERROR' && d.charged === 0 && d.backupFor)
+        offerBackup(d.backupFor,d.backupPrice);
       if (r.status === 401) { location.href = '/login.html'; return; }
       if (r.ok && d.verified) {
         let html = '✅ <b>যাচাই সফল!</b> ছবির ব্যক্তির সঙ্গে QR-এর মালিক মিলেছে।'
@@ -301,9 +347,12 @@
       // Network-level failure: keep the same idempotency key so a
       // retry cannot double-charge if the first attempt landed.
       showErr('❌ সংযোগে সমস্যা হয়েছে। আবার চেষ্টা করুন — একই চেষ্টায় দুবার চার্জ কাটবে না।');
+    } finally {
+      sending = false;
+      uploads.forEach(input=>input.disabled=false);
+      btn.disabled = backup && !backupFor;
+      btn.textContent = backup ? 'সার্ভার ২ দিয়ে যাচাই করুন' : '✅ যাচাই করুন';
     }
-    btn.disabled = false;
-    btn.textContent = '✅ যাচাই করুন';
   });
 
   loadPrice();

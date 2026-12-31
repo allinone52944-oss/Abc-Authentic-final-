@@ -493,3 +493,40 @@ describe('POST /api/qr-verify/verify — gateway outcomes', () => {
     expect(wa.notifyServiceFailed).not.toHaveBeenCalled();
   });
 });
+
+describe('manual BD-X retry',()=>{
+  const id='12345678-1234-1234-1234-123456789abc';
+  beforeEach(()=>{process.env.BDX_QR_API_KEY='fixture';});
+  afterEach(()=>{delete process.env.BDX_QR_API_KEY;});
+  test('released primary 502 offers backup without automatic submission', async()=>{
+    const ledger=holdLedger({ref:'qr-verify-idem-1',price:50});
+    db.__routeQuery(holdRoutes(ledger,[['INSERT INTO orders',{rows:[{id}]}]]));
+    adapter.verify.mockResolvedValue({ok:false,error:'Service temporarily unavailable',upstreamStatus:502});
+    const r=await postVerify(request(app())).expect(424);
+    expect(r.body).toMatchObject({backupFor:id,backupPrice:50,charged:0});
+    expect(adapter.verify).toHaveBeenCalledTimes(1);
+  });
+  test.each([
+    {ok:false,error:'GATEWAY_UNREACHABLE'},
+    {ok:false,error:'Service temporarily unavailable',upstreamStatus:502,chargeUncertain:true}
+  ])('no backup on an ambiguous primary failure %#',async result=>{
+    const ledger=holdLedger({ref:'qr-verify-idem-1',price:50});
+    db.__routeQuery(holdRoutes(ledger,[['INSERT INTO orders',{rows:[{id}]}]]));
+    adapter.verify.mockResolvedValue(result);
+    const r=await postVerify(request(app())).expect(424);
+    expect(r.body.backupFor).toBeUndefined();
+  });
+  test('used, expired or mismatched source cannot call backup',async()=>{
+    db.__routeQuery(baseRoutes([['UPDATE orders SET data',{rows:[]}]]));
+    await postVerify(request(app())).field('gateway','bdx').field('backup_for',id).expect(409);
+    expect(adapter.verify).not.toHaveBeenCalled();
+  });
+  test('only one claimed retry uses the alternate key and never offers another retry',async()=>{
+    const ledger=holdLedger({ref:'qr-verify-bdx-'+id,price:50});
+    db.__routeQuery(holdRoutes(ledger,[['UPDATE orders SET data',{rows:[{id}]}],['INSERT INTO orders',{rows:[{id}]}]]));
+    adapter.verify.mockResolvedValue({ok:false,error:'BDX_UNAVAILABLE',upstreamStatus:502});
+    const r=await postVerify(request(app())).field('gateway','bdx').field('backup_for',id).expect(424);
+    expect(r.body.backupFor).toBeUndefined();
+    expect(adapter.verify).toHaveBeenCalledWith(expect.objectContaining({bdx:true,apiKey:'fixture'}));
+  });
+});

@@ -2748,6 +2748,7 @@ async function mergeQrVerifySetting(req, incoming) {
   const out = Object.assign({}, incoming);
   delete out.api_key_set;
   delete out.api_key_env;
+  if (typeof out.bdx_enabled !== 'boolean') out.bdx_enabled = existing.bdx_enabled !== false;
   const incomingKey = typeof out.api_key === 'string' ? out.api_key.trim() : '';
   const isNewKey = incomingKey !== '' && !incomingKey.startsWith('••••');
   if (isNewKey) {
