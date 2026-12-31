@@ -116,21 +116,23 @@
     const key = 'abc.sidebar.transfer.v1';
     root.addEventListener('click', e => {
       const a = e.target.closest('a');
-      const nav = root.closest('.sidebar nav');
+      const mobile = !!root.closest('#mobileServiceMenu') && root.clientWidth > 0;
+      const nav = mobile ? root : root.closest('.sidebar nav');
       if (!nav?.clientWidth || !a || a.target || a.origin !== location.origin ||
           e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       try {
         const fields = 'id type engine_id open serial category_id category_serial category_name_bn category_name name name_bn price manual_birth_group'.split(' ');
         const rows = panels.catalog.map(row => Object.fromEntries(fields.map(k => [k, row[k]])));
         sessionStorage.setItem(key, JSON.stringify({ rows, to: a.href, time: Date.now(),
-          top: nav.scrollTop, y: a.getBoundingClientRect().top }));
+          mobile, top: nav.scrollTop, y: a.getBoundingClientRect().top }));
       } catch {}
     });
     try {
       const saved = JSON.parse(sessionStorage.getItem(key));
       sessionStorage.removeItem(key);
       if (saved && saved.to === location.href && Date.now() - saved.time < 15000 &&
-          root.closest('.sidebar nav') && matchMedia('(min-width: 1024px)').matches) {
+          root.closest('.sidebar nav') && !!saved.mobile === matchMedia('(max-width: 1023px)').matches) {
+        if (saved.mobile) panels.mobileTop = saved.top;
         fillModes(panels, saved.rows, saved);
       }
     } catch {}
@@ -139,6 +141,9 @@
 
   function fillModes(panels, services, saved) {
     const nav = panels[0].details.closest?.('.sidebar nav');
+    const menu = panels[0].details.parentElement;
+    const mobile = menu?.closest('#mobileServiceMenu') && menu.clientWidth;
+    const mobileTop = panels.mobileTop ?? (mobile ? menu.scrollTop : 0);
     const top = saved?.top ?? nav?.scrollTop;
     panels.catalog = services;
     const query = new URLSearchParams(location.search);
@@ -167,7 +172,10 @@
       item.append(link);
       panel.list.append(item);
     }
-    if (nav?.clientWidth) {
+    if (mobile) {
+      menu.scrollTop = mobileTop;
+      delete panels.mobileTop;
+    } else if (!saved?.mobile && nav?.clientWidth) {
       nav.scrollTop = top;
       if (saved) {
         const active = [...nav.querySelectorAll('a')].find(a => a.href === saved.to);
@@ -178,6 +186,54 @@
 
   window.ServiceSidebar = { buildModes, fillModes };
 
+  function mobileMenu(root, panels, load) {
+    const tab = [...document.querySelectorAll('.m-tabbar .m-tab')].find(n => label(n) === 'সেবা');
+    if (!tab) return;
+    const narrow = matchMedia('(max-width: 1023px)');
+    const slot = document.createComment('service menu');
+    root.before(slot);
+    const dock = document.createElement('nav');
+    dock.id = 'mobileServiceMenu';
+    dock.className = 'service-dock';
+    dock.setAttribute('aria-label', 'সেবা মেনু');
+    dock.hidden = true;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = 'গুটিয়ে রাখুন ×';
+    dock.append(close);
+    document.body.append(dock);
+    let lastTop = panels.mobileTop ?? 0;
+    function show(open) {
+      if (!dock.hidden) lastTop = root.scrollTop;
+      dock.hidden = !open;
+      document.body.classList.toggle('has-service-dock', open);
+      tab.setAttribute('aria-expanded', String(open));
+      if (!open) {
+        slot.after(root);
+        return;
+      }
+      dock.append(root);
+      panels.mobileTop = lastTop;
+      root.scrollTop = lastTop;
+      if (panels.catalog) delete panels.mobileTop;
+      load();
+    }
+    tab.setAttribute('aria-controls', dock.id);
+    tab.addEventListener('click', e => {
+      if (!narrow.matches || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      show(dock.hidden);
+    }, true);
+    close.onclick = () => { show(false); tab.focus({ preventScroll: true }); };
+    document.addEventListener('keydown', e => {
+      if (!dock.hidden && e.key === 'Escape') close.click();
+    });
+    narrow.addEventListener('change', () => { if (!narrow.matches) show(false); });
+    if (panels.mobileTop != null && narrow.matches) show(true);
+    else tab.setAttribute('aria-expanded', 'false');
+  }
+
   function mountCategories(bar) {
     if (!window.ABC || !window.ServiceNavigation || bar.querySelector('#serviceMenu')) return;
     const entry = [...bar.querySelectorAll('.side-link')].find(node => label(node) === 'সকল সেবা');
@@ -187,6 +243,7 @@
     const panels = buildModes(root);
     // The dashboard already requests its catalog after authentication.
     if (document.body.classList.contains('flagship-dashboard')) {
+      mobileMenu(root, panels, () => {});
       window.ServiceSidebar.setCatalog = services => fillModes(panels, services);
       if (window.dashboardSidebarCatalog) window.ServiceSidebar.setCatalog(window.dashboardSidebarCatalog);
       return;
@@ -240,6 +297,7 @@
       if (desktop.matches && panels.some(panel => panel.details.open)) load();
     }
     for (const panel of panels) panel.details.addEventListener('toggle', loadVisibleMenu);
+    mobileMenu(root, panels, load);
     desktop.addEventListener('change', loadVisibleMenu);
     loadVisibleMenu();
   }

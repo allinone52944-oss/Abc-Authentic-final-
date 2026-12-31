@@ -88,13 +88,13 @@ test('collapsing one category survives navigation independently of its siblings'
   expect(visit().every(item => item.open)).toBe(true);
 });
 
-test('service handoff keeps scroll through live catalog refresh without storing extra fields', () => {
+test.each([false, true])('service handoff keeps scroll and excludes extra fields (mobile %s)', mobile => {
   const nav = { clientWidth: 230, scrollTop: 306, querySelectorAll: () => [] };
   const create = tag => ({ ...element(tag), closest: () => nav });
   const location = { origin: 'https://example.org', pathname: '/', search: '' };
   const storage = new Map();
   const context = {
-    URLSearchParams, location, window: {}, matchMedia: () => ({ matches: true }),
+    URLSearchParams, location, window: {}, matchMedia: () => ({ matches: mobile }),
     sessionStorage: { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k) },
     document: { readyState: 'loading', addEventListener() {}, createElement: create },
   };
@@ -104,13 +104,16 @@ test('service handoff keeps scroll through live catalog refresh without storing 
   const rows = [{ id: 'demo', name: 'Example', extra: 'not-for-storage' }];
   menu.fillModes(menu.buildModes(root), rows);
   const link = { origin: location.origin, href: location.origin + '/service-detail.html?id=demo', getBoundingClientRect: () => ({ top: 81 }) };
+  if (mobile) Object.assign(root, { clientWidth: 350, scrollTop: 306 });
   root.click({ target: { closest: () => link } });
   expect([...storage.values()][0]).not.toContain('not-for-storage');
   location.href = link.href;
   nav.scrollTop = 0;
   const panels = menu.buildModes(create('div'));
-  expect(nav.scrollTop).toBe(306);
+  const port = mobile ? { clientWidth: 350, scrollTop: 0, closest: () => true } : nav;
+  if (mobile) panels[0].details.parentElement = port;
+  expect(mobile ? panels.mobileTop : nav.scrollTop).toBe(306);
   expect(storage.size).toBe(0);
   menu.fillModes(panels, rows);
-  expect(nav.scrollTop).toBe(306);
+  expect(port.scrollTop).toBe(306);
 });

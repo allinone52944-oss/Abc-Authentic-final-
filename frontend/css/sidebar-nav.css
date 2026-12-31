@@ -157,3 +157,48 @@ body:is(.flagship-app,.flagship-dashboard) .sidebar nav,
 @media (min-width: 1024px) and (prefers-reduced-motion: no-preference) {
   @view-transition { navigation: auto; }
 }
+
+.service-dock[hidden] { display: none !important; }
+@media (max-width: 1023px) {
+  body:is(.flagship-app,.flagship-dashboard) :is(.main,.page,.m-content,#content,.m-tabbar) {
+    animation: none !important;
+  }
+  .service-dock {
+    position: fixed;
+    inset: auto 8px calc(78px + env(safe-area-inset-bottom)) 8px;
+    z-index: 199;
+    padding: 6px;
+    border: 1px solid #508270;
+    border-radius: 18px;
+    background: #08392d;
+    box-shadow: 0 -6px 24px #03251c26;
+    view-transition-name: service-dock;
+  }
+  #mobileServiceMenu.service-dock .service-sidebar-modes {
+    margin: 0;
+    block-size: min(30svh, 270px);
+    overscroll-behavior: contain;
+  }
+  .service-dock > button {
+    display: block;
+    margin-left: auto;
+    padding: 6px 14px;
+    min-height: 36px;
+    border: 0;
+    border-radius: 12px;
+    background: #ffffff16;
+    color: #fff;
+    font: inherit;
+    font-size: 14px;
+  }
+  body.has-service-dock { padding-bottom: calc(min(30svh, 270px) + 150px + env(safe-area-inset-bottom)) !important; }
+  html:has(.has-service-dock) { scroll-padding-bottom: calc(min(30svh, 270px) + 150px); }
+  .m-tabbar { view-transition-name: bottom-tabs; }
+  ::view-transition-group(service-dock), ::view-transition-group(bottom-tabs),
+  ::view-transition-new(service-dock), ::view-transition-new(bottom-tabs) { animation: none; }
+  ::view-transition-old(service-dock), ::view-transition-old(bottom-tabs) { display: none; }
+  ::view-transition-group(root) { animation-duration: 140ms; }
+}
+@media (max-width: 1023px) and (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+}
