@@ -263,7 +263,7 @@
 <script src="/js/sidebar-nav.js?v=20261202-3" defer></script>
   <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
   <script src="/js/service-success.js?v=20261201-1" defer></script>
-<link rel="stylesheet" href="/css/bdris-sanad.css?v=2">
+<link rel="stylesheet" href="/css/bdris-sanad.css?v=3">
 </head>
 <body class="has-tabbar flagship-app service-workspace page-birth-final">
 <div class="desktop">
@@ -298,8 +298,13 @@
     </div>
     <div class="wiz on" id="birthEntry">
       <section class="birth-panel birth-identity" id="w1" aria-labelledby="identityHeading">
+          <div class="birth-data-actions" role="group" aria-label="যাচাইয়ের সার্ভার বেছে নিন">
+            <button type="button" id="pick1" aria-pressed="true" aria-controls="entryFields" onclick="selectSanad(1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6"/></svg><span><b>BDRIS Sanad API 1</b><em>নম্বর, জন্মতারিখ, ইংরেজি নাম ও মোবাইল</em></span><strong id="rate1">…</strong></button>
+            <button type="button" id="pick2" aria-pressed="false" aria-controls="entryFields" onclick="selectSanad(2)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 12h5m-5 4h3m3 0 2 2 4-5"/></svg><span><b>BDRIS Sanad API 2</b><em>শুধু নিবন্ধন নম্বর ও জন্মতারিখ</em></span><strong id="rate2">…</strong></button>
+            <button type="button" class="btn-secondary" id="bEditIdentity" onclick="editIdentity()" hidden>নম্বর বা তারিখ বদলান</button>
+          </div>
         <h2 class="birth-heading" id="identityHeading">নিবন্ধনের তথ্য</h2>
-        <div class="birth-identity-fields">
+        <div class="birth-identity-fields" id="entryFields">
           <div class="field">
             <label for="brn">জন্ম নিবন্ধন নম্বর (১৭ সংখ্যা)</label>
             <input id="brn" name="brn" autocomplete="off" inputmode="numeric" placeholder="যেমন 20001234567890123">
@@ -322,11 +327,9 @@
             <span id="priceText">চার্জ লোড হচ্ছে…</span>
             <span>সফল যাচাইয়ে একবার কাটবে</span>
           </div>
-          <div class="birth-data-actions" role="group" aria-label="যাচাইয়ের সার্ভার বেছে নিন">
-            <button type="button" class="btn birth-verify-button" id="b1" onclick="openCaptcha()" aria-haspopup="dialog" aria-controls="w2"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6"/></svg><span><small>সার্ভার ১ · BDRIS</small><b id="primaryLabel">যাচাই করে তথ্য আনুন</b><em>নম্বর, জন্মতারিখ, ইংরেজি নাম ও মোবাইল</em></span></button>
-            <button type="button" class="btn-secondary" id="sanadOpen" aria-haspopup="dialog" aria-controls="sanadDialog"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 12h5m-5 4h3m3 0 2 2 4-5"/></svg><span><small>সার্ভার ২ · BD-X</small><b>Bdris Sanad api</b><em>শুধু নিবন্ধন নম্বর ও জন্মতারিখ</em></span></button>
-            <button type="button" class="btn-secondary" id="bEditIdentity" onclick="editIdentity()" hidden>নম্বর বা তারিখ বদলান</button>
-          </div>
+          <button type="button" class="btn birth-verify-button" id="b1" onclick="openCaptcha()" aria-haspopup="dialog" aria-controls="w2"><span id="primaryLabel">যাচাই করে তথ্য আনুন</span></button>
+          <button type="button" class="btn birth-verify-button" id="sanadOpen" hidden aria-haspopup="dialog" aria-controls="sanadDialog">তথ্য আনুন</button>
+
         </div>
         <div class="mode-switch" id="modeSwitch">
           <button type="button" class="btn-secondary" id="bManualMode" onclick="enterManual()">হাতে তথ্য পূরণ করুন</button>
@@ -384,7 +387,7 @@
     </dialog>
     <dialog id="sanadDialog" aria-labelledby="sanadTitle">
       <form id="sanadForm">
-        <header><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 12h5m-5 4h3m3 0 2 2 4-5"/></svg><div><small>সার্ভার ২ · BD-X</small><h2 id="sanadTitle">Bdris Sanad api</h2></div></header>
+        <header><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 12h5m-5 4h3m3 0 2 2 4-5"/></svg><div><small>সার্ভার ২ · BD-X</small><h2 id="sanadTitle">BDRIS Sanad API 2</h2></div></header>
         <div class="sanadBody">
         <p>তথ্য আনতে জন্ম নিবন্ধন নম্বর ও জন্মতারিখ BD-X-এ পাঠানো হবে। সফল হলে সনদের নির্ধারিত সেবা ফি একবার কাটা হবে।</p>
         <div class="sanadSummary"><span id="sanadIdentity"></span><strong id="sanadFee"></strong></div>
@@ -433,14 +436,18 @@ async function loadPrice(){
     const s = (d.services || []).find((x) => x.engine_id === 'birth-final');
     const el = document.getElementById('priceText');
     if (!el) return;
+    for(const n of [1,2]){
+      const rate=n===2?s?.sanad_price??s?.price:s?.price;
+      document.getElementById('rate'+n).textContent=Number(rate)>0?'৳'+bn(Number(rate)):'অনির্ধারিত';
+    }
     if (!s || !(Number(s.price) > 0)) { el.textContent = 'সেবা চার্জ নির্ধারণ করা নেই'; return; }
-    el.textContent = 'সেবা চার্জ: ৳' + bn(s.price);
+    updateSanadFee();
   } catch (e) {
     const el = document.getElementById('priceText');
-    if (el) el.textContent = 'সেবা চার্জ লোড করা যায়নি';
+    for(const n of [1,2])document.getElementById('rate'+n).textContent='—';if (el) el.textContent = 'সেবা চার্জ লোড করা যায়নি';
   }
 }
-const S={sessionId:null,brn:'',dob:'',nameEn:'',mobile:'',altchaPayload:null,robotState:'idle',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false,createAfterVerify:false,creating:false,captchaLoadedAt:0,manual:false,manualAttempts:new Map(),editOrderId:null};
+const S={server:1,sessionId:null,brn:'',dob:'',nameEn:'',mobile:'',altchaPayload:null,robotState:'idle',record:null,pdf:null,attemptKey:null,captchaPending:false,autoSolving:false,verifyUnconfirmed:false,editingIdentity:false,createAfterVerify:false,creating:false,captchaLoadedAt:0,manual:false,manualAttempts:new Map(),editOrderId:null};
 const recordFields=[
   ['office1','অফিসের নাম'],['office2','অফিসের ঠিকানা'],
   ['brn','জন্ম নিবন্ধন নম্বর'],['nameBn','নাম (বাংলা)'],['nameEn','নাম (ইংরেজি)'],
@@ -510,7 +517,7 @@ function syncEntryToRecord(){
   const recDob=document.getElementById('rec_dob');
   if(recBrn)recBrn.value=brn;
   if(recDob)recDob.value=dob?dob.replace(/-/g,'/'):'';
-  const nameEn=document.getElementById('nameEn').value.trim();
+  const nameEn=S.server===2?'':document.getElementById('nameEn').value.trim();
   const recName=document.getElementById('rec_nameEn');
   if(recName&&nameEn)recName.value=nameEn;
   const mobile=asciiDigits(document.getElementById('mobile').value).replace(/\D/g,'');
@@ -715,17 +722,45 @@ async function editBirthRecent(id){
     document.getElementById('w3').scrollIntoView({block:'start'});
   }catch(e){showErr(e.message||'কাজটি পাওয়া যায়নি।');}
 }
+function updateSanadFee(){
+  const rate=document.getElementById('rate'+S.server).textContent;
+  document.getElementById('priceText').textContent=rate==='—'?'চার্জ পাওয়া যায়নি':'সেবা চার্জ: '+rate;
+}
+function selectSanad(n){
+  if(S.server===n||S.record||S.manual||S.captchaPending||S.verifyUnconfirmed||S.creating)return;
+  if(S.attemptKey&&!S.record){S.attemptKey=null;S.editingIdentity=false;}
+  S.server=n;
+  S.createAfterVerify=false;
+  clearResultMessage();
+  resetRobot();
+  updateSanadFee();
+  const fields=document.getElementById('entryFields');
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+    fields.animate?.([{opacity:.5,transform:'translateY(-6px)'},{opacity:1,transform:'none'}],{duration:220});
+}
 function syncVerificationControls(){
   const pending=S.captchaPending;
   const verified=Boolean(S.record);
   const locked=Boolean(S.attemptKey)&&!S.editingIdentity;
   for(const id of ['brn','dob','nameEn','mobile'])document.getElementById(id).readOnly=pending||locked;
   const initial=document.getElementById('b1');
-  initial.hidden=verified||S.manual;
+  const second=S.server===2;
+  for(const n of [1,2]){
+    const card=document.getElementById('pick'+n);
+    card.setAttribute('aria-pressed',String(n===S.server));
+    card.disabled=verified||pending||S.creating||S.verifyUnconfirmed;
+  }
+  for(const id of ['nameEn','mobile']){
+    const input=document.getElementById(id);
+    input.closest('.field').hidden=second;
+    input.disabled=second;
+  }
+  document.getElementById('w3').hidden=second&&!verified&&!S.manual;
+  initial.hidden=verified||S.manual||second;
   initial.disabled=pending;
   const alternative=document.getElementById('sanadOpen');
   if(alternative){
-    alternative.hidden=verified||S.manual;
+    alternative.hidden=verified||S.manual||!second;
     alternative.disabled=pending||S.creating||S.verifyUnconfirmed;
   }
   document.getElementById('primaryLabel').textContent=pending?'অপেক্ষা করুন…':'যাচাই করে তথ্য আনুন';
@@ -824,6 +859,7 @@ captchaDialog.addEventListener('cancel',event=>{
 });
 
 function openCaptcha(){
+  if(S.server===2)return document.getElementById('sanadOpen').click();
   if(S.captchaPending||S.record||captchaDialog.open)return;
   const identity=readEntryIdentity();
   if(identity.error){S.createAfterVerify=false;showErr(identity.error);return;}
@@ -843,6 +879,17 @@ function editIdentity(){
   document.getElementById('brn').focus();
 }
 
+function applyVerifiedRecord(data){
+  const manual=snapshotManualRecordValues();
+  if(S.server===2){
+    for(const [key,,sources=[key]] of recordFields)
+      if(sources.some(k=>data[k])||key==='nameEn')delete manual[key];
+  }
+  S.record=data;
+  S.pdf=null;
+  fillRecordFields(S.record);
+  restoreManualRecordValues(manual);
+}
 async function step2(){
   if(!captchaDialog.open||S.captchaPending||S.robotState!=='verified'||!S.altchaPayload||S.record)return;
   let receivedRecord=false;
@@ -864,11 +911,7 @@ async function step2(){
     }
     receivedRecord=true;
     S.verifyUnconfirmed=false;
-    const manual=snapshotManualRecordValues();
-    S.record=j.data;
-    S.pdf=null;
-    fillRecordFields(S.record);
-    restoreManualRecordValues(manual);
+    applyVerifiedRecord(j.data);
     createNow=S.createAfterVerify;
     S.createAfterVerify=false;
     closeCaptcha(true);
@@ -926,6 +969,7 @@ async function step3(){
   const create=document.getElementById('b3');
   if(create.disabled||S.creating)return;
   if(!S.record){
+    if(S.server===2)return document.getElementById('sanadOpen').click();
     S.createAfterVerify=true;
     openCaptcha();
     return;
@@ -1047,7 +1091,7 @@ syncVerificationControls();
   document.getElementById('waFab').onclick=()=>{window.open('https://wa.me/8801835414122?text='+encodeURIComponent('আমি '+u.name+' (ফোন: '+u.phone+')। জন্ম সনদ সম্পর্কে জানতে চাই।'),'_blank');};
 })();
 </script>
-<script src="/js/bdris-sanad.js?v=2"></script>
+<script src="/js/bdris-sanad.js?v=3"></script>
 </body>
 </html>
 

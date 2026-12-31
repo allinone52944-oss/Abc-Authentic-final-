@@ -3419,7 +3419,8 @@ window.AdmSvc = {
         '<textarea id="esv_man_inst" rows="3" style="width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:10px;font-size:13px;background:#ffffff;">' + esc(s.manual_instructions || '') + '</textarea></div>' +
         documentCountField('esv_doccount', s.manual_doc_count) +
       '</div>' +
-      fld(isManual && s.manual_birth_gender ? 'সাধারণ অর্ডার ফি (৳) *' : 'দাম (৳) *', 'number', 'esv_price', s.price) +
+      fld(s.engine_id === 'birth-final' ? 'BDRIS Sanad API 1 ও ম্যানুয়াল (৳) *' : isManual && s.manual_birth_gender ? 'সাধারণ অর্ডার ফি (৳) *' : 'দাম (৳) *', 'number', 'esv_price', s.price) +
+      (s.engine_id === 'birth-final' ? fld('BDRIS Sanad API 2 (৳) · খালি রাখলে API 1-এর রেট', 'number', 'esv_sanad', s.sanad_price ?? '') : '') +
       (isManual && s.manual_birth_gender === 'female' ? birthRateFields(s) : '') +
       '<div class="field"><label>স্ট্যাটাস</label><select id="esv_status">' +
       ['active', 'disabled'].map(x => '<option value="' + x + '"' + (s.status === x ? ' selected' : '') + '>' + (x === 'active' ? '🟢 সক্রিয়' : '🔴 নিষ্ক্রিয়') + '</option>').join('') +
@@ -3443,6 +3444,7 @@ window.AdmSvc = {
       name_bn: v('esv_bn'),
       type: type,
       price: Number(v('esv_price')) || 0,
+      ...(document.getElementById('esv_sanad') ? { sanad_price: v('esv_sanad') === '' ? null : Number(v('esv_sanad')) } : {}),
       status: document.getElementById('esv_status').value,
       category_id: document.getElementById('esv_cat').value || null,
       documents_required: docs,

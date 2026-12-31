@@ -151,9 +151,9 @@ function txRefOf(engineId, attemptKey) {
 }
 
 // Same pricing rule as land.js getServicePrice / qr-verify.js.
-async function getEngineServicePrice(db, engineId, userId) {
+async function getEngineServicePrice(db, engineId, userId, sanad = false) {
   const r = await db.query(
-    'SELECT id, price FROM services WHERE engine_id = $1 AND status = \'active\' LIMIT 1',
+    'SELECT id, price, sanad_price FROM services WHERE engine_id = $1 AND status = \'active\' LIMIT 1',
     [engineId]
   );
   if (!r.rows.length) {
@@ -163,14 +163,15 @@ async function getEngineServicePrice(db, engineId, userId) {
     return { allowed: true, price: 0, serviceId: null };
   }
   const serviceId = r.rows[0].id;
-  const basePrice = Number(r.rows[0].price) || 0;
+  const special = sanad ? r.rows[0].sanad_price : null;
+  const basePrice = Number(special ?? r.rows[0].price) || 0;
   const ov = await db.query(
     'SELECT custom_price, access_enabled FROM user_services WHERE user_id = $1 AND service_id = $2 LIMIT 1',
     [userId, serviceId]
   );
   if (ov.rows.length) {
     if (ov.rows[0].access_enabled === false) return { allowed: false, price: 0, serviceId };
-    const cp = ov.rows[0].custom_price;
+    const cp = special ?? ov.rows[0].custom_price;
     return { allowed: true, price: cp !== null && cp !== undefined ? Number(cp) : basePrice, serviceId };
   }
   return { allowed: true, price: basePrice, serviceId };
@@ -395,7 +396,8 @@ function chargeGate(engineId, engineKind, mount, deps) {
         return gateError(res, 404, 'NOT_FOUND', 'এই পথটি দোকানের সেবার অংশ নয়।');
       }
 
-      const { allowed, price, serviceId } = await getEngineServicePrice(db, engineId, userId);
+      const { allowed, price, serviceId } = await getEngineServicePrice(db, engineId, userId,
+        engineKind === 'birth' && rel === '/api/sanad');
       if (!allowed) {
         return gateError(res, 403, 'SERVICE_ACCESS_DISABLED', 'এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।');
       }

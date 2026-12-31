@@ -173,6 +173,7 @@ router.get('/services', async (req, res) => {
         id: s.id, name: birth ? manualBirthOrder.catalogName : s.name,
         name_bn: birth ? manualBirthOrder.catalogName : s.name_bn, type: s.type,
         price: birth ? Math.min(...birthPrices) : Number(s.custom_price ?? s.price), serial: s.serial,
+        ...(s.engine_id === 'birth-final' ? { sanad_price: Number(s.sanad_price ?? s.custom_price ?? s.price) } : {}),
         ...(birth ? { manual_birth_group: true } : {}),
         featured: s.featured === true, show_on_dashboard: s.show_on_dashboard !== false,
         // category (null when uncategorized or category disabled -> grouped under অন্যান্য)

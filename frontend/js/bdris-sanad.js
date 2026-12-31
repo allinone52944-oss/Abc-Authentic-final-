@@ -64,19 +64,17 @@
       if(!r.ok||!j.success||!j.data||!j.idempotency_key){
         status.textContent=j.message||'তথ্য পাওয়া যায়নি। আবার চেষ্টা করুন।';return;
       }
-      const manual=snapshotManualRecordValues();
-      for(const field of recordFields)if((field[2]||[field[0]]).some(k=>j.data[k]))delete manual[field[0]];
-      Object.assign(S,{brn:attempt.brn,dob:attempt.dob,nameEn:j.data.nameEn||'',record:j.data,
+      Object.assign(S,{brn:attempt.brn,dob:attempt.dob,nameEn:j.data.nameEn||'',
         attemptKey:j.idempotency_key,pdf:null,editingIdentity:false,createAfterVerify:false,verifyUnconfirmed:false});
       el('brn').value=S.brn;
       el('dob').value=S.dob;
-      if(S.nameEn)el('nameEn').value=S.nameEn;
-      fillRecordFields(S.record);
-      restoreManualRecordValues(manual);
+      el('nameEn').value=S.nameEn;
+      applyVerifiedRecord(j.data);
       syncVerificationControls();
       dialog.close();
       hideFailReceipt();
       showOk('BD-X থেকে তথ্য এসেছে। ফাঁকা ঘরগুলো পূরণ করে সনদ তৈরি করুন।');
+      el('w3').scrollIntoView({block:'start'});
       loadBirthRecent();
       ABC.api('/auth/me').then(r=>r.ok?r.json():null).then(d=>showWalletBalance(d?.user)).catch(()=>{});
     }catch{

@@ -522,6 +522,13 @@ describe('Bdris Sanad api',()=>{
     else process.env.BDX_BIRTH2_API_KEY=original;
   });
   const post=body=>request(server).post(MOUNT+'/api/sanad').send(body);
+  test('API 2 uses its own rate and returns the paid record key',async()=>{
+    routeDb({serviceRow:{id:7,price:100,sanad_price:'18.50'}});
+    provider.mockResolvedValueOnce(Response.json({response:record}));
+    const r=await post(input).expect(200);
+    expect(r.body.idempotency_key).toMatch(/^sanad-/);
+    expect(serviceCredits.payForService.mock.calls.flat()).toContainEqual(expect.objectContaining({amount:18.5}));
+  });
   test('manual captcha is bound to the original lookup and only the final record charges',async()=>{
     provider.mockResolvedValueOnce(Response.json(challenge)).mockResolvedValueOnce(Response.json({response:record}));
     const first=await post(input).expect(200);

@@ -1943,6 +1943,12 @@ router.put('/services/:id', async (req, res) => {
     if (name_bn !== undefined) put('name_bn', name_bn || null);
     if (type !== undefined && ['manual', 'automated'].includes(type)) put('type', type);
     if (price !== undefined) put('price', Number(price) || 0);
+    if (req.body.sanad_price !== undefined) {
+      const rate = req.body.sanad_price;
+      if (rate !== null && (typeof rate !== 'number' || !(rate > 0) || !/^[0-9]{1,8}(?:[.][0-9]{1,2})?$/.test(String(rate))))
+        return res.status(400).json({ error: 'INVALID_SANAD_PRICE' });
+      put('sanad_price', rate);
+    }
     if (status !== undefined && ['active', 'disabled'].includes(status)) put('status', status);
     if (documents_required !== undefined) put('documents_required', JSON.stringify(documents_required));
     if (fields_required !== undefined) put('fields_required', JSON.stringify(fields_required));
