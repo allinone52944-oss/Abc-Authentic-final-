@@ -52,6 +52,27 @@ function isEmptyRecordResponse(response) {
   return emptyData && Object.keys(response).every(field => RESPONSE_STATUS_FIELDS.has(field));
 }
 
+// Some 400/404 misses use a flat body or omit the proxy's http_status.
+// Recognise only empty, explicitly free rejections. A transport status alone
+// cannot establish billing, and this path must never trigger paid failover.
+function freeRejection(http, payload) {
+  if (![200, 400, 404, 422].includes(http) || !recordObject(payload)) return false;
+  const { charged, amount, from_cache, http_status, response, ...flat } = payload;
+  if (charged !== false || (amount !== undefined && amount !== 0)
+      || (from_cache !== undefined && typeof from_cache !== 'boolean')
+      || (http_status !== undefined && ![200, 400, 404, 422].includes(http_status))) return false;
+  const empty = obj => recordObject(obj) && isEmptyRecordResponse(obj)
+    && (obj.success === undefined || obj.success === false)
+    && (obj.status === undefined || ['error', 'failed', 'failure', 'rejected', ...NO_RECORD_CODES]
+      .includes(cleanText(obj.status).toLowerCase()));
+  if (flat.not_found === true) delete flat.not_found;
+  if (!empty(flat)) return false;
+  if (response != null && !empty(response)) return false;
+  return http >= 400 || http_status >= 400 || payload.not_found === true
+    || [flat, response].some(obj => obj && (obj.success === false || obj.status
+      || NO_RECORD_CODES.has(cleanText(obj.code).toLowerCase())));
+}
+
 function cleanText(value, limit = 200) {
   return typeof value === 'string'
     ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, limit)
@@ -355,6 +376,10 @@ async function lookupEndpoint(path, { type, nid, dob, apiKey }, fetchImpl, signa
         error.confirmedEmptyResult = true;
       }
     }
+    if (error.providerCharged === undefined && freeRejection(response.status, payload)) {
+      error.providerCharged = false;
+      error.manualRetryOnly = true;
+    }
     throw error;
   }
 }
@@ -374,7 +399,7 @@ async function lookupBdxNid(input, fetchImpl = globalThis.fetch) {
       return await lookupEndpoint(path, input, fetchImpl, signal);
     } catch (e) {
       // A second call can incur a fee, so it needs an explicit free miss from the primary.
-      if (type !== 'premium' || e.code !== 'record_not_found' || e.providerCharged !== false || signal.aborted) throw e;
+      if (e.manualRetryOnly || type !== 'premium' || e.code !== 'record_not_found' || e.providerCharged !== false || signal.aborted) throw e;
     }
     return await lookupEndpoint(PREMIUM_FALLBACK_PATH, input, fetchImpl, signal);
   } catch (e) {

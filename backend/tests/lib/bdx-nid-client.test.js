@@ -577,3 +577,26 @@ describe('BD-X NID adapter', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
+
+
+test.each([
+  [404, { charged: false, amount: 0, not_found: true }],
+  [404, { charged: false, http_status: 400, response: { status: 'error', data: [] } }],
+  [400, { charged: false, response: null }],
+  [200, { charged: false, success: false, data: null }],
+])('empty free response permits manual retry only %#', async (status, payload) => {
+  const fetchImpl = jest.fn(async () => Response.json(payload, { status }));
+  await expect(lookupBdxNid({ ...input, type: 'premium' }, fetchImpl))
+    .rejects.toMatchObject({ providerCharged: false, manualRetryOnly: true });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+test.each([{}, { charged: false, amount: 24 }, { charged: true },
+  { charged: false, data: identity }, { charged: false, response: { charged: true } },
+  { charged: false, success: true }, { charged: false, response: { status: 'success' } },
+])('ambiguous 404 retains duplicate protection %#', async payload => {
+  const fetchImpl = jest.fn(async () => Response.json(payload, { status: 404 }));
+  await expect(lookupBdxNid({ ...input, type: 'premium' }, fetchImpl))
+    .rejects.not.toHaveProperty('providerCharged', false);
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
