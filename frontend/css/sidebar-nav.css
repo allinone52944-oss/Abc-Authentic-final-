@@ -164,7 +164,7 @@ body:is(.flagship-app,.flagship-dashboard) .sidebar nav,
     animation: none !important;
   }
   body.has-service-dock {
-    --menu-list: min(20svh, 190px);
+    --menu-list: clamp(100px, 16svh, 170px);
     --menu-bottom: calc(80px + env(safe-area-inset-bottom));
     --menu-height: calc(var(--menu-list) + 54px);
     overflow: hidden;
