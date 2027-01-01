@@ -39,7 +39,16 @@
   .qr-options button[aria-pressed=true]:before{content:'✓';color:#104d40;background:#adf5d9;border-color:#adf5d9}
   .qr-options [aria-pressed=true] svg,.qr-options [aria-pressed=true] b{background:#ffffff21;color:white}
   .qr-options [aria-pressed=true] small{color:#adf5d9}
-  .qr-options button:disabled{opacity:.65;cursor:default}
+  .qr-options button:disabled{cursor:default}
+  .qr-options button[data-state=off]{background:#f8f9fa;color:#525c64;border:1px dashed #a7b2b8;cursor:not-allowed}
+  .qr-options button[data-state=off]:before{content:'−';color:#ad2436;border-color:#df9ca5;background:#fff1f3}
+  .qr-options [data-state=off] svg{background:#e8edf0}
+  .qr-options [data-state=off] b{color:#9e2536;background:#ffe7eb;font-size:16px}
+  .qr-options [data-state=on] small{display:flex;align-items:center;gap:6px}
+  .qr-options [data-state=on] small:before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:#088463}
+  .qr-options [data-state=on][aria-pressed=true] small:before{background:#88f4c8}
+  .qr-options button[data-state=unknown]{background:#f6f7fa;color:#586473}
+  @media(max-width:600px){.qr-options small{font-size:12px}.qr-options [data-state=on] small{gap:4px}}
   .qr-options button:focus-visible{outline:3px solid #cc8f26;outline-offset:3px}
   @media(max-width:600px){
     .qr-options{gap:9px}
@@ -149,7 +158,7 @@
 
     <div class="form-card engine-form-panel">
       <div class="qr-options" role="group" aria-label="যাচাই সার্ভার নির্বাচন">
-        <button type="button" data-gateway="primary" aria-pressed="true" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M2 12h20M8 8h2m4 8h2"/></svg><strong>সার্ভার ১</strong><small>রেট আসছে…</small><b>—</b></button>
+        <button type="button" data-gateway="primary" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M2 12h20M8 8h2m4 8h2"/></svg><strong>সার্ভার ১</strong><small>রেট আসছে…</small><b>—</b></button>
         <button type="button" data-gateway="bdx" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 6v6c0 5 6 9 9 10 3-1 9-5 9-10V6ZM8 12l3 3 5-6"/></svg><strong>সার্ভার ২</strong><small>রেট আসছে…</small><b>—</b></button>
       </div>
       <div class="price-line" aria-live="polite">
@@ -201,16 +210,21 @@
   function syncCards() {
     for (const card of cards) {
       const key = card.dataset.gateway;
-      card.disabled = sending || !!currentIdem || !quote?.available[key];
-      card.setAttribute('aria-pressed', String(gateway === key));
-      card.querySelector('small').textContent = !quote?.available[key] ? 'অনুপলব্ধ'
-        : gateway === key ? (sending ? 'যাচাই চলছে' : 'নির্বাচিত') : 'বেছে নিন';
-      card.querySelector('b').textContent = quote?.available[key] ? '৳' + bn(rate(key)) : 'বন্ধ';
+      const active = !!quote?.available[key];
+      const selected = active && gateway === key;
+      card.disabled = sending || !!currentIdem || !active;
+      card.dataset.state = !quote ? 'unknown' : active ? 'on' : 'off';
+      card.setAttribute('aria-pressed', String(selected));
+      card.querySelector('small').textContent = !quote ? 'রেট পাওয়া যায়নি'
+        : !active ? 'বাছাই করা যাবে না'
+        : selected ? (sending ? 'যাচাই চলছে' : 'চালু · নির্বাচিত')
+        : sending || currentIdem ? 'চালু' : 'চালু · বেছে নিন';
+      card.querySelector('b').textContent = !quote ? '—' : active ? '৳' + bn(rate(key)) : 'বন্ধ';
     }
     const enabled = quote?.available[gateway];
     document.getElementById('priceVal').textContent = enabled ? bn(rate(gateway)) : '–';
     primary.disabled = sending || !enabled;
-    if (!sending) primary.textContent = enabled ? 'সার্ভার ' + (gateway === 'bdx' ? '২' : '১') + ' দিয়ে যাচাই করুন' : 'যাচাই বন্ধ';
+    if (!sending) primary.textContent = enabled ? 'সার্ভার ' + (gateway === 'bdx' ? '২' : '১') + ' দিয়ে যাচাই করুন' : quote ? 'যাচাই বন্ধ' : 'রেট পাওয়া যায়নি';
   }
   cards.forEach(card => card.addEventListener('click', () => {
     if (sending || currentIdem || card.disabled) return;
@@ -317,7 +331,7 @@
       const d = await r.json();
       if (!r.ok || !d.ok || !d.available) throw Error();
       quote = d;
-      if (!d.available[gateway] && !currentIdem) gateway = d.available.primary ? 'primary' : 'bdx';
+      if (!d.available[gateway] && !currentIdem) gateway = d.available.bdx ? 'bdx' : 'primary';
       syncCards();
       document.getElementById('balVal').textContent = bn(d.balance);
       if (!d.allowed) showErr('এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।');
