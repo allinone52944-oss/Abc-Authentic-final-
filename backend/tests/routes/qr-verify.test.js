@@ -5,6 +5,7 @@
 //   - subject_ref is OPTIONAL (owner's decision, 2026-10-21):
 //     QR + photo alone are enough to verify
 //   - a completed idempotency_key replays from the stored order
+jest.mock('../../lib/qrHealth',()=>({status:jest.fn(()=>'ready'),observe:jest.fn(),refresh:jest.fn()}));
 jest.mock('../../db', () => require('../helpers/mockDb').createDbMock());
 jest.mock('../../../engines/qr-photo-verify/adapter', () => ({
   verify: jest.fn(),
@@ -517,6 +518,18 @@ describe('manual BD-X retry',()=>{
     db.__routeQuery([['FROM services s',{rows:qrRows({access_enabled:false},{custom_price:37})}],...baseRoutes()]);
     const r=await withUser(request(app()).get('/api/qr-verify/price')).expect(200);
     expect(r.body).toMatchObject({available:{primary:false,bdx:true},bdxPrice:37});
+  });
+  test('outage blocks the selected service before charging and preserves the other',async()=>{
+    const health=require('../../lib/qrHealth');
+    health.status.mockImplementation(k=>k==='bdx'?'down':'ready');
+    try {
+      db.__routeQuery(baseRoutes());
+      const r=await withUser(request(app()).get('/api/qr-verify/price')).expect(200);
+      expect(r.body.available).toEqual({primary:true,bdx:false});
+      await postVerify(request(app())).field('gateway','bdx').field('expected_price','50').expect(424);
+      expect(adapter.verify).not.toHaveBeenCalled();
+      expect(db.query.mock.calls.some(([sql])=>sql.includes('wallet_apply'))).toBe(false);
+    } finally {health.status.mockReturnValue('ready');}
   });
   test('stale quote blocks provider',async()=>{
     db.__routeQuery(baseRoutes());

@@ -47,6 +47,8 @@
   .qr-options [data-state=on] small{display:flex;align-items:center;gap:6px}
   .qr-options [data-state=on] small:before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:#088463}
   .qr-options [data-state=on][aria-pressed=true] small:before{background:#88f4c8}
+  .qr-options [data-state=retry] small{color:#8d5000}
+  .qr-options [data-state=retry][aria-pressed=true] small{color:#ffe398}
   .qr-options button[data-state=unknown]{background:#f6f7fa;color:#586473}
   @media(max-width:600px){.qr-options small{font-size:12px}.qr-options [data-state=on] small{gap:4px}}
   .qr-options button:focus-visible{outline:3px solid #cc8f26;outline-offset:3px}
@@ -161,6 +163,7 @@
         <button type="button" data-gateway="primary" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M2 12h20M8 8h2m4 8h2"/></svg><strong>সার্ভার ১</strong><small>রেট আসছে…</small><b>—</b></button>
         <button type="button" data-gateway="bdx" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 6v6c0 5 6 9 9 10 3-1 9-5 9-10V6ZM8 12l3 3 5-6"/></svg><strong>সার্ভার ২</strong><small>রেট আসছে…</small><b>—</b></button>
       </div>
+      <div id="qrStatus" role="status" hidden style="margin:0 0 14px;color:#74420d;font-size:14px"></div>
       <div class="price-line" aria-live="polite">
         <span>সেবা চার্জ: ৳<span id="priceVal">–</span> (শুধু যাচাই সফল হলেই কাটবে)</span>
       </div>
@@ -213,14 +216,22 @@
       const active = !!quote?.available[key];
       const selected = active && gateway === key;
       card.disabled = sending || !!currentIdem || !active;
-      card.dataset.state = !quote ? 'unknown' : active ? 'on' : 'off';
+      const state = quote?.state?.[key];
+      card.dataset.state = !quote ? 'unknown' : !active ? 'off' : state === 'retry' ? 'retry' : 'on';
       card.setAttribute('aria-pressed', String(selected));
       card.querySelector('small').textContent = !quote ? 'রেট পাওয়া যায়নি'
+        : state === 'down' ? 'সাময়িক বিভ্রাট'
         : !active ? 'বাছাই করা যাবে না'
+        : state === 'retry' ? (sending && selected ? 'যাচাই চলছে' : 'আবার চেষ্টা করুন')
         : selected ? (sending ? 'যাচাই চলছে' : 'চালু · নির্বাচিত')
         : sending || currentIdem ? 'চালু' : 'চালু · বেছে নিন';
       card.querySelector('b').textContent = !quote ? '—' : active ? '৳' + bn(rate(key)) : 'বন্ধ';
     }
+    const message = document.getElementById('qrStatus');
+    const states = Object.values(quote?.state || {});
+    message.textContent = states.includes('down') ? 'সাময়িকভাবে বন্ধ সার্ভারের অবস্থা প্রতি মিনিটে আবার দেখা হবে।'
+      : states.includes('retry') ? 'সংযোগ পুরোপুরি নিশ্চিত হয়নি। যাচাই করতে নিজে সার্ভার বেছে নিন।' : '';
+    message.hidden = !message.textContent;
     const enabled = quote?.available[gateway];
     document.getElementById('priceVal').textContent = enabled ? bn(rate(gateway)) : '–';
     primary.disabled = sending || !enabled;
@@ -324,19 +335,26 @@
   bindDrop('qrFile', 'qrPrev', 'qrName');
   bindDrop('photoFile', 'photoPrev', 'photoName');
 
-  async function loadPrice(retry = true) {
+  let revision = 0;
+  async function loadPrice(retry = true, background = false) {
+    const request = ++revision;
     try {
       const r = await ABC.api(API + '/price');
       if (r.status === 401) { location.href = '/login.html'; return; }
       const d = await r.json();
+      if (request !== revision || (background && (sending || currentIdem))) return;
       if (!r.ok || !d.ok || !d.available) throw Error();
       quote = d;
       if (!d.available[gateway] && !currentIdem) gateway = d.available.bdx ? 'bdx' : 'primary';
       syncCards();
       document.getElementById('balVal').textContent = bn(d.balance);
-      if (!d.allowed) showErr('এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।');
-      else if (!d.available[gateway]) showErr('কোনো সার্ভার চালু নেই।');
+      if (!d.available[gateway] && !Object.values(d.state || {}).includes('down')) {
+        const message = document.getElementById('qrStatus');
+        message.hidden = false;
+        message.textContent = d.allowed ? 'কোনো সার্ভার চালু নেই।' : 'এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।';
+      }
     } catch {
+      if (request !== revision || background) return;
       if (retry) {
         await new Promise(resolve => setTimeout(resolve, 1500));
         return loadPrice(false);
@@ -359,6 +377,7 @@
     if (bad) return showErr('⚠️ ' + bad);
 
     const btn = primary;
+    revision++;
     sending = true;
     syncCards();
     const uploads = ['photoFile','qrFile'].map(id=>document.getElementById(id));
@@ -384,7 +403,7 @@
       const d = await r.json().catch(() => ({}));
       if (r.status >= 500 && !d.error) throw new Error('Unconfirmed response');
       currentIdem = null;
-      if (d.error === 'PRICE_CHANGED') await loadPrice();
+      if (['PRICE_CHANGED','QR_OFFLINE','GATEWAY_ERROR','SERVICE_ACCESS_DISABLED'].includes(d.error)) await loadPrice(false);
       if (r.status === 401) { location.href = '/login.html'; return; }
       if (r.ok && d.verified) {
         let html = '✅ <b>যাচাই সফল!</b> ছবির ব্যক্তির সঙ্গে QR-এর মালিক মিলেছে।'
@@ -412,6 +431,17 @@
   });
 
   loadPrice();
+  // Refresh availability only. Never send a file or retry a verification here.
+  if (typeof window !== 'undefined') {
+    let last = Date.now();
+    const refresh = () => {
+      if (document.hidden || sending || currentIdem || Date.now()-last < 45000) return;
+      last = Date.now();
+      loadPrice(false,true);
+    };
+    window.setInterval(refresh,60000);
+    document.addEventListener('visibilitychange',refresh);
+  }
 </script>
 
 <!-- Audit #53 — mobile tabbar (sidebar hides ≤768px) -->

@@ -26,3 +26,26 @@ test.each([[true,true,0],[true,false,0],[false,true,1],[false,false,-1],[null,nu
     expect(api.mock.calls.every(([url])=>url==='/qr-verify/price')).toBe(true);
   });
 
+
+test('visible tab follows provider outage and recovery with GET only',async()=>{
+  const nodes={};
+  const el=id=>nodes[id]??={classList:{add(){},remove(){}},addEventListener(){}};
+  const cards=['primary','bdx'].map(gateway=>({
+    dataset:{gateway},querySelector:x=>el(gateway+x),
+    setAttribute(k,v){this[k]=v},addEventListener(_,fn){this.click=fn}
+  }));
+  let tick, time=1000, up=true;
+  const api=jest.fn(async()=>({ok:true,json:async()=>({ok:true,allowed:true,price:80,bdxPrice:65,
+    available:{primary:up,bdx:true},state:{primary:up?'ready':'down',bdx:'ready'}})}));
+  vm.runInNewContext(code,{ABC:{api},document:{querySelectorAll:()=>cards,getElementById:el,addEventListener(){}},
+    window:{setInterval:fn=>{tick=fn;}},Date:{now:()=>time}});
+  await new Promise(resolve=>setImmediate(resolve));
+  for (up of [false,true]) {
+    time+=60000;
+    tick();
+    await new Promise(resolve=>setImmediate(resolve));
+    expect(cards[0].disabled).toBe(!up);
+    expect(cards[1]['aria-pressed']).toBe('true');
+  }
+  expect(api.mock.calls).toEqual(Array(3).fill(['/qr-verify/price']));
+});

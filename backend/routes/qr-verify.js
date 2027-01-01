@@ -30,6 +30,7 @@ const { serviceAcceptsNewWork } = require('../lib/serviceAvailability');
 const wa = require('../utils/whatsapp');
 const push = require('../utils/push');
 const { buildReceiptPdf } = require('../lib/receiptPdf');
+const health = require('../lib/qrHealth');
 const adapter = require('../../engines/qr-photo-verify/adapter');
 const telegramNotify = require('../lib/telegramNotify'); // group notifications (2026-11-28)
 
@@ -133,8 +134,14 @@ router.get('/price', requireAuth, async (req, res) => {
     const u = await db.query('SELECT balance FROM users WHERE id = $1', [req.user.id]);
     const balance = u.rows[0] ? Number(u.rows[0].balance) : 0;
     const [primary, bdx] = await Promise.all([getGatewayKey(), backupKey()]);
-    res.json({ ok: true, allowed, price, bdxPrice, balance, serviceId,
-      available: {primary: one.allowed && !!primary, bdx: two.allowed && !!bdx} });
+    if (one.allowed && primary) await health.refresh();
+    const state = {
+      primary: one.allowed && primary ? health.status('primary') : 'disabled',
+      bdx: two.allowed && bdx ? health.status('bdx') : 'disabled'
+    };
+    const usable = value => value === 'ready' || value === 'retry';
+    res.set('Cache-Control','private, no-store').json({ok:true, allowed, price, bdxPrice, balance, serviceId,
+      state, available:{primary:usable(state.primary),bdx:usable(state.bdx)} });
   } catch (e) {
     safeLog('[qr-verify] price error:', e.message);
     res.status(500).json({ error: 'PRICE_CHECK_FAILED' });
@@ -319,6 +326,11 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
         message: 'এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।',
       });
     }
+    const provider = backup ? 'bdx' : 'primary';
+    if (!backup) await health.refresh();
+    if (health.status(provider)==='down') return res.status(424).json({
+      error:'QR_OFFLINE', charged:0, message:'সার্ভারটি সাময়িক বন্ধ। কোনো চার্জ কাটেনি।'
+    });
     if ((backup && source == null && req.body.expected_price == null) ||
         (req.body?.expected_price != null && String(price) !== req.body.expected_price))
       return res.status(409).json({error:'PRICE_CHANGED',message:'রেট বদলেছে। নতুন রেট দেখে আবার চেষ্টা করুন।'});
@@ -420,6 +432,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
         qr: { buffer: qrFile.buffer, name: qrFile.originalname, mime: qrFile.mimetype },
       });
     } catch (e) {
+      health.observe(provider,{ok:false,error:'GATEWAY_UNREACHABLE'});
       // Transport throw (not a gateway verdict): release the hold
       // first, then report a gateway error — the customer paid ৳0.
       // Bug-hunt F1 — record the failed outcome too, so a
@@ -440,6 +453,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
         orderId,
       });
     }
+    health.observe(provider,result);
     if (!result.ok) {
       const released = !held || await releaseHoldBestEffort(req.user.id, serviceId, ref);
       const outage = [500,502,503,504].includes(result.upstreamStatus) ||

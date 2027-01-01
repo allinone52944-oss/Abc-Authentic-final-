@@ -113,6 +113,10 @@ async function verify({ apiKey, photo, qr, url, bdx = false }) {
         remainingBalance:null, message:'Verification completed successfully' };
     }
     const reason = String(body.message || '').trim();
+    const upstream = Number(body.http_status);
+    if ((upstream >= 500 && upstream <= 599) || /service temporarily unavailable/i.test(reason)) {
+      return {ok:false,error:'BDX_UNAVAILABLE',upstreamStatus:upstream >= 500 ? upstream : 503};
+    }
     if (body.success === false && !body.charged && [200,400,422].includes(res.status) &&
         /^(verification request failed|record not found|face mismatch)\.?$/i.test(reason)) {
       return {ok:true, verified:false, charged:0, message:reason};
