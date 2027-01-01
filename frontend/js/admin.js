@@ -4611,6 +4611,21 @@ TABS.settings = async () => {
           (PushNotify.enabled ? '✅ চালু' : '❌ বন্ধ') + '</button></div>' +
         '</div>' +
 
+        '<section style="padding:18px;border:1px solid var(--border-light);border-radius:14px">' +
+          '<h3>QR সার্ভার ও রেট</h3>' +
+          '<div class="field" style="margin-top:14px;"><label>🔐 QR + ছবি যাচাই — Gateway API Key (my-api.top, Password Protected)</label>' +
+          '<input type="password" id="st_qr_key" value="" placeholder="নতুন API key বসান (খালি রাখলে অপরিবর্তিত থাকবে)" autocomplete="new-password">' +
+          '<div class="s" style="margin-top:4px;">' + (((s.qr_verify || {}).api_key_env) ? '✅ Key সেট আছে (ENV)' : ((s.qr_verify || {}).api_key_set ? '✅ Key সেট আছে' : '❌ Key সেট নেই — QR যাচাই সেবা কাজ করবে না')) + '</div></div>' +
+          '<label class="field" style="display:flex;gap:10px;align-items:center;margin:16px 0"><input type="checkbox" id="st_qr_bdx" style="width:auto" ' +
+          ((s.qr_verify || {}).bdx_enabled === false ? '' : 'checked') +
+          '> QR সার্ভার ২ (BD-X) চালু রাখুন</label>' +
+          ['primary_price','bdx_price'].map((key,i) =>
+            '<label class="field">QR সার্ভার ' + (i ? '২' : '১') + ' · ফি (৳)' +
+            '<input type="number" min="0" max="999999.99" step="0.01" placeholder="সেবার মূল রেট" id="st_qr_' + key + '" value="' +
+            (Number.isFinite(s.qr_verify?.[key]) ? s.qr_verify[key] : '') + '"></label>').join('') +
+          '<div class="s">খালি রাখলে মূল রেট। বিশেষ ইউজার রেট দুই সার্ভারেই প্রযোজ্য।</div>' +
+        '</section>' +
+
         '<div style="background:var(--bg-muted,#f8fafc);padding:18px;border-radius:10px;border:1px solid var(--border-light);">' +
           '<div class="list-row" style="cursor:default;padding:8px 0;">' +
             '<div><div class="t">WhatsApp ক্লাউড অটো নোটিফিকেশন</div><div class="s">অর্ডার বা রিচার্জ স্ট্যাটাসে গ্রাহককে স্বয়ংক্রিয় WhatsApp মেসেজ পাঠান</div></div>' + bool('whatsapp') +
@@ -4630,12 +4645,6 @@ TABS.settings = async () => {
           '<input type="password" id="st_wa_token" value="" placeholder="নতুন token বসান (খালি রাখলে অপরিবর্তিত থাকবে)" autocomplete="new-password">' +
           '<div class="s" style="margin-top:4px;">' + (((s.whatsapp || {}).access_token_env) ? '✅ Token সেট আছে (ENV)' : ((s.whatsapp || {}).access_token_set ? '✅ Token সেট আছে' : '❌ Token সেট নেই')) + '</div></div>' +
           '<div class="field" style="margin-top:10px;"><button class="mini-btn" onclick="AdmWa.test()">🔗 Test WhatsApp Connection</button></div>' +
-          '<div class="field" style="margin-top:14px;"><label>🔐 QR + ছবি যাচাই — Gateway API Key (my-api.top, Password Protected)</label>' +
-          '<input type="password" id="st_qr_key" value="" placeholder="নতুন API key বসান (খালি রাখলে অপরিবর্তিত থাকবে)" autocomplete="new-password">' +
-          '<div class="s" style="margin-top:4px;">' + (((s.qr_verify || {}).api_key_env) ? '✅ Key সেট আছে (ENV)' : ((s.qr_verify || {}).api_key_set ? '✅ Key সেট আছে' : '❌ Key সেট নেই — QR যাচাই সেবা কাজ করবে না')) + '</div></div>' +
-          '<label class="field" style="display:flex;gap:10px;align-items:center;margin:16px 0"><input type="checkbox" id="st_qr_bdx" style="width:auto" ' +
-          ((s.qr_verify || {}).bdx_enabled === false ? '' : 'checked') +
-          '> QR BD-X ব্যাকআপ চালু রাখুন</label>' +
           ta('📩 অর্ডার সফল মেসেজ টেমপ্লেট', 'st_wa_order_msg', ((s.whatsapp || {}).order_completed_msg) || '', 'প্লেসহোল্ডার: {name} {order_number} {service_name}') +
           ta('📩 রিচার্জ সফল মেসেজ টেমপ্লেট', 'st_wa_recharge_msg', ((s.whatsapp || {}).recharge_approved_msg) || '', 'প্লেসহোল্ডার: {name} {amount} {balance}') +
         '</div>' +
@@ -4868,6 +4877,11 @@ window.AdmSt = {
       if (newToken) {
         waBody.access_token = newToken;
         putBody.admin_password = admin_password;
+      }
+      for (const key of ['primary_price','bdx_price']) {
+        const input = document.getElementById('st_qr_' + key);
+        if (!input.reportValidity()) return;
+        putBody.qr_verify[key] = input.value === '' ? null : input.valueAsNumber;
       }
       const newQrKey = String(v('st_qr_key') || '').trim();
       if (newQrKey) {

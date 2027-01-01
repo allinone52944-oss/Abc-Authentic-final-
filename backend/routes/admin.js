@@ -2752,6 +2752,14 @@ async function mergeQrVerifySetting(req, incoming) {
     } catch (_) { existing = {}; }
   }
   const out = Object.assign({}, incoming);
+  for (const field of ['primary_price','bdx_price']) {
+    if (!(field in incoming)) {
+      if (existing[field] != null) out[field] = existing[field];
+    } else if (incoming[field] === null) delete out[field];
+    else if (typeof incoming[field] !== 'number' || !/^[0-9]{1,6}(?:[.][0-9]{1,2})?$/.test(String(incoming[field]))) {
+      throw Object.assign(new Error('INVALID_QR_PRICE'), {status:400});
+    }
+  }
   delete out.api_key_set;
   delete out.api_key_env;
   if (typeof out.bdx_enabled !== 'boolean') out.bdx_enabled = existing.bdx_enabled !== false;
@@ -2845,6 +2853,7 @@ router.put('/settings', async (req, res) => {  try {
           try {
             val = await mergeQrVerifySetting(req, val);
           } catch (e) {
+            if (e.status === 400) return res.status(400).json({error:'INVALID_QR_PRICE'});
             if (e.status === 403) return res.status(403).json({ error: 'WRONG_PASSWORD' });
             throw e;
           }

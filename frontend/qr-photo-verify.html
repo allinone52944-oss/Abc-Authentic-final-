@@ -20,15 +20,26 @@
     margin-bottom: 20px;
     max-width: 640px;
   }
-  #backupBox[hidden], #goBtn[hidden] { display:none !important; }
-  #backupBox { margin:16px 0; padding:16px; background:linear-gradient(130deg,#102640,#123c45);
-    border:1px solid #28616a; border-radius:16px; color:#fff; line-height:1.6; }
-  #backupBox strong { color:#8bf1d6; font-size:16px; }
-  #backupBox p { margin:6px 0 12px; font-size:14px; color:#edf6ff; }
-  #backupBtn { background:#8bf1d6;color:#103438;white-space:normal;width:100%;font-weight:700;
-    border-radius:10px;padding:13px;cursor:pointer;border:none;font-size:16px; }
-  #backupBtn:focus-visible { outline:3px solid white;outline-offset:3px; }
-  #backupBtn:disabled { opacity:.6;cursor:wait; }
+  .qr-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0 0 16px}
+  .qr-options button{--accent:#2454cb;position:relative;overflow:hidden;text-align:left;font:inherit;min-width:0;border:1px solid #cbd9ea;border-radius:17px;padding:16px;color:#223856;background:#f6f9fd;cursor:pointer;transition:transform .2s,box-shadow .2s,background-color .2s}
+  .qr-options button:last-child{--accent:#08766e}
+  .qr-options button:before{content:'';position:absolute;right:13px;top:15px;width:14px;height:14px;border:2px solid #9cafc6;border-radius:50%}
+  .qr-options button[aria-pressed=true]{color:white;background:radial-gradient(circle at 100% 0%,#ffffff24,transparent 65%),var(--accent);border-color:var(--accent);box-shadow:0 6px 14px #122e5a22}
+  .qr-options button[aria-pressed=true]:before{background:white;border-color:white;box-shadow:inset 0 0 0 3px var(--accent)}
+  .qr-options strong,.qr-options small,.qr-options b{display:block;line-height:1.45}
+  .qr-options strong{font-size:17px;padding-right:19px}
+  .qr-options small{font:600 12px/1.65 system-ui;opacity:.88}
+  .qr-options b{font-size:21px;margin-top:9px}
+  .qr-options button:disabled{opacity:.6;cursor:default}
+  .qr-options button:focus-visible{outline:3px solid #e99c30;outline-offset:2px}
+  @media(max-width:480px){.qr-options button{padding:11px}.qr-options strong{font-size:15px}.qr-options button:before{right:8px;top:12px;width:12px;height:12px}}
+  @media(prefers-reduced-motion:no-preference){
+    .qr-options button:enabled:hover{transform:translateY(-2px)}
+    .qr-options button:enabled:active{transform:scale(.97)}
+    .qr-options button[aria-pressed=true] b{animation:qr-price-in .24s ease-out}
+    @keyframes qr-price-in{from{opacity:.4;transform:translateY(4px)}}
+  }
+  @media(prefers-reduced-motion:reduce){.qr-options button{transition:none}}
   .spin {
     display: inline-block; width: 20px; height: 20px;
     border: 3px solid rgba(37,99,235,0.25); border-top-color: var(--primary-600);
@@ -117,7 +128,11 @@
     </div>
 
     <div class="form-card engine-form-panel">
-      <div class="price-line">
+      <div class="qr-options" role="group" aria-label="যাচাই সার্ভার নির্বাচন">
+        <button type="button" data-gateway="primary" aria-pressed="true" disabled><strong>সার্ভার ১</strong><small>my-api.top</small><b>—</b></button>
+        <button type="button" data-gateway="bdx" aria-pressed="false" disabled><strong>সার্ভার ২</strong><small>BD-X</small><b>—</b></button>
+      </div>
+      <div class="price-line" aria-live="polite">
         <span>সেবা চার্জ: ৳<span id="priceVal">–</span> (শুধু যাচাই সফল হলেই কাটবে)</span>
       </div>
 
@@ -142,13 +157,7 @@
           </label>
         </div>
 
-        <section id="backupBox" hidden aria-live="polite">
-          <strong>সার্ভার ২ · BD-X</strong>
-          <p>প্রথম সার্ভারে যাচাই হয়নি। নিচের বোতাম চাপলে একই ছবি ও QR কোড BD-X-এ যাবে। সফল হলে ফি ৳<span id="backupPrice"></span>। ১০ মিনিটের মধ্যে একবার চেষ্টা করতে পারবেন।</p>
-          <button type="submit" id="backupBtn" disabled>সার্ভার ২ দিয়ে যাচাই করুন</button>
-          <button type="button" id="returnPrimary" style="background:transparent;border:0;color:#fff;width:100%;padding:12px 4px 0;cursor:pointer">সার্ভার ১-এ ফিরুন</button>
-        </section>
-        <button type="submit"  class="btn btn-primary" id="goBtn" style="width:100%; padding:14px; font-size:16px; font-weight:700;">
+        <button type="submit"  class="btn btn-primary" id="goBtn" disabled style="width:100%; padding:14px; font-size:16px; font-weight:700;">
           ✅ যাচাই করুন
         </button>
         <div class="note">
@@ -165,22 +174,27 @@
   const API = '/qr-verify'; // ABC.api() prepends '/api' itself
   const bn = (n) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[d]);
   let currentIdem = null;
-  let backupFor = null, sending = false;
-  const box2 = document.getElementById('backupBox');
-  const btn2 = document.getElementById('backupBtn');
+  let sending = false, gateway = 'primary', quote;
   const primary = document.getElementById('goBtn');
-  function offerBackup(id, price) {
-    backupFor = id;
-    box2.hidden = !id;
-    btn2.disabled = !id;
-    primary.hidden = Boolean(id);
-    primary.style.display = id ? 'none' : '';
-    if (id) document.getElementById('backupPrice').textContent = bn(price);
+  const cards = [...document.querySelectorAll('.qr-options button')];
+  const rate = key => key === 'bdx' ? quote.bdxPrice : quote.price;
+  function syncCards() {
+    for (const card of cards) {
+      const key = card.dataset.gateway;
+      card.disabled = sending || !!currentIdem || !quote?.available[key];
+      card.setAttribute('aria-pressed', String(gateway === key));
+      card.querySelector('b').textContent = quote?.available[key] ? '৳' + bn(rate(key)) : 'বন্ধ';
+    }
+    const enabled = quote?.available[gateway];
+    document.getElementById('priceVal').textContent = enabled ? bn(rate(gateway)) : '–';
+    primary.disabled = sending || !enabled;
+    if (!sending) primary.textContent = enabled ? 'সার্ভার ' + (gateway === 'bdx' ? '২' : '১') + ' দিয়ে যাচাই করুন' : 'যাচাই বন্ধ';
   }
-
-  document.getElementById('returnPrimary').addEventListener('click',()=>{
-    if (!sending && !currentIdem) offerBackup(null);
-  });
+  cards.forEach(card => card.addEventListener('click', () => {
+    if (sending || currentIdem || card.disabled) return;
+    gateway = card.dataset.gateway;
+    syncCards();
+  }));
   function showErr(msg) {
     const e = document.getElementById('errBox');
     e.textContent = msg; e.classList.add('on');
@@ -262,8 +276,8 @@
   function bindDrop(inputId, prevId, nameId) {
     const inp = document.getElementById(inputId);
     inp.addEventListener('change', () => {
-      offerBackup(null);
       currentIdem = null;
+      if (quote) syncCards();
       const f = inp.files && inp.files[0];
       document.getElementById(nameId).textContent = f ? f.name : '';
       const prev = document.getElementById(prevId);
@@ -279,19 +293,24 @@
       const r = await ABC.api(API + '/price');
       if (r.status === 401) { location.href = '/login.html'; return; }
       const d = await r.json();
-      if (d && d.ok) {
-        document.getElementById('priceVal').textContent = bn(d.price);
-        document.getElementById('balVal').textContent = bn(d.balance);
-        if (!d.allowed) showErr('⚠️ এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।');
-      }
-    } catch (e) { /* price line stays as-is */ }
+      if (!r.ok || !d.ok || !d.available) throw Error();
+      quote = d;
+      if (!d.available[gateway] && !currentIdem) gateway = d.available.primary ? 'primary' : 'bdx';
+      syncCards();
+      document.getElementById('balVal').textContent = bn(d.balance);
+      if (!d.allowed) showErr('এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।');
+      else if (!d.available[gateway]) showErr('কোনো সার্ভার চালু নেই।');
+    } catch {
+      quote = null;
+      syncCards();
+      showErr('রেট পাওয়া যায়নি। পেজটি রিফ্রেশ করুন।');
+    }
   }
 
   document.getElementById('vform').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (sending) return;
-    const backup = e.submitter === btn2;
-    if (backup !== Boolean(backupFor)) return;
+    if (!quote?.available[gateway]) return;
     const photo = document.getElementById('photoFile').files[0];
     const qr = document.getElementById('qrFile').files[0];
     if (!qr) return showErr('⚠️ QR কোডের ছবি দিন।');
@@ -299,8 +318,9 @@
     const bad = fileErr(qr) || fileErr(photo);
     if (bad) return showErr('⚠️ ' + bad);
 
-    const btn = backup ? btn2 : primary;
+    const btn = primary;
     sending = true;
+    syncCards();
     const uploads = ['photoFile','qrFile'].map(id=>document.getElementById(id));
     uploads.forEach(input=>input.disabled=true);
     btn.disabled = true;
@@ -316,19 +336,15 @@
     fd.append('photo', photo);
     fd.append('qr_image', qr);
     fd.append('idempotency_key', currentIdem);
-    if (backup) {
-      fd.append('gateway','bdx');
-      fd.append('backup_for',backupFor);
-    }
+    fd.append('gateway', gateway);
+    fd.append('expected_price', String(rate(gateway)));
 
     try {
       const r = await ABC.api(API + '/verify', { method: 'POST', body: fd, timeout: 610000, skip503Retry: true });
       const d = await r.json().catch(() => ({}));
       if (r.status >= 500 && !d.error) throw new Error('Unconfirmed response');
       currentIdem = null;
-      if (backup) offerBackup(null);
-      else if (r.status === 424 && d.error === 'GATEWAY_ERROR' && d.charged === 0 && d.backupFor)
-        offerBackup(d.backupFor,d.backupPrice);
+      if (d.error === 'PRICE_CHANGED') await loadPrice();
       if (r.status === 401) { location.href = '/login.html'; return; }
       if (r.ok && d.verified) {
         let html = '✅ <b>যাচাই সফল!</b> ছবির ব্যক্তির সঙ্গে QR-এর মালিক মিলেছে।'
@@ -351,8 +367,7 @@
     } finally {
       sending = false;
       uploads.forEach(input=>input.disabled=false);
-      btn.disabled = backup && !backupFor;
-      btn.textContent = backup ? 'সার্ভার ২ দিয়ে যাচাই করুন' : '✅ যাচাই করুন';
+      syncCards();
     }
   });
 

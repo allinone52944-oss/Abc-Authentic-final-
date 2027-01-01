@@ -1102,6 +1102,17 @@ describe('settings (security: whatsapp token masking + rotation)', () => {
     expect(JSON.parse(ins[1][1]).access_token).toBe('old-token');
   });
 
+  test('QR rates are independent and keep the configured key', async () => {
+    db.__routeQuery([["SELECT value FROM settings WHERE key = 'qr_verify'", { rows: [{ value: { api_key: 'fixture' } }] }]]);
+    await withAdmin(request(app()).put('/api/admin/settings'))
+      .send({qr_verify:{primary_price:45,bdx_price:39}}).expect(200);
+    const ins = db.query.mock.calls.find(c=>/INSERT INTO settings/.test(c[0]) && c[1][0]==='qr_verify');
+    expect(JSON.parse(ins[1][1])).toMatchObject({api_key:'fixture',primary_price:45,bdx_price:39});
+  });
+  test('reject negative QR rates',async()=>{
+    await withAdmin(request(app()).put('/api/admin/settings')).send({qr_verify:{bdx_price:-1}}).expect(400);
+  });
+
   test('disallowed settings keys are ignored', async () => {
     const r = await withAdmin(request(app()).put('/api/admin/settings'))
       .send({ jwt_secret: 'hack', unknown_key: 1 }).expect(200);

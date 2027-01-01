@@ -133,7 +133,7 @@ describe('GET /api/qr-verify/price', () => {
   test('service price + balance → 200', async () => {
     db.__routeQuery(baseRoutes());
     const r = await withUser(request(app()).get('/api/qr-verify/price')).expect(200);
-    expect(r.body).toEqual({ ok: true, allowed: true, price: 50, balance: 200, serviceId: 20 });
+    expect(r.body).toMatchObject({ ok: true, allowed: true, price: 50, bdxPrice:50, balance: 200, serviceId: 20 });
   });
 });
 
@@ -498,6 +498,21 @@ describe('manual BD-X retry',()=>{
   const id='12345678-1234-1234-1234-123456789abc';
   beforeEach(()=>{process.env.BDX_QR_API_KEY='fixture';});
   afterEach(()=>{delete process.env.BDX_QR_API_KEY;});
+  test.each([['primary',45],['bdx',39]])('direct %s holds selected price then releases on outage',async(gateway,price)=>{
+    const ledger=holdLedger({ref:'qr-verify-idem-1',price});
+    db.__routeQuery([['FROM settings WHERE',{rows:[{value:{primary_price:45,bdx_price:39,api_key:'one'}}]}],
+      ...holdRoutes(ledger,[['INSERT INTO orders',{rows:[{id}]}]])]);
+    adapter.verify.mockResolvedValue({ok:false,error:'Service temporarily unavailable',upstreamStatus:502});
+    await postVerify(request(app())).field('gateway',gateway).field('expected_price',String(price)).expect(424);
+    expect(adapter.verify).toHaveBeenCalledTimes(1);
+    expect(adapter.verify.mock.calls[0][0].apiKey).toBe(gateway==='bdx'?'fixture':'one');
+    expect(ledger.state.movements.map(m=>m.amount)).toEqual([-price,price]);
+  });
+  test('stale quote blocks provider',async()=>{
+    db.__routeQuery(baseRoutes());
+    await postVerify(request(app())).field('gateway','bdx').field('expected_price','1').expect(409);
+    expect(adapter.verify).not.toHaveBeenCalled();
+  });
   test('released primary 502 offers backup without automatic submission', async()=>{
     const ledger=holdLedger({ref:'qr-verify-idem-1',price:50});
     db.__routeQuery(holdRoutes(ledger,[['INSERT INTO orders',{rows:[{id}]}]]));

@@ -86,7 +86,7 @@ async function getServicePrice(userId) {
     // the admin is alerted (throttled, once per engine per hour).
     // (Price lookup only — no QR logic is touched here.)
     alertMissingPrice(db, ENGINE_ID);
-    return { allowed: true, price: 0, serviceId: null };
+    return { allowed: true, price: 0, bdxPrice: 0, serviceId: null };
   }
   const serviceId = r.rows[0].id;
   const basePrice = Number(r.rows[0].price) || 0;
@@ -95,11 +95,15 @@ async function getServicePrice(userId) {
     [userId, serviceId]
   );
   if (ov.rows.length) {
-    if (ov.rows[0].access_enabled === false) return { allowed: false, price: 0, serviceId };
+    if (ov.rows[0].access_enabled === false) return { allowed: false, price: 0, bdxPrice: 0, serviceId };
     const cp = ov.rows[0].custom_price;
-    return { allowed: true, price: cp !== null && cp !== undefined ? Number(cp) : basePrice, serviceId };
+    if (cp != null) return { allowed: true, price: Number(cp), bdxPrice: Number(cp), serviceId };
   }
-  return { allowed: true, price: basePrice, serviceId };
+  const {rows} = await db.query("SELECT value FROM settings WHERE key = 'qr_verify' LIMIT 1");
+  const raw = rows[0]?.value;
+  const config = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  const rate = field => config?.[field] ?? basePrice;
+  return { allowed: true, price: rate('primary_price'), bdxPrice: rate('bdx_price'), serviceId };
 }
 
 // Gateway API key: Admin → Settings (qr_verify.api_key) first,
@@ -141,10 +145,12 @@ function filePair(photo, qr, userId, key) {
 
 router.get('/price', requireAuth, async (req, res) => {
   try {
-    const { allowed, price, serviceId } = await getServicePrice(req.user.id);
+    const { allowed, price, bdxPrice, serviceId } = await getServicePrice(req.user.id);
     const u = await db.query('SELECT balance FROM users WHERE id = $1', [req.user.id]);
     const balance = u.rows[0] ? Number(u.rows[0].balance) : 0;
-    res.json({ ok: true, allowed, price, balance, serviceId });
+    const [primary, bdx] = await Promise.all([getGatewayKey(), backupKey()]);
+    res.json({ ok: true, allowed, price, bdxPrice, balance, serviceId,
+      available: {primary: allowed && !!primary, bdx: allowed && !!bdx} });
   } catch (e) {
     safeLog('[qr-verify] price error:', e.message);
     res.status(500).json({ error: 'PRICE_CHECK_FAILED' });
@@ -258,9 +264,11 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
     let idem = String((req.body && req.body.idempotency_key) || '').trim().slice(0, 80);
     if (!idem) idem = 'qr-' + crypto.randomUUID();
 
+    if (req.body?.gateway != null && !['primary','bdx'].includes(req.body.gateway))
+      return res.status(400).json({error:'INVALID_GATEWAY'});
     const backup = req.body?.gateway === 'bdx';
     const source = req.body?.backup_for;
-    if (backup) {
+    if (backup && source != null) {
       if (typeof source !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(source))
         return res.status(400).json({error:'INVALID_BACKUP'});
       idem = 'bdx-' + source;
@@ -318,7 +326,11 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       });
     }
 
-    const { allowed, price, serviceId } = await getServicePrice(req.user.id);
+    const { allowed, price: primaryPrice, bdxPrice, serviceId } = await getServicePrice(req.user.id);
+    const price = backup ? bdxPrice : primaryPrice;
+    if ((backup && source == null && req.body.expected_price == null) ||
+        (req.body?.expected_price != null && String(price) !== req.body.expected_price))
+      return res.status(409).json({error:'PRICE_CHANGED',message:'রেট বদলেছে। নতুন রেট দেখে আবার চেষ্টা করুন।'});
     if (!allowed) {
       return res.status(403).json({
         error: 'SERVICE_ACCESS_DISABLED',
@@ -346,7 +358,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       });
     }
 
-    if (backup) {
+    if (backup && source != null) {
       // A failed primary order grants exactly one user-initiated retry.
       // Claim before placing a wallet hold, including across processes.
       const claim = await db.query(
@@ -452,14 +464,14 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       const orderId = await recordFailedOrder(req.user.id, serviceId, idem, {
         subject_ref: subjectRef || null, verified: false, gateway_error: true,
         charge_uncertain: !released,
-        ...(retryKey ? {bdx_pair:filePair(photoFile,qrFile,req.user.id,retryKey),bdx_price:price} : {}),
+        ...(retryKey ? {bdx_pair:filePair(photoFile,qrFile,req.user.id,retryKey),bdx_price:bdxPrice} : {}),
         ...(backup ? {gateway:'bdx', backup_for:source} : {}),
         reason: String(result.error || '').slice(0, 200), gateway_charged: 0,
       });
       safeLog('[qr-verify] gateway error for user', req.user.id, ':', result.error,
         'upstream_http=' + (result.upstreamStatus || 'unknown'));
       return res.status(424).json({
-        ...(retryKey && orderId ? {backupFor:orderId, backupPrice:price} : {}),
+        ...(retryKey && orderId ? {backupFor:orderId, backupPrice:bdxPrice} : {}),
         error: 'GATEWAY_ERROR',
         charged: released ? 0 : null,
         message: released ? 'যাচাই সার্ভার সাময়িকভাবে সাড়া দিচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।'
