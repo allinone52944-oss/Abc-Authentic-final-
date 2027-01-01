@@ -497,3 +497,11 @@ article.glass {
     transition-property: color, background-color, border-color !important;
   }
 }
+
+/* Keep the district summary's line and gap while the area list loads. */
+#root main .text-center.space-y-2:has(> h1:only-child)::after {
+  content: "";
+  display: block;
+  height: 1rem;
+  margin-top: .5rem;
+}

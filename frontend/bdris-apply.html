@@ -2673,6 +2673,7 @@ function renderHome() {
     '<div class="application-start">' +
       '<button type="button" class="btn" id="mManual">ধাপে ধাপে আবেদন শুরু করুন →</button>' +
     '</div>' +
+    '<div id="homeQueueStatus" role="status"></div>' +
     '<details class="guide-det"><summary>আবেদনের নির্দেশিকা</summary><div class="gbody">' +
     '<div class="gsteps">' +
       '<div class="gstep"><div class="n">১</div><div class="t"><b>তথ্য পূরণ করুন</b> — আবেদনের ভিত্তি বেছে নিয়ে পরিচিতি, পিতামাতা ও ঠিকানা পূরণ করুন।</div></div>' +
@@ -7528,7 +7529,8 @@ function ensureReady(cb) {
 }
 function startSession() {
   S.starting = true;
-  note('⏳ BDRIS ফর্ম লোড হচ্ছে… (কয়েক সেকেন্ড লাগতে পারে, একটু অপেক্ষা করুন)', 'warn');
+  // Home prewarms the socket before any form action. Do not focus a loading alert.
+  if (S.view !== 'home') note('⏳ BDRIS ফর্ম লোড হচ্ছে… (কয়েক সেকেন্ড লাগতে পারে, একটু অপেক্ষা করুন)', 'warn');
   // Name the session this tab was using (page memory only) so a
   // reconnect gets exactly that verified session back, not another.
   socket.emit('START_BDRIS_SESSION', { sessionId: S._botSessionId || null });
@@ -7542,7 +7544,8 @@ function armStartWatchdog() {
   S._startT = setTimeout(() => {
     if (!S.ready && S.starting) {
       S.starting = false;
-      note('⚠️ সংযোগ প্রস্তুত হতে দেরি হচ্ছে — আবার চেষ্টা করুন', 'warn');
+      if (S.view === 'home') showBanner('warn', 'সংযোগ প্রস্তুত হতে দেরি হচ্ছে — আবার চেষ্টা করুন', () => { hideBanner(); ensureReady(() => {}); }, 'আবার চেষ্টা করুন');
+      else note('⚠️ সংযোগ প্রস্তুত হতে দেরি হচ্ছে — আবার চেষ্টা করুন', 'warn');
     }
   }, 60000);
   if (S._startT.unref) S._startT.unref();
@@ -8288,6 +8291,8 @@ socket.on('BOT_STATUS', (d) => {
   // PROGRESS refreshes inside handleOpProgress, op+opId-matched only.
   if (st === 'READY') {
     S.ready = true; S.starting = false;
+    const queueStatus = $('homeQueueStatus');
+    if (queueStatus) queueStatus.textContent = '';
     clearTimeout(S._startT);
     hideBanner();
     // DIRECT-PATH WIRING (2026-10-28): learn the direct flag from
@@ -8299,7 +8304,7 @@ socket.on('BOT_STATUS', (d) => {
     // in-flight state untouched. Anything else is fresh FOR THIS
     // TAB even if the server reused a page it cannot prove is ours.
     if (sameSession || !handleFreshReady(Object.assign({}, d, { fresh: true }))) {
-      note(sameSession ? '✅ সংযোগ ফিরেছে — যেখানে ছিলেন সেখান থেকেই চলবে' : '✅ সংযোগ প্রস্তুত!', 'ok');
+      if (S.view !== 'home') note(sameSession ? '✅ সংযোগ ফিরেছে — যেখানে ছিলেন সেখান থেকেই চলবে' : '✅ সংযোগ প্রস্তুত!', 'ok');
       // FAILQSAVE FIX: same held-prep recovery for a non-fresh READY
       // (session survived, but a foreign abort wiped the queue while
       // the socket was down). Strict guards: mid-flow view, idle
@@ -8325,7 +8330,10 @@ socket.on('BOT_STATUS', (d) => {
     // position (warn, never dropped info), the start watchdog is
     // fed by the heartbeat, and a queued op's stuck guard measures
     // silence — never a silent hang, never a false "try again".
-    note(san(d.message || '⏳ সারিতে আছেন — আসন খালি হলেই সংযোগ হবে।'), 'warn');
+    if (S.view === 'home') {
+      const status = $('homeQueueStatus');
+      if (status) status.textContent = san(d.message || 'সারিতে আছেন — আসন খালি হলেই সংযোগ হবে।');
+    } else note(san(d.message || '⏳ সারিতে আছেন — আসন খালি হলেই সংযোগ হবে।'), 'warn');
     if (S.starting) armStartWatchdog();
     if (S._opBusy) refreshOpWatchdog();
     return;

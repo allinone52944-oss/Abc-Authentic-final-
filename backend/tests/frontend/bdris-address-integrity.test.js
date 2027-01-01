@@ -23,13 +23,13 @@ test('changing district removes the old ward ID', async () => {
 });
 test('an ambiguous partial name is not guessed', () => {
   const n = sel([['', '--'], ['dncc', 'ঢাকা উত্তর সিটি কর্পোরেশন'], ['dscc', 'ঢাকা দক্ষিণ সিটি কর্পোরেশন']]);
-  const c = { $: () => n }; vm.createContext(c); vm.runInContext(fn('setSelByText'), c);
+  const c = { $: () => n }; vm.createContext(c); vm.runInContext(fn('exactGeoMatchIndex') + fn('setSelByText'), c);
   expect(c.setSelByText('x', 'ঢাকা')).toBe(false);
   expect(n.value).toBe('');
 });
 test('an exact name still selects its option', () => {
   const n = sel([['', '--'], ['dncc', 'ঢাকা উত্তর সিটি কর্পোরেশন'], ['dscc', 'ঢাকা দক্ষিণ সিটি কর্পোরেশন']]);
-  const c = { $: () => n }; vm.createContext(c); vm.runInContext(fn('setSelByText'), c);
+  const c = { $: () => n }; vm.createContext(c); vm.runInContext(fn('exactGeoMatchIndex') + fn('setSelByText'), c);
   expect(c.setSelByText('x', 'ঢাকা দক্ষিণ সিটি কর্পোরেশন')).toBe(true);
   expect(n.value).toBe('dscc');
 });
