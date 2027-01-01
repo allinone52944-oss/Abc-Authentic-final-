@@ -24,6 +24,13 @@
   el('save').onclick = async () => {
     if (el('report').hidden) return;
     if (document.fonts) await document.fonts.ready;
+    const images = [...el('report').querySelectorAll('img')];
+    try {
+      await Promise.all(images.map(image => image.decode()));
+    } catch {
+      note('ছবি লোড হয়নি। সংযোগ দেখে আবার PDF সেভ করুন। নতুন করে তথ্য আনতে হবে না।');
+      return;
+    }
     window.print();
   };
   el('resetLookup').onclick = () => location.reload();

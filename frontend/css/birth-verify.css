@@ -7,9 +7,6 @@
 .verify-box button:disabled{opacity:.55}
 .verify-box [hidden],#report[hidden]{display:none!important}
 #report{font:14px 'Hind Siliguri',serif;text-align:center;overflow:auto}
-#report header{padding:24px 0 46px}
-#report header strong{color:#166854;letter-spacing:3px}
-#report h2{font:700 17px Georgia,serif;margin:14px 0 4px;color:#143f63}
 #report table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:13px;color:#142531}
 #report :is(th,td){border:1px solid #cbdce5;padding:5px;line-height:1.3;overflow-wrap:anywhere}
 #report .facts th:nth-child(2){text-align:center}
@@ -29,7 +26,6 @@
   #report,.verify-box{padding:14px;min-width:0;max-width:100%;box-sizing:border-box}
   .verify-box fieldset{min-width:0}
   .verify-box input{box-sizing:border-box;max-width:100%}
-  #report header{padding:8px 0 16px}
   #report .names{margin-top:18px}
   #report figure{margin:22px auto}
   #report .names tr{display:grid;grid-template-columns:40% 60%}
@@ -42,15 +38,32 @@
   #report .facts th{font-size:11px}
   .verify-box button{margin:4px 0}
 }
-@page{size:A4;margin:13mm 10mm}
+#report{position:relative;isolation:isolate}
+#report header img{width:98%;height:auto;display:block;margin:0 auto}
+#report .report-watermark{
+  position:absolute;top:45%;left:50%;z-index:1;pointer-events:none;
+  transform:translate(-50%,-50%) rotate(-27deg);white-space:nowrap;
+  font:bold clamp(19px,5.1vw,42px) Arial,sans-serif;color:rgba(150,32,35,.24);
+}
+#report figcaption{color:#972424;font-weight:600}
+@page{size:A4;margin:13.5mm 11mm 13.5mm 10mm}
 @media print{
   html,body.verify-page{margin:0!important;padding:0!important;background:white!important}
   body.verify-page > :not(.desktop),body.verify-page .desktop > :not(.main),body.verify-page .main > :not(#report){display:none!important}
   body.verify-page .desktop,body.verify-page .desktop > .main{display:block!important;margin:0!important;padding:0!important;min-height:0!important;width:100%!important;max-width:none!important;background:white!important;animation:none!important}
-  #report:not([hidden]){box-sizing:border-box;display:block;margin:0;padding:0;max-width:none;min-height:268mm;overflow:visible;print-color-adjust:exact}
-  #report header{padding:19mm 0 18mm}
-  #report table{font-size:9.5pt}
-  #report .names{margin-top:17mm}
-  #report figure{margin:23mm auto}
+  #report:not([hidden]){box-sizing:border-box;display:block;margin:0;padding:0;max-width:none;min-height:263mm;overflow:visible;print-color-adjust:exact}
+  #report header{height:59.4mm;padding-top:.6mm;box-sizing:border-box}
+  #report .report-watermark{top:124mm;font-size:30pt}
+  #report table{font:9pt 'Times New Roman','Hind Siliguri',serif}
+  #report table :is(th,td){height:6.55mm;padding:.4mm .7mm;line-height:1.18;color:#182a39;font-family:inherit;font-size:inherit}
+  #report .names :is(th,td){font-size:8.9pt;line-height:1.2}
+  #report .names{margin-top:17.4mm}
+  #report .facts th{font-size:8pt}
+  #report .facts :is(th,td):nth-child(2){text-align:center}
+  #report .facts tr:last-child td:not([data-key=brn]){font-weight:400}
+  #report figure{margin:23mm auto 0;min-height:59.5mm;padding-left:4mm;box-sizing:border-box}
+  #report figure img{width:36mm;height:36mm}
+  #report figcaption{font-size:9pt;margin-top:4mm}
+  #report footer{font-size:8pt;line-height:1.3;padding:1mm}
   #report footer,#report figure,#report tr{break-inside:avoid}
 }

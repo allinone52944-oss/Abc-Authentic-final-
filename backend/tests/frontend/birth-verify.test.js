@@ -36,3 +36,23 @@ test('unmatched BRN cannot open report',async()=>{
   expect(el('report').hidden).toBe(true);
   expect(el('save').hidden).toBe(true);
 });
+test.each([
+  ['20010000000000001','2001-01-12','12/01/2001','Demo A','নমুনা ক'],
+  ['20020000000000002','2002-11-23','23/11/2002','Demo B','নমুনা খ']
+])('all fields come from the matched API response for %s',async(brn,iso,dob,nameEn,nameBn)=>{
+  const {el,fields,send}=await page();
+  el('reg').value=brn;
+  el('dob').value=iso;
+  const data={brn,dob,nameBn,nameEn,sex:'FEMALE',office1:'Test Office',registrationDate:'01/12/2002',issuanceDate:'12/12/2012',
+    fatherNameBn:'বাবা',fatherNameEn:'Father',motherNameBn:'মা',motherNameEn:'Mother',
+    fatherNationalityBn:'বাংলাদেশি',motherNationalityBn:'বাংলাদেশি',fatherNationalityEn:'Bangladeshi',motherNationalityEn:'Bangladeshi'};
+  await send({success:true,idempotency_key:'mock',data});
+  expect(fields).toHaveLength(16);
+  for(const field of fields) expect(field.textContent).toBe(data[field.dataset.key]);
+  expect(el('report').hidden).toBe(false);
+});
+test('wrong date of birth blocks the report',async()=>{
+  const {el,send,data}=await page();
+  await send({success:true,idempotency_key:'mock',data:{...data,dob:'16/08/2000'}});
+  expect(el('report').hidden).toBe(true);
+});

@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/css/service-entry.css?v=20261202-1">
   <link rel="stylesheet" href="/css/engine-form-layout.css?v=20261127-1">
 
-  <link rel="stylesheet" href="/css/birth-verify.css?v=1">
+  <link rel="stylesheet" href="/css/birth-verify.css?v=3">
   <script src="/js/service-navigation.js?v=birth-verify1" defer></script>
   <script src="/js/sidebar-nav.js?v=sidebar-motion-8" defer></script>
   <link rel="stylesheet" href="/css/service-success.css?v=20261201-1">
@@ -46,7 +46,7 @@
       <header class="engine-form-header"><h1>নিবন্ধন ভেরিফাই কপি</h1></header>
       <div data-service-entry-slot><a href="/services.html">← সকল সেবা</a></div>
       <form id="lookup" class="verify-box">
-        <p>BD-X থেকে পাওয়া তথ্য দিয়ে রিপোর্ট তৈরি হবে। এটি সরকারি সনদ নয়।</p>
+        <p>BD-X থেকে পাওয়া তথ্য দিয়ে নমুনা রিপোর্ট তৈরি হবে। এতে SAMPLE · NOT VALID লেখা থাকবে। এটি সরকারি সনদ নয়।</p>
         <fieldset id="identity">
           <label>জন্ম নিবন্ধন নম্বর<input id="reg" required inputmode="numeric" maxlength="17" pattern="[0-9০-৯]{17}" autocomplete="off"></label>
           <label>জন্মতারিখ<input type="date" required id="dob"></label>
@@ -59,22 +59,24 @@
         <button id="save" type="button" hidden>প্রিন্ট / PDF সেভ করুন</button>
       </form>
       <article id="report" hidden aria-label="নিবন্ধন তথ্য প্রতিবেদন">
-        <header><strong>ALL IN ONE</strong><h2>BIRTH REGISTRATION INFORMATION REPORT</h2>
-        <p>নিবন্ধন ভেরিফাই কপি · BD-X API তথ্য প্রতিবেদন</p></header>
-        <table class="facts"><colgroup><col style="width:23%"><col style="width:52%"><col style="width:25%"></colgroup>
+        <header>
+          <img src="/images/birth-verify-sample-header.png" width="1896" height="580" alt="নমুনা · API তথ্যের প্রিভিউ · সরকারি যাচাইয়ের জন্য প্রযোজ্য নয়">
+        </header>
+        <div class="report-watermark">SAMPLE · NOT VALID</div>
+        <table class="facts"><colgroup><col style="width:22.5%"><col style="width:52.3%"><col style="width:25.2%"></colgroup>
         <tbody><tr><th>REGISTRATION DATE</th><th>REGISTRATION OFFICE</th><th>ISSUANCE DATE</th></tr>
         <tr><td data-key="registrationDate"></td><td data-key="office1"></td><td data-key="issuanceDate"></td></tr>
         <tr><th>DATE OF BIRTH</th><th>BIRTH REGISTRATION NUMBER</th><th>GENDER</th></tr>
         <tr><td data-key="dob"></td><td data-key="brn"></td><td data-key="sex"></td></tr></tbody></table>
-        <table class="names"><colgroup><col style="width:22%"><col style="width:27%"><col style="width:20%"><col style="width:31%"></colgroup><tbody>
+        <table class="names"><colgroup><col style="width:14%"><col style="width:34.6%"><col style="width:16.7%"><col style="width:34.7%"></colgroup><tbody>
 <tr><th>নিবন্ধিত ব্যক্তির নাম</th><td data-key="nameBn"></td><th>Person Name</th><td data-key="nameEn"></td></tr>
 <tr><th>মাতার নাম</th><td data-key="motherNameBn"></td><th>Mother’s Name</th><td data-key="motherNameEn"></td></tr>
 <tr><th>মাতার জাতীয়তা</th><td data-key="motherNationalityBn"></td><th>Mother’s Nationality</th><td data-key="motherNationalityEn"></td></tr>
 <tr><th>পিতার নাম</th><td data-key="fatherNameBn"></td><th>Father’s Name</th><td data-key="fatherNameEn"></td></tr>
 <tr><th>পিতার জাতীয়তা</th><td data-key="fatherNationalityBn"></td><th>Father’s Nationality</th><td data-key="fatherNationalityEn"></td></tr>
         </tbody></table>
-        <figure><img width="112" height="112" src="/images/birth-verify-portal.png" alt="BDRIS ওয়েবসাইট"><figcaption>bdris.gov.bd · সাধারণ পোর্টাল লিংক</figcaption></figure>
-        <footer>উৎস: BD-X birth2 · ড্যাশ (—) দিয়ে অনুপস্থিত তথ্য বোঝানো হয়েছে।<br>এটি সরকারি সনদ বা নিবন্ধন যাচাইয়ের সরকারি প্রমাণ নয়।</footer>
+        <figure><img width="112" height="112" src="/images/birth-verify-portal.png" alt="BDRIS ওয়েবসাইট"><figcaption>সাধারণ BDRIS পোর্টাল · রেকর্ড যাচাইয়ের QR নয়</figcaption></figure>
+        <footer>All In One · BD-X birth2 · নমুনা প্রতিবেদন, সরকারি সনদ নয়। অনুপস্থিত তথ্য —</footer>
       </article>
     </main>
   </div>
@@ -88,6 +90,6 @@
     <a class="m-tab" href="/profile.html">প্রোফাইল</a>
   </nav>
   <script src="/js/app.js?v=27"></script>
-  <script src="/js/birth-verify.js?v=1"></script>
+  <script src="/js/birth-verify.js?v=2"></script>
 </body>
 </html>
