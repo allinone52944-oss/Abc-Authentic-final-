@@ -17,7 +17,38 @@ async function readStatus() {
   return r.ok ? parsePrimary(await r.text(), Date.now()) : null;
 }
 
-function createMonitor(probe=readStatus, clock=Date.now) {
+// A keyless HEAD reaches the gateway's authentication layer only.
+// Never infer a paid upstream recovery from this signal.
+async function checkBdxConnection(request=fetch) {
+  const response = await request('https://api.bd-x.com/api-portal/api/nid-secure-gateway.php', {
+    method:'HEAD', redirect:'error', credentials:'omit', cache:'no-store',
+    signal:AbortSignal.timeout(3500)
+  });
+  if (response.status===401 && /^application\/json\b/i.test(response.headers.get('content-type')||'')) return true;
+  if (response.status>=500 || response.status===404) return false;
+  return null;
+}
+
+function createMonitor(probe=readStatus, clock=Date.now, connection=checkBdxConnection) {
+  let bdxPending, nextBdx=0, misses=0, hits=0;
+  async function refreshBdx() {
+    if (bdxPending) return bdxPending;
+    if (clock()<nextBdx) return;
+    nextBdx=clock()+45000;
+    const state=states.bdx;
+    bdxPending=Promise.resolve().then(connection).catch(()=>false).then(ok=>{
+      if (state!==states.bdx) return;
+      if (ok===true) {
+        misses=0;
+        if (++hits>=2) state.disconnected=false;
+      } else {
+        hits=0;
+        if (ok===false && ++misses>=2) state.disconnected=true;
+        if (ok===null) misses=0;
+      }
+    }).finally(()=>{bdxPending=null;});
+    return bdxPending;
+  }
   const states = {primary:{},bdx:{}};
   let pending, next=0;
   function observe(key,result) {
@@ -26,7 +57,14 @@ function createMonitor(probe=readStatus, clock=Date.now) {
       // A generic verification failure is not a reliable recovery signal.
       if (result.verified || /^(face mismatch|record not found)\.?$/i.test(result.message || '')) {
         states[key]={success:clock()};
+        if (key==='bdx') hits=misses=0;
       }
+      return;
+    }
+    if (key==='bdx' && (/^GATEWAY_(UNREACHABLE|RESPONSE_INTERRUPTED)$/.test(result.error || '') ||
+        (result.upstreamStatus>=500 && /^GATEWAY_BAD_RESPONSE/.test(result.error || '')))) {
+      states.bdx={...state,disconnected:true};
+      hits=misses=0;
       return;
     }
     if (result.upstreamStatus >= 500 || [401,403,429].includes(result.upstreamStatus) ||
@@ -37,7 +75,7 @@ function createMonitor(probe=readStatus, clock=Date.now) {
   }
   function status(key) {
     const s=states[key];
-    if (s.until>clock()) return 'down';
+    if (s.disconnected || s.until>clock()) return 'down';
     if (s.failed || s.reportDown) return 'retry';
     return 'ready';
   }
@@ -58,6 +96,6 @@ function createMonitor(probe=readStatus, clock=Date.now) {
     }).catch(()=>{}).finally(()=>{pending=null;});
     return pending;
   }
-  return {observe,status,refresh};
+  return {observe,status,refresh,refreshBdx};
 }
-module.exports={...createMonitor(),createMonitor,parsePrimary};
+module.exports={...createMonitor(),createMonitor,parsePrimary,checkBdxConnection};

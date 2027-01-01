@@ -5,7 +5,7 @@
 //   - subject_ref is OPTIONAL (owner's decision, 2026-10-21):
 //     QR + photo alone are enough to verify
 //   - a completed idempotency_key replays from the stored order
-jest.mock('../../lib/qrHealth',()=>({status:jest.fn(()=>'ready'),observe:jest.fn(),refresh:jest.fn()}));
+jest.mock('../../lib/qrHealth',()=>({status:jest.fn(()=>'ready'),observe:jest.fn(),refresh:jest.fn(),refreshBdx:jest.fn()}));
 jest.mock('../../db', () => require('../helpers/mockDb').createDbMock());
 jest.mock('../../../engines/qr-photo-verify/adapter', () => ({
   verify: jest.fn(),

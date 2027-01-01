@@ -31,3 +31,40 @@ test.each(['primary','bdx'])('real outage, retry window, recovery for %s',key=>{
   h.observe(key,{ok:true,verified:true});
   expect(h.status(key)).toBe('ready');
 });
+
+test('BDX connection request carries no credentials, query, or payload',async()=>{
+  const {checkBdxConnection}=require('../../lib/qrHealth');
+  const request=jest.fn(async()=>({status:401,headers:{get:()=> 'application/json; charset=utf-8'}}));
+  expect(await checkBdxConnection(request)).toBe(true);
+  const [url,opts]=request.mock.calls[0];
+  expect(new URL(url).search).toBe('');
+  expect(opts).toMatchObject({method:'HEAD',credentials:'omit',redirect:'error'});
+  expect(opts.headers).toBeUndefined();
+  expect(opts.body).toBeUndefined();
+});
+test('BDX outages and recovery require consecutive observations and share probes',async()=>{
+  let t=now;
+  const check=jest.fn().mockResolvedValue(false);
+  const h=createMonitor(null,()=>t,check);
+  async function step(){t+=60000;await Promise.all([h.refreshBdx(),h.refreshBdx()]);return h.status('bdx');}
+  expect(await step()).toBe('ready');
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(await step()).toBe('down');
+  check.mockResolvedValue(true);
+  expect(await step()).toBe('down');
+  expect(await step()).toBe('ready');
+  h.observe('bdx',{ok:false,error:'GATEWAY_UNREACHABLE'});
+  expect(h.status('bdx')).toBe('down');
+  expect(await step()).toBe('down');
+  expect(await step()).toBe('ready');
+  expect(h.status('primary')).toBe('ready');
+});
+test.each([401,403,429,503])('anonymous probe cannot clear authenticated error %i',async upstreamStatus=>{
+  let t=now;
+  const h=createMonitor(null,()=>t,async()=>true);
+  h.observe('bdx',{ok:false,error:'BDX_UNAVAILABLE',upstreamStatus});
+  await h.refreshBdx();t+=60000;await h.refreshBdx();
+  expect(h.status('bdx')).toBe('down');
+  t+=60000;await h.refreshBdx();
+  expect(h.status('bdx')).toBe('retry');
+});

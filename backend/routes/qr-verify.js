@@ -134,7 +134,10 @@ router.get('/price', requireAuth, async (req, res) => {
     const u = await db.query('SELECT balance FROM users WHERE id = $1', [req.user.id]);
     const balance = u.rows[0] ? Number(u.rows[0].balance) : 0;
     const [primary, bdx] = await Promise.all([getGatewayKey(), backupKey()]);
-    if (one.allowed && primary) await health.refresh();
+    await Promise.all([
+      one.allowed && primary && health.refresh(),
+      two.allowed && bdx && health.refreshBdx()
+    ]);
     const state = {
       primary: one.allowed && primary ? health.status('primary') : 'disabled',
       bdx: two.allowed && bdx ? health.status('bdx') : 'disabled'
@@ -327,7 +330,8 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       });
     }
     const provider = backup ? 'bdx' : 'primary';
-    if (!backup) await health.refresh();
+    if (backup) await health.refreshBdx();
+    else await health.refresh();
     if (health.status(provider)==='down') return res.status(424).json({
       error:'QR_OFFLINE', charged:0, message:'সার্ভারটি সাময়িক বন্ধ। কোনো চার্জ কাটেনি।'
     });
