@@ -15,7 +15,7 @@
     const link = document.createElement('a');
     link.className = 'service-sidebar-link';
     link.href = window.ServiceNavigation.destination(service);
-    if (service.engine_id === 'abc-engine' && service.open === true) {
+    if (service.engine_id === 'abc-engine' && service.open === true && window.ServiceNavigation.launchAttributes(service)) {
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
     }

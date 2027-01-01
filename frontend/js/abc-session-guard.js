@@ -98,7 +98,7 @@
   });
   window.addEventListener('pagehide', () => { hide(); stop(); });
   window.addEventListener('pageshow', event => {
-    if (event.persisted) location.reload();
+    if (event.persisted) watch();
   });
   window.addEventListener('offline', () => { hide(); stop(); });
   window.addEventListener('online', watch);
@@ -116,6 +116,12 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) resume();
   });
+  // Keep private content hidden until authorization, but show progress on slow links.
+  if (document.createElement) {
+    const style = document.createElement('style');
+    style.textContent = 'html[style*="visibility: hidden"]::before{content:"ABC Engine · সংযোগ যাচাই হচ্ছে…";visibility:visible;position:fixed;inset:0;display:grid;place-items:center;background:#f9faf6;color:#104d40;font:600 16px system-ui;z-index:2147483647}';
+    document.head.append(style);
+  }
   hide();
   watch();
 })();

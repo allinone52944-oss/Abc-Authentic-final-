@@ -14,7 +14,7 @@ test('ABC Engine uses the local new-tab launcher only for open services', () => 
   expect(nav.launchAttributes(service)).toContain('rel="noopener noreferrer"');
   expect(nav.launchAttributes({ ...service, engine_id: 'auto-tin' })).toBe('');
   window.matchMedia = () => ({ matches: true });
-  expect(nav.destination(service)).toBe('/abc-engine.html');
+  expect(nav.destination(service)).toBe('/abc-engine/');
   expect(nav.launchAttributes(service)).toBe('');
   service.open = false;
   expect(nav.destination(service)).toBe('/service-detail.html?id=example');

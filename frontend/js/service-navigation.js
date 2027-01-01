@@ -64,7 +64,7 @@
     if (service.passportGroup) {
       return passportRoutes.workspace + (service.category_id ? '?' + new URLSearchParams({ category: service.category_id }) : '');
     }
-    if (service.engine_id === 'abc-engine' && service.open === true) return useSameTab() ? '/abc-engine.html' : enginePages['abc-engine'];
+    if (service.engine_id === 'abc-engine' && service.open === true) return enginePages['abc-engine'];
     const context = new URLSearchParams({
       service: service.id, flow: 'directory', category: service.category_id || 'uncategorized',
     });
@@ -101,8 +101,12 @@
     // BDRIS application has its own shared token and refresh coordinator.
     const fetchAuthorized = () => fetch('/api' + path, {
       headers: { Authorization: 'Bearer ' + window.getToken() },
-      signal: AbortSignal.timeout(12000),
+      ...(typeof AbortSignal.timeout === 'function' ? {signal: AbortSignal.timeout(12000)} : {}),
     });
+    if (window.bdrisSessionReady) {
+      const state = await window.bdrisSessionReady;
+      if (state !== 'ok') throw new Error('Session check unavailable');
+    }
     const response = await fetchAuthorized();
     if (response.status !== 401) return response;
     const state = await window.refreshAccessToken();
@@ -312,7 +316,9 @@
     retry.textContent = 'আবার চেষ্টা করুন';
     retry.hidden = true;
     panel.append(links, status, retry);
+    // Keep the application slot in place before revealing the form.
     workspace.prepend(panel);
+    workspace.removeAttribute('data-entry-pending');
     workspace.classList.add('directory-service-paused');
 
     async function check() {
@@ -380,7 +386,13 @@
       }
     }
 
-    retry.addEventListener('click', check);
+    retry.addEventListener('click', async () => {
+      if (window.bdrisSessionReady && await window.bdrisSessionReady !== 'ok') {
+        location.reload();
+        return;
+      }
+      check();
+    });
     check();
   }
 

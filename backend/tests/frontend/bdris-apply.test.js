@@ -400,7 +400,8 @@ describe('login redirect must not destroy the back entry (2026-10-25)', () => {
   // login.html referrer of the return load.
   test('head guard preserves a same-origin non-login referrer before redirecting', () => {
     const head = html.slice(0, 4000);
-    expect(head).toMatch(/location\.href = '\/login\.html\?next='/);
+    expect(head).toContain("location.replace('/login.html?next=' + encodeURIComponent(location.pathname + location.search))");
+    expect(head).toContain("!token && !localStorage.getItem('abc_refresh_token')");
     expect(head).toMatch(/sessionStorage\.setItem\('bdris_apply_entry', r\)/);
     expect(head).toMatch(/ru\.origin === cu\.origin/);
     expect(head).toMatch(/ru\.pathname !== '\/login\.html'/);
