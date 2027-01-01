@@ -8452,6 +8452,26 @@ socket.on('BOT_STATUS', (d) => {
     return;
   }
   if (st === 'ERROR') {
+    if (d.code === 'BDRIS_UNREACHABLE' && S.starting) {
+      clearTimeout(S._startT);
+      S.starting = false;
+      // Only handle the passive homepage connection here. Active steps
+      // retain their normal recovery controls and never auto-resubmit.
+      const box = S.view === 'home' && !S._waitingAck && !S._opBusy && $('homeQueueStatus');
+      if (box) {
+        box.textContent = 'সরকারি সাইটে সংযোগ পাওয়া যায়নি। খসড়া অক্ষত আছে। ';
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'btn small';
+        retry.textContent = 'আবার সংযোগ করুন';
+        retry.onclick = () => {
+          box.textContent = 'সংযোগের চেষ্টা চলছে…';
+          if (!S.starting && !S.ready) startSession();
+        };
+        box.appendChild(retry);
+        return;
+      }
+    }
     busy(false);
     const diedOp = S._waitingAck;
     const msg = String(d.message || d.error || noMsgError('ERROR', 'সাময়িক সমস্যা হয়েছে'));

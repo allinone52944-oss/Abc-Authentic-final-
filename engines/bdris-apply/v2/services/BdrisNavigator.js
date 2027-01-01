@@ -104,7 +104,7 @@ class BdrisNavigator {
   // with) /br/application — an evaluate click, so a collapsed
   // nav dropdown does not need a hover — then polls for form
   // content. Returns { foundLink, state }; never throws.
-  async gotoFormViaSite(homepageTimeout = 30000, pollIterations = 40) {
+  async gotoFormViaSite(homepageTimeout = 30000, pollIterations = 40, initialLoad = false) {
     // CONTACT-BLANK (2026-12-21): the homepage alone took ~11s
     // from the VM that day — a 15s domcontentloaded budget + 10s
     // content poll gave up on a site that was merely slow, and
@@ -117,7 +117,10 @@ class BdrisNavigator {
         timeout: homepageTimeout,
       });
       this._recordNavigation(resp, 'lastSiteNavigation');
-    } catch (e) { /* state check below decides */ }
+      if (initialLoad && this.lastSiteNavigation?.status >= 500) return null;
+    } catch (e) {
+      if (initialLoad) return null;
+    }
     let foundLink = false;
     if (typeof this.page.evaluate === 'function') {
       foundLink = await this.page.evaluate(() => {
@@ -137,7 +140,9 @@ class BdrisNavigator {
         } catch (e) { return false; }
       }).catch(() => false);
     }
-    const state = await this.waitForFormContent(pollIterations);
+    // No navigation started on a linkless home page. Check once for an
+    // already rendered form. Keep the full poll after an actual link click.
+    const state = await this.waitForFormContent(initialLoad && !foundLink ? 0 : pollIterations);
     this.lastSiteNavigation = {
       ...(this.lastSiteNavigation || {}), foundLink,
     };
@@ -169,19 +174,22 @@ class BdrisNavigator {
     // content. Pages without evaluate() (test doubles) keep the
     // old direct-only behaviour, exactly as before.
     if (typeof this.page.evaluate === 'function') {
-      const firstVia = await this.gotoFormViaSite().catch(() => null);
+      const firstVia = await this.gotoFormViaSite(12000, 40, true).catch(() => null);
       if (firstVia && firstVia.state && firstVia.state.formContent) return;
       const resp = await this.page.goto(`${BDRIS_BASE}/br/application`, {
         waitUntil: 'domcontentloaded',
-        timeout: 45000,
-      }).catch((e) => { this._gotoError = e; return null; });
+        timeout: 15000,
+      });
       this._recordNavigation(resp);
+      if (this.lastNavigation?.status >= 500) {
+        throw new Error('BDRIS form content not loaded: HTTP ' + this.lastNavigation.status);
+      }
       await this.page.waitForSelector(
         SELECTORS.birth.division,
         { timeout: 3000 }
       ).catch(() => {});
-      let state = await this.waitForFormContent(40).catch(() => null);
-      if (state && !state.formContent) {
+      const state = await this.waitForFormContent(40);
+      if (!state?.formContent) {
         throw new Error(
           `Playwright: form content not loaded on ${BDRIS_BASE}/br/application ` +
           `(${BdrisNavigator.describePageState(state)}; navigation: ` +

@@ -425,6 +425,7 @@ class BdrisEngineV2 {
       return r;
     } catch (e) {
       if (this.bdrisBreaker.recordFailure(e)) {
+        this.scheduleWarmRecovery();
         this.log('BDRIS-UNREACHABLE:', scrubLogText(e && e.message, 160));
         throw this.bdrisBreaker.unreachableError();
       }
@@ -484,6 +485,21 @@ class BdrisEngineV2 {
     this.log(`Warm-up pool ready: ${this.browserManager.warmPoolSize()}/${target} pages pre-loaded`);
   }
 
+  // One background GET-based warmup at a time, only for an empty pool.
+  // Never retry a user's form operation. Respect the shared breaker.
+  scheduleWarmRecovery() {
+    if (this._closing || !this.warmPoolTarget || this._warmRetry || this.browserManager.warmPoolSize()) return;
+    const delay = Math.max(this.bdrisBreaker.openMs, this._warmDelay || 60000);
+    this._warmDelay = Math.min(delay * 2, 600000);
+    this._warmRetry = setTimeout(() => {
+      this._warmRetry = null;
+      if (!this._closing && !this.browserManager.warmPoolSize()) {
+        this.replenishWarmPool().catch(() => {});
+      }
+    }, delay);
+    this._warmRetry.unref();
+  }
+
   async loadWarmPage() {
     // #17: breaker open = no browser page, no RAM, on a down route.
     return this._bdrisNavigation(async () => {
@@ -491,6 +507,9 @@ class BdrisEngineV2 {
       try {
         await new BdrisNavigator(page).gotoForm();
         this.browserManager.setWarmPage(page);
+        clearTimeout(this._warmRetry);
+        this._warmRetry = null;
+        this._warmDelay = 0;
       } catch (error) {
         await this.browserManager.closePage(page).catch(() => {});
         throw error;
@@ -1576,6 +1595,8 @@ class BdrisEngineV2 {
   }
 
   async shutdown() {
+    this._closing = true;
+    clearTimeout(this._warmRetry);
     this.log('Shutting down...');
     await this.sessionManager.closeAll();
     await this.browserManager.close();
