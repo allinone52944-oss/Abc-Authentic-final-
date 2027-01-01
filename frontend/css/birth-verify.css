@@ -41,9 +41,8 @@
 #report{position:relative;isolation:isolate}
 #report header img{width:98%;height:auto;display:block;margin:0 auto}
 #report .report-watermark{
-  position:absolute;top:45%;left:50%;z-index:1;pointer-events:none;
-  transform:translate(-50%,-50%) rotate(-27deg);white-space:nowrap;
-  font:bold clamp(19px,5.1vw,42px) Arial,sans-serif;color:rgba(150,32,35,.24);
+  font:bold clamp(16px,3vw,22px)/1.35 Arial,sans-serif;color:#972424;
+  text-align:center;border-block:2px solid currentColor;margin-bottom:4px;
 }
 #report figcaption{color:#972424;font-weight:600}
 @page{size:A4;margin:13.5mm 11mm 13.5mm 10mm}
@@ -52,8 +51,8 @@
   body.verify-page > :not(.desktop),body.verify-page .desktop > :not(.main),body.verify-page .main > :not(#report){display:none!important}
   body.verify-page .desktop,body.verify-page .desktop > .main{display:block!important;margin:0!important;padding:0!important;min-height:0!important;width:100%!important;max-width:none!important;background:white!important;animation:none!important}
   #report:not([hidden]){box-sizing:border-box;display:block;margin:0;padding:0;max-width:none;min-height:263mm;overflow:visible;print-color-adjust:exact}
-  #report header{height:59.4mm;padding-top:.6mm;box-sizing:border-box}
-  #report .report-watermark{top:124mm;font-size:30pt}
+  #report header{height:auto;padding-top:.6mm;box-sizing:border-box}
+  #report .report-watermark{font-size:14pt;margin-bottom:1mm}
   #report table{font:9pt 'Times New Roman','Hind Siliguri',serif}
   #report table :is(th,td){height:6.55mm;padding:.4mm .7mm;line-height:1.18;color:#182a39;font-family:inherit;font-size:inherit}
   #report .names :is(th,td){font-size:8.9pt;line-height:1.2}
