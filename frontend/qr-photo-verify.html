@@ -20,26 +20,46 @@
     margin-bottom: 20px;
     max-width: 640px;
   }
-  .qr-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0 0 16px}
-  .qr-options button{--accent:#2454cb;position:relative;overflow:hidden;text-align:left;font:inherit;min-width:0;border:1px solid #cbd9ea;border-radius:17px;padding:16px;color:#223856;background:#f6f9fd;cursor:pointer;transition:transform .2s,box-shadow .2s,background-color .2s}
-  .qr-options button:last-child{--accent:#08766e}
-  .qr-options button:before{content:'';position:absolute;right:13px;top:15px;width:14px;height:14px;border:2px solid #9cafc6;border-radius:50%}
-  .qr-options button[aria-pressed=true]{color:white;background:radial-gradient(circle at 100% 0%,#ffffff24,transparent 65%),var(--accent);border-color:var(--accent);box-shadow:0 6px 14px #122e5a22}
-  .qr-options button[aria-pressed=true]:before{background:white;border-color:white;box-shadow:inset 0 0 0 3px var(--accent)}
-  .qr-options strong,.qr-options small,.qr-options b{display:block;line-height:1.45}
-  .qr-options strong{font-size:17px;padding-right:19px}
-  .qr-options small{font:600 12px/1.65 system-ui;opacity:.88}
-  .qr-options b{font-size:21px;margin-top:9px}
-  .qr-options button:disabled{opacity:.6;cursor:default}
-  .qr-options button:focus-visible{outline:3px solid #e99c30;outline-offset:2px}
-  @media(max-width:480px){.qr-options button{padding:11px}.qr-options strong{font-size:15px}.qr-options button:before{right:8px;top:12px;width:12px;height:12px}}
-  @media(prefers-reduced-motion:no-preference){
-    .qr-options button:enabled:hover{transform:translateY(-2px)}
-    .qr-options button:enabled:active{transform:scale(.97)}
-    .qr-options button[aria-pressed=true] b{animation:qr-price-in .24s ease-out}
-    @keyframes qr-price-in{from{opacity:.4;transform:translateY(4px)}}
+  .qr-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 18px}
+  .qr-options button{
+    position:relative;isolation:isolate;overflow:hidden;display:grid;align-items:center;
+    grid-template-columns:44px minmax(0,1fr) auto;gap:3px 12px;min-width:0;
+    border:1px solid #badacf;border-radius:18px;padding:17px;text-align:left;
+    background:#eff9f4;color:#104d40;cursor:pointer;font:inherit;white-space:normal;
   }
-  @media(prefers-reduced-motion:reduce){.qr-options button{transition:none}}
+  .qr-options svg{grid-row:1/3;width:44px;height:44px;box-sizing:border-box;padding:10px;border-radius:14px;background:#12876616}
+  .qr-options strong{font-size:18px;line-height:1.4}
+  .qr-options small{grid-column:2;font-size:13px;font-weight:600;line-height:1.5}
+  .qr-options b{grid-column:1/-1;justify-self:start;margin-top:9px;font-size:19px;line-height:1.5;padding:3px 13px;border-radius:12px;background:#12876618;overflow-wrap:anywhere;max-width:100%;box-sizing:border-box}
+  .qr-options button:before{content:'';grid-area:1/3;display:grid;place-items:center;box-sizing:border-box;width:19px;height:19px;border:1.5px solid #86b3a6;border-radius:50%;font:bold 13px Arial}
+  .qr-options button[aria-pressed=true]{
+    color:white;background:radial-gradient(ellipse at 110% -10%,#2abf9e88,transparent 57%),linear-gradient(115deg,#102f43,#06675f);
+    border-color:transparent;box-shadow:0 7px 18px #054e4326
+  }
+  .qr-options button[aria-pressed=true]:before{content:'✓';color:#104d40;background:#adf5d9;border-color:#adf5d9}
+  .qr-options [aria-pressed=true] svg,.qr-options [aria-pressed=true] b{background:#ffffff21;color:white}
+  .qr-options [aria-pressed=true] small{color:#adf5d9}
+  .qr-options button:disabled{opacity:.65;cursor:default}
+  .qr-options button:focus-visible{outline:3px solid #cc8f26;outline-offset:3px}
+  @media(max-width:600px){
+    .qr-options{gap:9px}
+    .qr-options button{grid-template-columns:minmax(0,1fr) auto;padding:12px;gap:4px}
+    .qr-options button:before{grid-area:1/2}
+    .qr-options svg{grid-area:1/1;width:34px;height:34px;padding:7px;border-radius:10px}
+    .qr-options strong,.qr-options small{grid-column:1/-1}
+    .qr-options strong{font-size:16px;margin-top:4px}
+    .qr-options b{margin-top:4px;font-size:17px}
+  }
+  @media(prefers-reduced-motion:no-preference){
+    .qr-options button{transition:box-shadow .25s,border-color .25s}
+    .qr-options button:enabled:hover{box-shadow:0 6px 18px #06594b38}
+    .qr-options button[aria-pressed=true]:after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(112deg,transparent 30%,#c7fff435,transparent 70%);animation:qr-sweep .64s ease-out both}
+    .qr-options [aria-pressed=true] svg{animation:qr-scan .42s ease-out}
+    .qr-options [aria-pressed=true] b{animation:qr-reveal .32s ease-out}
+    @keyframes qr-sweep{from{transform:translateX(-110%)}to{transform:translateX(110%)}}
+    @keyframes qr-scan{from{transform:rotate(-14deg) scale(.85)}60%{transform:rotate(4deg) scale(1.05)}}
+    @keyframes qr-reveal{from{opacity:.35;transform:translateY(5px)}}
+  }
   .spin {
     display: inline-block; width: 20px; height: 20px;
     border: 3px solid rgba(37,99,235,0.25); border-top-color: var(--primary-600);
@@ -129,8 +149,8 @@
 
     <div class="form-card engine-form-panel">
       <div class="qr-options" role="group" aria-label="যাচাই সার্ভার নির্বাচন">
-        <button type="button" data-gateway="primary" aria-pressed="true" disabled><strong>সার্ভার ১</strong><small>রেট আসছে…</small><b>—</b></button>
-        <button type="button" data-gateway="bdx" aria-pressed="false" disabled><strong>সার্ভার ২</strong><small>রেট আসছে…</small><b>—</b></button>
+        <button type="button" data-gateway="primary" aria-pressed="true" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M2 12h20M8 8h2m4 8h2"/></svg><strong>সার্ভার ১</strong><small>রেট আসছে…</small><b>—</b></button>
+        <button type="button" data-gateway="bdx" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 6v6c0 5 6 9 9 10 3-1 9-5 9-10V6ZM8 12l3 3 5-6"/></svg><strong>সার্ভার ২</strong><small>রেট আসছে…</small><b>—</b></button>
       </div>
       <div class="price-line" aria-live="polite">
         <span>সেবা চার্জ: ৳<span id="priceVal">–</span> (শুধু যাচাই সফল হলেই কাটবে)</span>
