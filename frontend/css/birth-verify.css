@@ -45,24 +45,25 @@
   text-align:center;border-block:2px solid currentColor;margin-bottom:4px;
 }
 #report figcaption{color:#972424;font-weight:600}
-@page{size:A4;margin:13.5mm 11mm 13.5mm 10mm}
+@page{size:A4;margin:3.5mm 11mm 13.5mm 10mm}
 @media print{
   html,body.verify-page{margin:0!important;padding:0!important;background:white!important}
   body.verify-page > :not(.desktop),body.verify-page .desktop > :not(.main),body.verify-page .main > :not(#report){display:none!important}
   body.verify-page .desktop,body.verify-page .desktop > .main{display:block!important;margin:0!important;padding:0!important;min-height:0!important;width:100%!important;max-width:none!important;background:white!important;animation:none!important}
-  #report:not([hidden]){box-sizing:border-box;display:block;margin:0;padding:0;max-width:none;min-height:263mm;overflow:visible;print-color-adjust:exact}
-  #report header{height:auto;padding-top:.6mm;box-sizing:border-box}
-  #report .report-watermark{font-size:14pt;margin-bottom:1mm}
+  #report:not([hidden]){box-sizing:border-box;display:block;margin:0;padding:0;max-width:none;min-height:273mm;overflow:visible;print-color-adjust:exact}
+  #report header{height:69.4mm;padding-top:10.6mm;box-sizing:border-box}
+  #report .report-watermark{position:absolute;top:1mm;left:0;width:100%;border:0;font:bold 14pt Arial;color:#982323}
   #report table{font:9pt 'Times New Roman','Hind Siliguri',serif}
-  #report table :is(th,td){height:6.55mm;padding:.4mm .7mm;line-height:1.18;color:#182a39;font-family:inherit;font-size:inherit}
+  #report table :is(th,td){border-color:#dae7ef;height:6.55mm;padding:.4mm .7mm;line-height:1.18;color:#182a39;font-family:inherit;font-size:inherit}
   #report .names :is(th,td){font-size:8.9pt;line-height:1.2}
-  #report .names{margin-top:17.4mm}
+  #report .names{margin-top:17mm}
+  #report .names tr:first-child :is(td,th){color:#143d6a}
   #report .facts th{font-size:8pt}
   #report .facts :is(th,td):nth-child(2){text-align:center}
   #report .facts tr:last-child td:not([data-key=brn]){font-weight:400}
-  #report figure{margin:23mm auto 0;min-height:59.5mm;padding-left:4mm;box-sizing:border-box}
+  #report figure{margin:22.9mm auto 0;min-height:59.2mm;padding-left:4mm;box-sizing:border-box}
   #report figure img{width:36mm;height:36mm}
   #report figcaption{font-size:9pt;margin-top:4mm}
-  #report footer{font-size:8pt;line-height:1.3;padding:1mm}
+  #report footer{font:italic 8pt/1.4 "Times New Roman","Hind Siliguri";padding:.6mm}
   #report footer,#report figure,#report tr{break-inside:avoid}
 }
