@@ -894,10 +894,13 @@ window.AdmUsers = {
     const updates = [];
     services.forEach(s => {
       const el = document.getElementById('usv_price_' + s.id);
-      if (el && el.value !== '') updates.push({ service_id: s.id, custom_price: Number(el.value) });
+      if (el && el.value !== el.defaultValue) updates.push({ service_id: s.id, custom_price: el.value === '' ? null : Number(el.value) });
     });
     for (const u of updates) {
-      await ABC.api('/admin/users/' + userId + '/service-pricing', { method: 'PUT', body: u });
+      const result = await ABC.api('/admin/users/' + userId + '/service-pricing', { method: 'PUT', body: u });
+      if (!result.ok) return alert('কাস্টম রেট সংরক্ষণ ব্যর্থ');
+      const input = document.getElementById('usv_price_' + u.service_id);
+      if (input) input.defaultValue = u.custom_price ?? '';
     }
     alert('✅ ইউজারের কাস্টম রেট সফলভাবে সংরক্ষিত হয়েছে');
   },
@@ -3343,7 +3346,8 @@ window.AdmSvc = {
           '<option value="death-final">মৃত্যুনিবন্ধন যাচাই ইঞ্জিন (Port 3104)</option>' +
           '<option value="nid-replica">এনআইডি রেপ্লিকা ইঞ্জিন</option>' +
           '<option value="bdris-apply">BDRIS অনলাইন আবেদন ইঞ্জিন (Port 3102)</option>' +
-          '<option value="qr-photo-verify">QR + ছবি যাচাই ইঞ্জিন (Gateway)</option>' +
+          '<option value="qr-photo-verify">QR + ছবি যাচাই — সার্ভার ১</option>' +
+          '<option value="qr-photo-verify-2">QR + ছবি যাচাই — সার্ভার ২</option>' +
           '<option value="passport">পাসপোর্ট ইঞ্জিন</option>' +
           '<option value="epassport">ই-পাসপোর্ট ইঞ্জিন</option>' +
           '<option value="sanad">সনদ ও সার্টিফিকেট ইঞ্জিন</option>' +
@@ -3426,7 +3430,8 @@ window.AdmSvc = {
           '<option value="death-final"' + (s.engine_id === 'death-final' ? ' selected' : '') + '>মৃত্যুনিবন্ধন যাচাই ইঞ্জিন (Port 3104)</option>' +
           '<option value="nid-replica"' + (s.engine_id === 'nid-replica' ? ' selected' : '') + '>এনআইডি রেপ্লিকা ইঞ্জিন</option>' +
           '<option value="bdris-apply"' + (s.engine_id === 'bdris-apply' ? ' selected' : '') + '>BDRIS অনলাইন আবেদন ইঞ্জিন (Port 3102)</option>' +
-          '<option value="qr-photo-verify"' + (s.engine_id === 'qr-photo-verify' ? ' selected' : '') + '>QR + ছবি যাচাই ইঞ্জিন (Gateway)</option>' +
+          '<option value="qr-photo-verify"' + (s.engine_id === 'qr-photo-verify' ? ' selected' : '') + '>QR + ছবি যাচাই — সার্ভার ১</option>' +
+          '<option value="qr-photo-verify-2"' + (s.engine_id === 'qr-photo-verify-2' ? ' selected' : '') + '>QR + ছবি যাচাই — সার্ভার ২</option>' +
           '<option value="passport"' + (s.engine_id === 'passport' ? ' selected' : '') + '>পাসপোর্ট ইঞ্জিন</option>' +
           '<option value="epassport"' + (s.engine_id === 'epassport' ? ' selected' : '') + '>ই-পাসপোর্ট ইঞ্জিন</option>' +
           '<option value="sanad"' + (s.engine_id === 'sanad' ? ' selected' : '') + '>সনদ ও সার্টিফিকেট ইঞ্জিন</option>' +
@@ -4546,7 +4551,7 @@ TABS.settings = async () => {
       '<button class="adm-settings-tab ' + (activeTab === 'general' ? 'active' : '') + '" data-tab="general" onclick="AdmSt.switchTab(\'general\')">🛡️ সিস্টেম ও নিরাপত্তা</button>' +
       '<button class="adm-settings-tab ' + (activeTab === 'payment' ? 'active' : '') + '" data-tab="payment" onclick="AdmSt.switchTab(\'payment\')">💳 পেমেন্ট ও রিচার্জ</button>' +
       '<button class="adm-settings-tab ' + (activeTab === 'rewards' ? 'active' : '') + '" data-tab="rewards" onclick="AdmSt.switchTab(\'rewards\')">🎁 বোনাস ও লিমিট</button>' +
-      '<button class="adm-settings-tab ' + (activeTab === 'qr' ? 'active' : '') + '" data-tab="qr" onclick="AdmSt.switchTab(\'qr\')">QR সার্ভার ও রেট</button>' +
+      '<button class="adm-settings-tab ' + (activeTab === 'qr' ? 'active' : '') + '" data-tab="qr" onclick="AdmSt.switchTab(\'qr\')">QR API Key</button>' +
       '<button class="adm-settings-tab ' + (activeTab === 'messaging' ? 'active' : '') + '" data-tab="messaging" onclick="AdmSt.switchTab(\'messaging\')">📢 মেসেজিং ও নোটিফিকেশন</button>' +
       '<button class="adm-settings-tab ' + (activeTab === 'voice' ? 'active' : '') + '" data-tab="voice" onclick="AdmSt.switchTab(\'voice\')">🎙️ ভয়েস শুভেচ্ছা</button>' +
       '<button class="adm-settings-tab ' + (activeTab === 'backup' ? 'active' : '') + '" data-tab="backup" onclick="AdmSt.switchTab(\'backup\')">💾 ডাটাবেস ব্যাকআপ</button>' +
@@ -4601,18 +4606,11 @@ TABS.settings = async () => {
     '<div class="adm-settings-pane ' + (activeTab === 'qr' ? 'active' : '') + '" id="pane_qr">' +
       '<div class="form-card adm-settings-card">' +
         '<section style="padding:18px;border:1px solid var(--border-light);border-radius:14px">' +
-          '<h3>QR সার্ভার ও রেট</h3>' +
+          '<h3>QR API Key</h3>' +
           '<div class="field" style="margin-top:14px;"><label>🔐 সার্ভার ১ · API Key (পাসওয়ার্ড সুরক্ষিত)</label>' +
           '<input type="password" id="st_qr_key" value="" placeholder="নতুন API key বসান (খালি রাখলে অপরিবর্তিত থাকবে)" autocomplete="new-password">' +
           '<div class="s" style="margin-top:4px;">' + (((s.qr_verify || {}).api_key_env) ? '✅ Key সেট আছে (ENV)' : ((s.qr_verify || {}).api_key_set ? '✅ Key সেট আছে' : '❌ Key সেট নেই — সার্ভার ১ বন্ধ থাকবে')) + '</div></div>' +
-          '<label class="field" style="display:flex;gap:10px;align-items:center;margin:16px 0"><input type="checkbox" id="st_qr_bdx" style="width:auto" ' +
-          ((s.qr_verify || {}).bdx_enabled === false ? '' : 'checked') +
-          '> QR সার্ভার ২ চালু রাখুন</label>' +
-          ['primary_price','bdx_price'].map((key,i) =>
-            '<label class="field">QR সার্ভার ' + (i ? '২' : '১') + ' · ফি (৳)' +
-            '<input type="number" min="0" max="999999.99" step="0.01" placeholder="সেবার মূল রেট" id="st_qr_' + key + '" value="' +
-            (Number.isFinite(s.qr_verify?.[key]) ? s.qr_verify[key] : '') + '"></label>').join('') +
-          '<div class="s">খালি রাখলে মূল রেট। বিশেষ ইউজার রেট দুই সার্ভারেই প্রযোজ্য।</div>' +
+          '<div class="s">দুই সার্ভারের রেট ও চালু/বন্ধ সেবা ব্যবস্থাপনা থেকে পরিবর্তন করুন।</div>' +
         '</section>' +
       '</div>' +
     '</div>' +
@@ -4879,16 +4877,10 @@ window.AdmSt = {
         },
         voice_greeting: vg,
         whatsapp: waBody,
-        qr_verify: { bdx_enabled: document.getElementById('st_qr_bdx').checked },
       };
       if (newToken) {
         waBody.access_token = newToken;
         putBody.admin_password = admin_password;
-      }
-      for (const key of ['primary_price','bdx_price']) {
-        const input = document.getElementById('st_qr_' + key);
-        if (!input.reportValidity()) return;
-        putBody.qr_verify[key] = input.value === '' ? null : input.valueAsNumber;
       }
       const newQrKey = String(v('st_qr_key') || '').trim();
       if (newQrKey) {
@@ -4897,7 +4889,7 @@ window.AdmSt = {
           if (!pw2) { alert('বাতিল হয়েছে — API key পরিবর্তন হয়নি'); return; }
           putBody.admin_password = pw2;
         }
-        putBody.qr_verify.api_key = newQrKey;
+        putBody.qr_verify = {api_key:newQrKey};
       }
       const resp = await ABC.api('/admin/settings', { method: 'PUT', body: putBody });
       const rd = await resp.json().catch(() => ({}));

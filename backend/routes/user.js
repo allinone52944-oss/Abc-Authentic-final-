@@ -158,6 +158,10 @@ router.get('/services', async (req, res) => {
        LEFT JOIN user_services us ON us.service_id = s.id AND us.user_id = $1
        WHERE s.status = 'active' ORDER BY s.serial ASC, s.created_at ASC`, [req.user.id]);
     const out = [];
+    // Both QR server records share one customer page, even if only server 2 is enabled.
+    const qrRows = rows.rows.filter(s => ['qr-photo-verify','qr-photo-verify-2'].includes(s.engine_id) && s.access_enabled !== false);
+    const qrEntry = qrRows.find(s => s.engine_id === 'qr-photo-verify' && serviceAcceptsNewWork(s))
+      || qrRows.find(serviceAcceptsNewWork) || qrRows[0];
     const birthRows = rows.rows.filter(s => manualBirthOrder.applies(s) && s.access_enabled !== false);
     const openBirthRows = birthRows.filter(manualBirthOrder.available);
     const birthEntry = openBirthRows[0] || birthRows[0];
@@ -167,6 +171,7 @@ router.get('/services', async (req, res) => {
       if (s.engine_id === 'abc-engine' && s.access_enabled !== true) continue;
       if (autoNidEngineIds.includes(s.engine_id) &&
           (s.engine_id !== autoNidProducts.backup.engineId || s.access_enabled !== true)) continue;
+      if (qrRows.includes(s) && s !== qrEntry) continue;
       const birth = manualBirthOrder.applies(s);
       if (birth && s !== birthEntry) continue;
       out.push({
@@ -186,6 +191,7 @@ router.get('/services', async (req, res) => {
         fields_required: safeJsonArray(s.fields_required),
         schedule: s.schedule, rules_text: s.rules_text,
         engine_id: s.engine_id, open: birth ? openBirthRows.length > 0 : serviceAcceptsNewWork(s),
+        ...(s === qrEntry ? {engine_id:'qr-photo-verify', name:'QR Photo Verification', name_bn:'QR + ছবি যাচাই'} : {}),
         charge_rule: chargeRuleFor(s), // audit #49 — when the fee is cut
         manual_instructions: s.manual_instructions || null,
         manual_sample: s.manual_sample || null,
@@ -440,7 +446,9 @@ router.get('/orders', async (req, res) => {
       if (typeof serviceId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(serviceId)) {
         return res.status(400).json({ error: 'INVALID_SERVICE' });
       }
-      const matchedService = `o.service_id = $${i}`;
+      const matchedService = `(o.service_id = $${i} OR (
+        s.engine_id IN ('qr-photo-verify','qr-photo-verify-2') AND EXISTS (
+          SELECT 1 FROM services qr WHERE qr.id=$${i} AND qr.engine_id IN ('qr-photo-verify','qr-photo-verify-2'))))`;
       conds.push(req.query.scope === 'birth-registration' ? `(${matchedService} OR (
         s.manual_birth_gender IS NOT NULL AND EXISTS (
           SELECT 1 FROM services requested WHERE requested.id=$${i}

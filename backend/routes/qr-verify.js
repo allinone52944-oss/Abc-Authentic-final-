@@ -26,7 +26,7 @@ const { requireAuth } = require('../auth');
 const { safeLog, uploadMiddleware, safeJsonArray } = require('../security');
 const db = require('../db');
 const serviceCredits = require('../lib/serviceCredits');
-const { alertMissingPrice } = require('../lib/missingPriceAlert');
+const { serviceAcceptsNewWork } = require('../lib/serviceAvailability');
 const wa = require('../utils/whatsapp');
 const push = require('../utils/push');
 const { buildReceiptPdf } = require('../lib/receiptPdf');
@@ -76,37 +76,23 @@ function multerError(err, req, res, next) {
   next();
 }
 
-async function getServicePrice(userId) {
-  const r = await db.query(
-    `SELECT id, price FROM services WHERE engine_id = $1 AND status = 'active' LIMIT 1`, [ENGINE_ID]
-  );
-  if (!r.rows.length) {
-    // Audit #17 — no active price row: the service runs free.
-    // Price 0 is the design decision, so the gate stays open;
-    // the admin is alerted (throttled, once per engine per hour).
-    // (Price lookup only — no QR logic is touched here.)
-    alertMissingPrice(db, ENGINE_ID);
-    return { allowed: true, price: 0, bdxPrice: 0, serviceId: null };
+async function getQrServices(userId) {
+  const {rows} = await db.query(
+    `SELECT s.id, s.engine_id, s.price, s.schedule, us.custom_price, us.access_enabled
+       FROM services s LEFT JOIN user_services us ON us.service_id=s.id AND us.user_id=$1
+      WHERE s.engine_id IN ($2,$3) AND s.status='active' ORDER BY s.created_at,s.id`,
+    [userId, ENGINE_ID, ENGINE_ID + '-2']);
+  function resolve(engine) {
+    const row = rows.find(s => s.engine_id === engine);
+    const price = Number(row?.custom_price ?? row?.price);
+    const allowed = !!row && row.access_enabled !== false && serviceAcceptsNewWork(row)
+      && Number.isFinite(price) && price >= 0;
+    return {allowed, price: allowed ? price : 0, serviceId: row?.id ?? null};
   }
-  const serviceId = r.rows[0].id;
-  const basePrice = Number(r.rows[0].price) || 0;
-  const ov = await db.query(
-    `SELECT custom_price, access_enabled FROM user_services WHERE user_id = $1 AND service_id = $2 LIMIT 1`,
-    [userId, serviceId]
-  );
-  if (ov.rows.length) {
-    if (ov.rows[0].access_enabled === false) return { allowed: false, price: 0, bdxPrice: 0, serviceId };
-    const cp = ov.rows[0].custom_price;
-    if (cp != null) return { allowed: true, price: Number(cp), bdxPrice: Number(cp), serviceId };
-  }
-  const {rows} = await db.query("SELECT value FROM settings WHERE key = 'qr_verify' LIMIT 1");
-  const raw = rows[0]?.value;
-  const config = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  const rate = field => config?.[field] ?? basePrice;
-  return { allowed: true, price: rate('primary_price'), bdxPrice: rate('bdx_price'), serviceId };
+  return {one:resolve(ENGINE_ID), two:resolve(ENGINE_ID + '-2')};
 }
 
-// Gateway API key: Admin → Settings (qr_verify.api_key) first,
+// Read the gateway key from settings, with
 // env QR_GATEWAY_API_KEY as fallback. Short cache — the key is
 // read on almost every verify call otherwise.
 let _keyCache = { at: 0, key: '' };
@@ -131,13 +117,8 @@ router.__resetKeyCache = () => { _keyCache = { at: 0, key: '' }; };
 
 async function backupKey() {
   const key = process.env.BDX_QR_API_KEY?.trim() || process.env.BDX_NID_API_KEY?.trim();
-  if (!key) return '';
-  const {rows} = await db.query("SELECT value FROM settings WHERE key = 'qr_verify' LIMIT 1");
-  const raw = rows[0]?.value;
-  const settings = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  return settings?.bdx_enabled === false ? '' : key;
+  return key || '';
 }
-
 function filePair(photo, qr, userId, key) {
   return crypto.createHmac('sha256', key).update('qr-backup-v1:' + userId + ':' + photo.buffer.length + ':')
     .update(photo.buffer).update(qr.buffer).digest('hex');
@@ -145,12 +126,15 @@ function filePair(photo, qr, userId, key) {
 
 router.get('/price', requireAuth, async (req, res) => {
   try {
-    const { allowed, price, bdxPrice, serviceId } = await getServicePrice(req.user.id);
+    const {one,two} = await getQrServices(req.user.id);
+    const allowed = one.allowed || two.allowed;
+    const {price,serviceId} = one;
+    const bdxPrice = two.price;
     const u = await db.query('SELECT balance FROM users WHERE id = $1', [req.user.id]);
     const balance = u.rows[0] ? Number(u.rows[0].balance) : 0;
     const [primary, bdx] = await Promise.all([getGatewayKey(), backupKey()]);
     res.json({ ok: true, allowed, price, bdxPrice, balance, serviceId,
-      available: {primary: allowed && !!primary, bdx: allowed && !!bdx} });
+      available: {primary: one.allowed && !!primary, bdx: two.allowed && !!bdx} });
   } catch (e) {
     safeLog('[qr-verify] price error:', e.message);
     res.status(500).json({ error: 'PRICE_CHECK_FAILED' });
@@ -326,17 +310,18 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       });
     }
 
-    const { allowed, price: primaryPrice, bdxPrice, serviceId } = await getServicePrice(req.user.id);
-    const price = backup ? bdxPrice : primaryPrice;
-    if ((backup && source == null && req.body.expected_price == null) ||
-        (req.body?.expected_price != null && String(price) !== req.body.expected_price))
-      return res.status(409).json({error:'PRICE_CHANGED',message:'রেট বদলেছে। নতুন রেট দেখে আবার চেষ্টা করুন।'});
+    const {one,two} = await getQrServices(req.user.id);
+    const {allowed, price, serviceId} = backup ? two : one;
+    const bdxPrice = two.price;
     if (!allowed) {
       return res.status(403).json({
         error: 'SERVICE_ACCESS_DISABLED',
         message: 'এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।',
       });
     }
+    if ((backup && source == null && req.body.expected_price == null) ||
+        (req.body?.expected_price != null && String(price) !== req.body.expected_price))
+      return res.status(409).json({error:'PRICE_CHANGED',message:'রেট বদলেছে। নতুন রেট দেখে আবার চেষ্টা করুন।'});
     if (price > 0) {
       const u = await db.query('SELECT balance FROM users WHERE id = $1', [req.user.id]);
       const balance = u.rows[0] ? Number(u.rows[0].balance) : 0;
@@ -367,7 +352,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
             AND created_at > now() - interval '10 minutes'
             AND data->>'gateway_error'='true' AND data->>'charge_uncertain'='false'
             AND data->>'bdx_pair'=$4 AND data->>'bdx_price'=$5
-          RETURNING id`, [source,req.user.id,serviceId,filePair(photoFile,qrFile,req.user.id,apiKey),String(price)]);
+          RETURNING id`, [source,req.user.id,one.serviceId,filePair(photoFile,qrFile,req.user.id,apiKey),String(price)]);
       if (!claim.rows.length) return res.status(409).json({error:'BACKUP_NOT_AVAILABLE',charged:null,
         message:'বিকল্প চেষ্টা ব্যবহার হয়েছে বা মেয়াদ শেষ। আবার পাঠানোর আগে ইতিহাস দেখুন।'});
     }
@@ -459,7 +444,7 @@ router.post('/verify', requireAuth, verifyUpload, multerError, async (req, res) 
       const released = !held || await releaseHoldBestEffort(req.user.id, serviceId, ref);
       const outage = [500,502,503,504].includes(result.upstreamStatus) ||
         /service temporarily unavailable/i.test(result.error);
-      const retryKey = !backup && released && !result.chargeUncertain && outage &&
+      const retryKey = !backup && two.allowed && released && !result.chargeUncertain && outage &&
         !/^GATEWAY_/.test(result.error) ? await backupKey().catch(()=>'') : '';
       const orderId = await recordFailedOrder(req.user.id, serviceId, idem, {
         subject_ref: subjectRef || null, verified: false, gateway_error: true,

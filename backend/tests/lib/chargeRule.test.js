@@ -9,7 +9,7 @@ describe('chargeRuleFor (audit #49)', () => {
     expect(chargeRuleFor({ engine_id: 'bdris-apply' })).toEqual(
       { rule: 'upfront', label: 'আগে কাটবে', detail: 'জমা দেওয়ার সময়' });
     expect(chargeRuleFor({ engine_id: 'auto-tin' }).rule).toBe('verification');
-    for (const id of ['birth-final', 'death-final', 'qr-photo-verify']) {
+    for (const id of ['birth-final', 'death-final', 'qr-photo-verify', 'qr-photo-verify-2']) {
       expect(chargeRuleFor({ engine_id: id }).rule).toBe('success');
       expect(chargeRuleFor({ engine_id: id }).detail).toBe('যাচাই সফল হলেই');
     }
@@ -28,9 +28,9 @@ describe('chargeRuleFor (audit #49)', () => {
     // Audit #14 — land-search left the set with its route (audit #6);
     // birth/death carry their directory names now.
     expect(Object.keys(RULES).sort()).toEqual([
-      'auto-tin', 'bdris-apply', 'birth-final', 'death-final', 'land-khatian',
+      'auto-tin', 'bdris-apply', 'birth-final', 'cell-location', 'cid-location', 'death-final', 'land-khatian',
       'land-mouza-map', 'land-mouza-value', 'land-scan',
-      'land-verify', 'nid-auto-server-copy', 'nid-replica', 'nid-server-copy', 'qr-photo-verify',
+      'land-verify', 'nid-auto-server-copy', 'nid-replica', 'nid-server-copy', 'qr-photo-verify', 'qr-photo-verify-2',
     ]);
   });
 

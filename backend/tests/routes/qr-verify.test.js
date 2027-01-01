@@ -40,11 +40,15 @@ const withUser = (req) => req.set('Authorization', 'Bearer ' + token());
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const ORDERS_DIR = '/opt/all-in-one-abc-authentic/uploads/orders';
 
+function qrRows(one={},two={}) {
+  return [{id:20,engine_id:'qr-photo-verify',price:50,...one},
+          {id:21,engine_id:'qr-photo-verify-2',price:50,...two}];
+}
+
 function baseRoutes(extra = []) {
   return [
     ['FROM orders WHERE user_id', { rows: [] }],
-    ['FROM services WHERE', { rows: [{ id: 20, price: 50 }] }],
-    ['FROM user_services WHERE', { rows: [] }],
+    ['FROM services s', {rows: qrRows()}],
     ['FROM users WHERE', { rows: [{ balance: 200 }] }],
     ['FROM settings WHERE', { rows: [{ value: { api_key: 'test-key' } }] }],
     ...extra,
@@ -106,8 +110,7 @@ function holdRoutes(ledger, extra = []) {
   return [
     ...ledger.routes,
     ['FROM orders WHERE user_id', { rows: [] }],
-    ['FROM services WHERE', { rows: [{ id: 20, price: 50 }] }],
-    ['FROM user_services WHERE', { rows: [] }],
+    ['FROM services s', {rows: qrRows()}],
     ['FROM users WHERE', { rows: [{ balance: 200 }] }],
     ['FROM settings WHERE', { rows: [{ value: { api_key: 'test-key' } }] }],
     ...extra,
@@ -186,8 +189,7 @@ describe('POST /api/qr-verify/verify — guards before any gateway call', () => 
   test('access disabled → 403 SERVICE_ACCESS_DISABLED', async () => {
     db.__routeQuery([
       ['FROM orders WHERE user_id', { rows: [] }],
-      ['FROM services WHERE', { rows: [{ id: 20, price: 50 }] }],
-      ['FROM user_services WHERE', { rows: [{ access_enabled: false }] }],
+      ['FROM services s', {rows: qrRows({access_enabled:false})}],
     ]);
     const r = await postVerify(request(app())).expect(403);
     expect(r.body.error).toBe('SERVICE_ACCESS_DISABLED');
@@ -197,8 +199,7 @@ describe('POST /api/qr-verify/verify — guards before any gateway call', () => 
   test('insufficient balance → 402, gateway not called', async () => {
     db.__routeQuery([
       ['FROM orders WHERE user_id', { rows: [] }],
-      ['FROM services WHERE', { rows: [{ id: 20, price: 50 }] }],
-      ['FROM user_services WHERE', { rows: [] }],
+      ['FROM services s', {rows: qrRows()}],
       ['FROM users WHERE', { rows: [{ balance: 10 }] }],
     ]);
     const r = await postVerify(request(app())).expect(402);
@@ -214,8 +215,7 @@ describe('POST /api/qr-verify/verify — guards before any gateway call', () => 
     db.__routeQuery([
       [(text) => text.includes('FROM users WHERE') && text.includes('FOR UPDATE'), { rows: [{ balance: 10 }] }],
       ['FROM orders WHERE user_id', { rows: [] }],
-      ['FROM services WHERE', { rows: [{ id: 20, price: 50 }] }],
-      ['FROM user_services WHERE', { rows: [] }],
+      ['FROM services s', {rows: qrRows()}],
       ['FROM users WHERE', { rows: [{ balance: 200 }] }],
       ['FROM settings WHERE', { rows: [{ value: { api_key: 'test-key' } }] }],
     ]);
@@ -227,8 +227,7 @@ describe('POST /api/qr-verify/verify — guards before any gateway call', () => 
   test('gateway key not configured → 503 GATEWAY_NOT_CONFIGURED, adapter not called', async () => {
     db.__routeQuery([
       ['FROM orders WHERE user_id', { rows: [] }],
-      ['FROM services WHERE', { rows: [{ id: 20, price: 50 }] }],
-      ['FROM user_services WHERE', { rows: [] }],
+      ['FROM services s', {rows: qrRows()}],
       ['FROM users WHERE', { rows: [{ balance: 200 }] }],
       ['FROM settings WHERE', { rows: [] }],
     ]);
@@ -500,13 +499,24 @@ describe('manual BD-X retry',()=>{
   afterEach(()=>{delete process.env.BDX_QR_API_KEY;});
   test.each([['primary',45],['bdx',39]])('direct %s holds selected price then releases on outage',async(gateway,price)=>{
     const ledger=holdLedger({ref:'qr-verify-idem-1',price});
-    db.__routeQuery([['FROM settings WHERE',{rows:[{value:{primary_price:45,bdx_price:39,api_key:'one'}}]}],
+    db.__routeQuery([['FROM services s',{rows:qrRows({price:45},{price:40,custom_price:39})}],
+      ['FROM settings WHERE',{rows:[{value:{api_key:'one'}}]}],
       ...holdRoutes(ledger,[['INSERT INTO orders',{rows:[{id}]}]])]);
     adapter.verify.mockResolvedValue({ok:false,error:'Service temporarily unavailable',upstreamStatus:502});
     await postVerify(request(app())).field('gateway',gateway).field('expected_price',String(price)).expect(424);
     expect(adapter.verify).toHaveBeenCalledTimes(1);
     expect(adapter.verify.mock.calls[0][0].apiKey).toBe(gateway==='bdx'?'fixture':'one');
     expect(ledger.state.movements.map(m=>m.amount)).toEqual([-price,price]);
+  });
+  test.each([[],qrRows({}, {access_enabled:false}),qrRows().slice(0,1)])('closed or missing server 2 blocks verification %#',async (...rows)=>{
+    db.__routeQuery([['FROM services s',{rows}],...baseRoutes()]);
+    await postVerify(request(app())).field('gateway','bdx').field('expected_price','50').expect(403);
+    expect(adapter.verify).not.toHaveBeenCalled();
+  });
+  test('only server 2 accessible with custom rate',async()=>{
+    db.__routeQuery([['FROM services s',{rows:qrRows({access_enabled:false},{custom_price:37})}],...baseRoutes()]);
+    const r=await withUser(request(app()).get('/api/qr-verify/price')).expect(200);
+    expect(r.body).toMatchObject({available:{primary:false,bdx:true},bdxPrice:37});
   });
   test('stale quote blocks provider',async()=>{
     db.__routeQuery(baseRoutes());

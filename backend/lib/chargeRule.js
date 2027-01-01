@@ -43,6 +43,7 @@ const RULES = {
   'land-khatian': ['success', 'খতিয়ান পেলেই'],
   'land-mouza-map': ['success', 'ম্যাপ পেলেই'],
   'qr-photo-verify': ['success', 'যাচাই সফল হলেই'],
+  'qr-photo-verify-2': ['success', 'যাচাই সফল হলেই'],
 };
 
 const LABELS = {

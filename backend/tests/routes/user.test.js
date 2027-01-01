@@ -42,6 +42,15 @@ describe('GET /api/services', () => {
       expect(result.body.services).toHaveLength(access_enabled === true ? 1 : 0);
     }
   });
+  test.each([true,false])('QR servers share a catalog entry when primary access=%s',async access_enabled=>{
+    db.__routeQuery([['FROM services s',{rows:[
+      {id:1,engine_id:'qr-photo-verify',price:80,access_enabled},
+      {id:2,engine_id:'qr-photo-verify-2',price:60,custom_price:42}
+    ]}]]);
+    const r=await withUser(request(app()).get('/api/services')).expect(200);
+    expect(r.body.services).toHaveLength(1);
+    expect(r.body.services[0]).toMatchObject({engine_id:'qr-photo-verify',price:access_enabled?80:42});
+  });
   test('empty → { services: [] }', async () => {
     db.__routeQuery([['FROM services s', { rows: [] }]]);
     const r = await withUser(request(app()).get('/api/services')).expect(200);
