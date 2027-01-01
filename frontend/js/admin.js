@@ -4546,6 +4546,7 @@ TABS.settings = async () => {
       '<button class="adm-settings-tab ' + (activeTab === 'general' ? 'active' : '') + '" data-tab="general" onclick="AdmSt.switchTab(\'general\')">🛡️ সিস্টেম ও নিরাপত্তা</button>' +
       '<button class="adm-settings-tab ' + (activeTab === 'payment' ? 'active' : '') + '" data-tab="payment" onclick="AdmSt.switchTab(\'payment\')">💳 পেমেন্ট ও রিচার্জ</button>' +
       '<button class="adm-settings-tab ' + (activeTab === 'rewards' ? 'active' : '') + '" data-tab="rewards" onclick="AdmSt.switchTab(\'rewards\')">🎁 বোনাস ও লিমিট</button>' +
+      '<button class="adm-settings-tab ' + (activeTab === 'qr' ? 'active' : '') + '" data-tab="qr" onclick="AdmSt.switchTab(\'qr\')">QR সার্ভার ও রেট</button>' +
       '<button class="adm-settings-tab ' + (activeTab === 'messaging' ? 'active' : '') + '" data-tab="messaging" onclick="AdmSt.switchTab(\'messaging\')">📢 মেসেজিং ও নোটিফিকেশন</button>' +
       '<button class="adm-settings-tab ' + (activeTab === 'voice' ? 'active' : '') + '" data-tab="voice" onclick="AdmSt.switchTab(\'voice\')">🎙️ ভয়েস শুভেচ্ছা</button>' +
       '<button class="adm-settings-tab ' + (activeTab === 'backup' ? 'active' : '') + '" data-tab="backup" onclick="AdmSt.switchTab(\'backup\')">💾 ডাটাবেস ব্যাকআপ</button>' +
@@ -4597,6 +4598,25 @@ TABS.settings = async () => {
       '</div>' +
     '</div>' +
 
+    '<div class="adm-settings-pane ' + (activeTab === 'qr' ? 'active' : '') + '" id="pane_qr">' +
+      '<div class="form-card adm-settings-card">' +
+        '<section style="padding:18px;border:1px solid var(--border-light);border-radius:14px">' +
+          '<h3>QR সার্ভার ও রেট</h3>' +
+          '<div class="field" style="margin-top:14px;"><label>🔐 সার্ভার ১ · API Key (পাসওয়ার্ড সুরক্ষিত)</label>' +
+          '<input type="password" id="st_qr_key" value="" placeholder="নতুন API key বসান (খালি রাখলে অপরিবর্তিত থাকবে)" autocomplete="new-password">' +
+          '<div class="s" style="margin-top:4px;">' + (((s.qr_verify || {}).api_key_env) ? '✅ Key সেট আছে (ENV)' : ((s.qr_verify || {}).api_key_set ? '✅ Key সেট আছে' : '❌ Key সেট নেই — সার্ভার ১ বন্ধ থাকবে')) + '</div></div>' +
+          '<label class="field" style="display:flex;gap:10px;align-items:center;margin:16px 0"><input type="checkbox" id="st_qr_bdx" style="width:auto" ' +
+          ((s.qr_verify || {}).bdx_enabled === false ? '' : 'checked') +
+          '> QR সার্ভার ২ চালু রাখুন</label>' +
+          ['primary_price','bdx_price'].map((key,i) =>
+            '<label class="field">QR সার্ভার ' + (i ? '২' : '১') + ' · ফি (৳)' +
+            '<input type="number" min="0" max="999999.99" step="0.01" placeholder="সেবার মূল রেট" id="st_qr_' + key + '" value="' +
+            (Number.isFinite(s.qr_verify?.[key]) ? s.qr_verify[key] : '') + '"></label>').join('') +
+          '<div class="s">খালি রাখলে মূল রেট। বিশেষ ইউজার রেট দুই সার্ভারেই প্রযোজ্য।</div>' +
+        '</section>' +
+      '</div>' +
+    '</div>' +
+
     // TAB 4: MESSAGING & NOTIFICATIONS
     '<div class="adm-settings-pane ' + (activeTab === 'messaging' ? 'active' : '') + '" id="pane_messaging">' +
       '<div class="form-card adm-settings-card">' +
@@ -4611,20 +4631,7 @@ TABS.settings = async () => {
           (PushNotify.enabled ? '✅ চালু' : '❌ বন্ধ') + '</button></div>' +
         '</div>' +
 
-        '<section style="padding:18px;border:1px solid var(--border-light);border-radius:14px">' +
-          '<h3>QR সার্ভার ও রেট</h3>' +
-          '<div class="field" style="margin-top:14px;"><label>🔐 QR + ছবি যাচাই — Gateway API Key (my-api.top, Password Protected)</label>' +
-          '<input type="password" id="st_qr_key" value="" placeholder="নতুন API key বসান (খালি রাখলে অপরিবর্তিত থাকবে)" autocomplete="new-password">' +
-          '<div class="s" style="margin-top:4px;">' + (((s.qr_verify || {}).api_key_env) ? '✅ Key সেট আছে (ENV)' : ((s.qr_verify || {}).api_key_set ? '✅ Key সেট আছে' : '❌ Key সেট নেই — QR যাচাই সেবা কাজ করবে না')) + '</div></div>' +
-          '<label class="field" style="display:flex;gap:10px;align-items:center;margin:16px 0"><input type="checkbox" id="st_qr_bdx" style="width:auto" ' +
-          ((s.qr_verify || {}).bdx_enabled === false ? '' : 'checked') +
-          '> QR সার্ভার ২ (BD-X) চালু রাখুন</label>' +
-          ['primary_price','bdx_price'].map((key,i) =>
-            '<label class="field">QR সার্ভার ' + (i ? '২' : '১') + ' · ফি (৳)' +
-            '<input type="number" min="0" max="999999.99" step="0.01" placeholder="সেবার মূল রেট" id="st_qr_' + key + '" value="' +
-            (Number.isFinite(s.qr_verify?.[key]) ? s.qr_verify[key] : '') + '"></label>').join('') +
-          '<div class="s">খালি রাখলে মূল রেট। বিশেষ ইউজার রেট দুই সার্ভারেই প্রযোজ্য।</div>' +
-        '</section>' +
+
 
         '<div style="background:var(--bg-muted,#f8fafc);padding:18px;border-radius:10px;border:1px solid var(--border-light);">' +
           '<div class="list-row" style="cursor:default;padding:8px 0;">' +

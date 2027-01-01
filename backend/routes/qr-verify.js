@@ -163,7 +163,7 @@ router.get('/price', requireAuth, async (req, res) => {
 function failureReasonBn(gatewayMessage, gateway) {
   const m = String(gatewayMessage || '');
   if (gateway === 'bdx' && /verification request failed/i.test(m))
-    return 'সার্ভার ২ (BD-X) যাচাইয়ের অনুরোধ সম্পন্ন করতে পারেনি (Verification request failed)। নির্দিষ্ট কারণ জানায়নি।';
+    return 'সার্ভার ২ যাচাইয়ের অনুরোধ সম্পন্ন করতে পারেনি (Verification request failed)। নির্দিষ্ট কারণ জানায়নি।';
   if (/record not found/i.test(m)) return 'QR-এর সঙ্গে মিলিয়ে কোনো রেকর্ড পাওয়া যায়নি';
   if (/verification request failed/i.test(m)) return 'এই QRটি আগেই ব্যবহৃত হয়েছে বা এর মেয়াদ শেষ — নতুন QR লাগবে';
   return 'ছবির ব্যক্তির সঙ্গে QR-এর তথ্য মেলেনি';

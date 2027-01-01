@@ -129,8 +129,8 @@
 
     <div class="form-card engine-form-panel">
       <div class="qr-options" role="group" aria-label="যাচাই সার্ভার নির্বাচন">
-        <button type="button" data-gateway="primary" aria-pressed="true" disabled><strong>সার্ভার ১</strong><small>my-api.top</small><b>—</b></button>
-        <button type="button" data-gateway="bdx" aria-pressed="false" disabled><strong>সার্ভার ২</strong><small>BD-X</small><b>—</b></button>
+        <button type="button" data-gateway="primary" aria-pressed="true" disabled><strong>সার্ভার ১</strong><small>রেট আসছে…</small><b>—</b></button>
+        <button type="button" data-gateway="bdx" aria-pressed="false" disabled><strong>সার্ভার ২</strong><small>রেট আসছে…</small><b>—</b></button>
       </div>
       <div class="price-line" aria-live="polite">
         <span>সেবা চার্জ: ৳<span id="priceVal">–</span> (শুধু যাচাই সফল হলেই কাটবে)</span>
@@ -161,7 +161,7 @@
           ✅ যাচাই করুন
         </button>
         <div class="note">
-          ℹ️ প্রতিটি QR কোড মাত্র একবার ব্যবহারযোগ্য — যাচাইয়ে ব্যর্থ হলে নতুন QR দিয়ে চেষ্টা করুন।
+          ℹ️ যে সার্ভার বাছবেন, শুধু সেখানেই ছবি ও QR যাবে। যাচাই ব্যর্থ হলে নতুন QR দিয়ে অন্য সার্ভার বেছে নিতে পারেন।
           সফল যাচাইয়ের রেকর্ড আপনার <a href="/history.html">ইতিহাসে</a> থাকবে।
         </div>
       </form>
@@ -183,6 +183,8 @@
       const key = card.dataset.gateway;
       card.disabled = sending || !!currentIdem || !quote?.available[key];
       card.setAttribute('aria-pressed', String(gateway === key));
+      card.querySelector('small').textContent = !quote?.available[key] ? 'অনুপলব্ধ'
+        : gateway === key ? (sending ? 'যাচাই চলছে' : 'নির্বাচিত') : 'বেছে নিন';
       card.querySelector('b').textContent = quote?.available[key] ? '৳' + bn(rate(key)) : 'বন্ধ';
     }
     const enabled = quote?.available[gateway];
@@ -288,7 +290,7 @@
   bindDrop('qrFile', 'qrPrev', 'qrName');
   bindDrop('photoFile', 'photoPrev', 'photoName');
 
-  async function loadPrice() {
+  async function loadPrice(retry = true) {
     try {
       const r = await ABC.api(API + '/price');
       if (r.status === 401) { location.href = '/login.html'; return; }
@@ -301,6 +303,10 @@
       if (!d.allowed) showErr('এই সেবায় আপনার প্রবেশাধিকার স্থগিত রয়েছে।');
       else if (!d.available[gateway]) showErr('কোনো সার্ভার চালু নেই।');
     } catch {
+      if (retry) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        return loadPrice(false);
+      }
       quote = null;
       syncCards();
       showErr('রেট পাওয়া যায়নি। পেজটি রিফ্রেশ করুন।');
